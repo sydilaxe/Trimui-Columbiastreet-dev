@@ -1434,7 +1434,7 @@ static void draw_footer(void)
         "<>:CHANNEL  X/Y:+/-  A:PLAY SLICE  B:MUTE",
         "DPAD:SELECT  X/Y:+/-  A:PLAY  B:MUTE",
         "X/Y:+/-  A:MUTE  B:SOLO  R2+L1/R1:SAVE M1/M2",
-        "A:LOAD  X:SAVE  R2+Y:CLEAR",
+        "A:LOAD  X:SAVE  R2+Y:CLEAR  HOLD MENU:AUDIO",
     };
     const char *hint = hints[page];
     if (page == PAGE_CHOP && chop_p == CHOP_TOP)

@@ -39,7 +39,7 @@ Pro's adds the analog sticks.
 2. Copy it into the `ARCHIVE` folder at the root of the first SD card (SD1).
 3. On the device, open **Applications → Archive Manager** and install it. It lands in
    `MUOS/application/Columbia Street` (on SD2 if you have one, else SD1).
-4. Launch **Columbia Street** from **Applications**. Press MENU to quit.
+4. Launch **Columbia Street** from **Applications**. Press MENU to quit; hold it for the audio settings.
 
 By hand instead: unzip the `.muxapp` (it is a zip) and copy its `Columbia Street` folder into
 `MUOS/application/` on the card. `make install SD=/path/to/card` (add
@@ -184,7 +184,26 @@ These work on every page:
 | R2 + L1 / R1 | M1 / M2 on or off; on the MIX page, save M1 / M2 |
 | Side switch (Brick) | Half time: up halves the tempo, down brings back the tempo it was |
 | HOME (Brick Pro, MustardOS) | Half time: the tempo halved; press again for the tempo it was |
-| MENU | Quit |
+| MENU | Quit (when it's let go) |
+| Hold MENU | The audio pop-up, over any page (see below) |
+
+### The audio pop-up
+
+Hold **MENU** on any page for the sound settings, the same in every TrimUI app on brickio. The music
+plays on, and START still starts and stops it. Up / down choose a row, left / right (or Y / X) change it, A
+runs it, B or MENU closes it.
+
+| Row | Does |
+| --- | --- |
+| OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name |
+| OUT CH, IN CH | The channel pair of a multichannel interface |
+| BUFFER | AUTO or 32-2048 frames, with the delay it makes; A keeps the buffer running now (AUTO's, after it grew for an interface that needed more) as that interface's own |
+| LATENCY | A: the round trip, measured with a cable from the output to the input |
+| AUDIO MODE | The processor at full speed and interrupts off the audio cores: OFF at once, ON from the next start |
+| DRIVER | brickio's newer USB audio driver (NEW) or the kernel's own (BUILT-IN), from the next start |
+
+Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
+kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
 
 ### The fill
 
