@@ -26,7 +26,7 @@ SDL_INC := third_party/SDL2-2.30.9-headers
 BIO    := lib/brickio
 BIO_CLOCK := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BIO)/mclock.c $(BIO)/mclockio.c $(BIO)/midi.c $(BIO)/sync.c \
              $(BIO)/blinkauto.c $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/aring.c
-BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c
+BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/tune.c $(BIO)/kdrv.c
 BIOH   := $(wildcard $(BIO)/*.h)
 SRC    := src/engine.c src/breaks.c src/ui.c src/gfx.c src/sampler.c
 HDR    := src/engine.h src/breaks.h src/ui.h src/gfx.h src/sampler.h src/font_data.h src/update.h $(BIOH)
@@ -128,7 +128,8 @@ version:
 # The app folder and binary, plus mux_launch.sh (how MustardOS starts an app) and the list glyph.
 MUX := dist/mustardos
 MUX_APP := Columbia Street
-build/ColumbiaStreet-mustardos-%.muxapp: build/%/columbia $(APP)/VERSION $(APP)/LICENSE-mbedtls.txt $(SAMPLES) $(MUX)/mux_launch.sh $(MUX)/wake_screen.sh $(MUX)/glyph/columbiastreet.svg
+build/ColumbiaStreet-mustardos-%.muxapp: build/%/columbia $(APP)/VERSION $(APP)/LICENSE-mbedtls.txt $(SAMPLES) $(MUX)/mux_launch.sh $(MUX)/wake_screen.sh $(MUX)/glyph/columbiastreet.svg \
+		$(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/bk-usb-audio.sh
 	rm -rf build/mux-$* $@
 	mkdir -p "build/mux-$*/$(MUX_APP)"
 	cp -r $(APP)/. "build/mux-$*/$(MUX_APP)/"
@@ -137,9 +138,10 @@ build/ColumbiaStreet-mustardos-%.muxapp: build/%/columbia $(APP)/VERSION $(APP)/
 		"build/mux-$*/$(MUX_APP)/sysinfo.txt" "build/mux-$*/$(MUX_APP)/breakset.txt" "build/mux-$*/$(MUX_APP)/audio.txt"
 	rm -rf "build/mux-$*/$(MUX_APP)/rec"
 	cp build/$*/columbia "build/mux-$*/$(MUX_APP)/"
+	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/bk-usb-audio.sh "build/mux-$*/$(MUX_APP)/" # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script
 	echo $* > "build/mux-$*/$(MUX_APP)/DEVICE"
 	chmod +x "build/mux-$*/$(MUX_APP)/launch.sh" "build/mux-$*/$(MUX_APP)/mux_launch.sh" "build/mux-$*/$(MUX_APP)/sysinfo.sh" \
-		"build/mux-$*/$(MUX_APP)/wake_screen.sh" "build/mux-$*/$(MUX_APP)/columbia"
+		"build/mux-$*/$(MUX_APP)/wake_screen.sh" "build/mux-$*/$(MUX_APP)/columbia" "build/mux-$*/$(MUX_APP)/bk-usb-audio.sh"
 	cd build/mux-$* && zip -qr ../ColumbiaStreet-mustardos-$*.muxapp "$(MUX_APP)"
 
 package: build/ColumbiaStreet-mustardos-brick.muxapp build/ColumbiaStreet-mustardos-brickpro.muxapp

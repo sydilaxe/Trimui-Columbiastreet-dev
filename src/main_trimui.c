@@ -943,6 +943,8 @@ int main(int argc, char **argv)
         const char *p = getenv("CS_AUDIO_PATH");
         use_bio = !(p && !strcasecmp(p, "sdl"));
     }
+    /* the Wi-Fi sync (HI5S) needs Wi-Fi: brickio's audio mode leaves it on (CS_WIFI=0 still turns it off) */
+    setenv("CS_WIFI", "1", 0);
     if (use_bio)
         ua_pin("CS"); /* the audio threads get cores of their own: before SDL's threads, the loader's and MIDI's */
     pthread_mutexattr_t ma;

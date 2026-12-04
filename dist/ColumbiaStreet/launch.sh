@@ -15,6 +15,13 @@ export LD_LIBRARY_PATH="/usr/lib:$LD_LIBRARY_PATH"
 
 # Optional settings, before ./columbia (for example CS_BUFFER=1024 ./columbia):
 #   CS_BUFFER=256      the audio buffer, if you hear crackle (brickio: AUTO, kept for each interface in audio.txt)
+#   Audio mode and the newer USB audio driver are on by default (the log: "audio mode:", "driver:", and
+#   LATENCY / ISSUE / SUMMARY lines for the latency and any dropouts):
+#   CS_TUNE=0          no audio mode (full CPU speed, other interrupts off the audio cores; Wi-Fi stays on for the
+#                      Wi-Fi sync: CS_WIFI=0 turns it off too; all put back on exit)
+#   CS_DRIVER=builtin  the Brick's own 4.9 USB audio driver, not Linux 5.15's (snd-usb-audio-bk.ko). A run with the
+#                      newer one that doesn't end cleanly writes driver-off.txt and turns it off: delete that file
+#                      to try it again
 #   CS_AUDIO_PATH=sdl  the old audio path (SDL, 512 frames, no input to sample from)
 #   CS_REC_OFFSET=3    the sampler's input later by 3 ms (or earlier: -3), trimmed by ear
 #   CS_SYNC_LATENCY=N  the output's latency in frames, for an interface whose converters add more
