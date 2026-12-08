@@ -160,7 +160,11 @@ static void bio_process(const float *in, float *out, int frames, int have_input,
  * brickio's figure for the interface open (measured from the driver's own
  * queues once DUPLEX has run 3 s), CS_SYNC_LATENCY (frames) over it. Each
  * Brick times its clock out, the link and the phase lock to its own heard
- * sound, so Bricks with different interfaces meet at the speakers */
+ * sound, so Bricks with different interfaces meet at the speakers.
+ * The audio clock starts over only when the interface opens (bio_opened);
+ * a later change (the measurement settling) is taken gradually
+ * (aclock_set_latency), so the clock out never jumps: starting it over each
+ * time made the clock out follow the callbacks' raw jitter */
 static float lat_ms = -1.f;
 static void bio_latency(void)
 {
@@ -169,11 +173,16 @@ static void bio_latency(void)
     float ms = st.latency_ms;
     if (fabsf(ms - lat_ms) < 0.5f)
         return;
+    int opened = lat_ms < 0.f;
     lat_ms = ms;
     int lat = env_int("CS_SYNC_LATENCY", (int)(ms * rate / 1000.f));
-    lock();
-    aclock_init(rate, lat);
-    unlock();
+    if (opened) {
+        lock();
+        aclock_init(rate, lat);
+        unlock();
+    }
+    else
+        aclock_set_latency(lat);
     midi_set_latency((float)lat / rate);
     /* the input: the round trip (what was heard comes back in that much later), and a trim by ear */
     sampler_set_latency(lat + env_int("CS_REC_OFFSET", 0) * rate / 1000);
