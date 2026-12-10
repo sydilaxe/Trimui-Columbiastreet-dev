@@ -53,7 +53,7 @@ until the power button slept and woke the device). Once its window is up, the ap
 `wake_screen.sh`, which does what MustardOS does on waking: the framebuffer blanked and unblanked,
 and the saved brightness applied again. `CS_SCREEN_WAKE=` (empty) in `mux_launch.sh` turns it off.
 
-The state autosaves to `columbia.sav` in the app folder. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder.
+The state autosaves to `columbia.sav` in the app folder. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder. Songs saved by a version with the slices' ATTACK, RELEASE and GATE don't load in versions before it, which start with the default song instead; older songs load in it with those off.
 
 ### MustardOS's idle
 
@@ -336,8 +336,14 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     break, so a full HIT cell plays the break straight and a thinner one drops hits out.
   - **PITCH** in semitones. **FIT** speeds the break up or slows it down to the tempo, as
     jungle does.
-  - **LENGTH** cuts the slice short. **ROLL** is the ratchet count, **ALT** what the ALT cell
-    does.
+  - **ROLL** is the ratchet count, **ALT** what the ALT cell does.
+  - The right-hand column shapes the slice. **LENGTH** cuts it short. **GATE** cuts every hit at
+    most a 1/32, 1/16 or 1/8 long, whatever the slice, for choppy edits without setting lengths.
+    **ATTACK** fades each hit in and **RELEASE** lets it decay, each in % of the length it plays
+    (after LENGTH and GATE), so the shape follows the slice as you shorten it; together over 100%
+    they meet in a peak. OFF and OFF play the slice as it is. While any of them is set, the
+    waveform dims each slice past where it is cut, and a box in its corner draws the shape of
+    a hit of SLICE. Ghost notes and rolls are shaped too.
   - **FILTER**: left of OPEN is a low-pass, right a high-pass.
   - **BITS**: 24 down to 1. **RATE**: sample-rate reduction down to 1.5 kHz.
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB

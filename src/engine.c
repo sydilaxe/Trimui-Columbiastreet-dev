@@ -10,7 +10,11 @@
 #include "aclock.h"
 #include "breaks.h"
 
-#define SONG_MAGIC 0x31545343u /* "CST1" */
+/* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE: older builds
+ * then refuse a newer song rather than misread it. A "CST1" song loads,
+ * brought up to the new layout (song_upgrade_v1) */
+#define SONG_MAGIC 0x32545343u    /* "CST2" */
+#define SONG_MAGIC_V1 0x31545343u /* "CST1": up to v0.11 */
 /* a v0.1 save: the same song without the output settings at the end */
 #define SONG_SIZE_V1 offsetof(Song, out_mode)
 #define SONG_SIZE_V2 offsetof(Song, scene_mute) /* up to v0.3: no mute scenes */
@@ -31,13 +35,15 @@ static const ParamDef brk_defs[NP] = {
     {"RANGE", 1, 16, 4},  {"PITCH", -24, 24, 0}, {"FIT", 0, 1, 1},
     {"LENGTH", 5, 100, 100}, {"ROLL", 0, 4, 1}, {"ALT", 0, NALT - 1, ALT_REV},
     {"FILTER", -50, 50, 0}, {"BITS", 1, 24, 24}, {"RATE", 0, 40, 0},
-    {"COMP", 0, 100, 0},
+    {"COMP", 0, 100, 0},     {"ATTACK", 0, 100, 0}, {"RELEASE", 0, 100, 0},
+    {"GATE", 0, NGATE - 1, GATE_OFF},
 };
 static const ParamDef bass_defs[NP] = {
     {"WAVE", 0, 0, WAVE_SUB}, {"ROOT", 0, 11, 5},   {"OCTAVE", 0, 3, 1},
     {"RIFF", 0, 0, 0},        {"LENGTH", 1, 17, 6}, {"GLIDE", 0, 100, 20},
     {"CUTOFF", 0, 100, 60},   {"RESO", 0, 100, 20}, {"WIDTH", 0, 100, 40},
     {"DRIVE", 0, 100, 20},    {"ROLL", 0, 4, 0},    {"ALT", 0, NBALT - 1, BALT_OCTUP},
+    {"", 0, 0, 0},            {"", 0, 0, 0},         {"", 0, 0, 0},
     {"", 0, 0, 0},
 };
 
@@ -47,6 +53,8 @@ static const char *const balt_names[NBALT] = {"OCT+", "FIFTH", "OCT-", "SLIDE", 
 static const char *const wave_names[NWAVE_SYNTH] = {"SUB", "REESE", "808", "GROWL"};
 static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const int roll_counts[5] = {2, 3, 4, 6, 8};
+static const char *const gate_names[NGATE] = {"OFF", "1/32", "1/16", "1/8"};
+static const float gate_steps[NGATE] = {0.f, 0.5f, 1.f, 2.f}; /* in 16ths */
 
 /* bass riffs in semitones from the root; a hit plays the next note, and the
  * riff starts again every two bars */
@@ -162,6 +170,14 @@ void param_format(int v, int p, char *b, int n)
             snprintf(b, n, "FULL");
         else
             snprintf(b, n, "%.1fK", rate_khz(x));
+        return;
+    case B_GATE: snprintf(b, n, "%s", gate_names[clampi(x, 0, NGATE - 1)]); return;
+    case B_ATK:
+    case B_REL:
+        if (x)
+            snprintf(b, n, "%d%%", x);
+        else
+            snprintf(b, n, "OFF");
         return;
     case B_COMP:
         if (x == 0)
@@ -458,7 +474,42 @@ typedef struct {
     double pos, inc, end; /* end: where the slice (or its LENGTH) runs out */
     int slice;
     float att, rel, vel;  /* attack ramp, release gain (1 = not releasing) */
+    /* ATTACK and RELEASE (env 0 when both are off): the output samples the
+     * slice plays for, and how many of them rise and fall */
+    int env;
+    double env_tot;
+    float env_a, env_r;
 } Head;
+
+/* the AR envelope over what is left of the slice from here */
+static void head_env(Head *h, const int *P)
+{
+    h->env = P[B_ATK] > 0 || P[B_REL] > 0;
+    if (!h->env)
+        return;
+    double tot = (h->end - h->pos) / h->inc;
+    double a = tot * P[B_ATK] / 100.0, r = tot * P[B_REL] / 100.0;
+    if (a + r > tot) { /* they meet: a peak where the attack turns into the release */
+        double k = tot / (a + r);
+        a *= k;
+        r *= k;
+    }
+    h->env_tot = tot;
+    h->env_a = (float)a;
+    h->env_r = (float)r;
+}
+
+static inline float head_env_gain(const Head *h, double remain)
+{
+    float e = 1.f, el = (float)(h->env_tot - remain);
+    if (el < h->env_a)
+        e = el / h->env_a;
+    if (remain < h->env_r) {
+        float r = (float)remain / h->env_r;
+        e *= r * r; /* a decay rather than a straight fade */
+    }
+    return e;
+}
 
 typedef struct {
     Head h[2]; /* the hit, and the previous one fading out under it */
@@ -472,6 +523,7 @@ typedef struct {
 } BrkCh;
 
 static BrkCh brk[NBRK];
+static float sps; /* samples per 16th */
 
 static void head_release(Head *h)
 {
@@ -515,7 +567,40 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
         h->end = lo + len;
         h->att = 0.2f;
     }
+    int gate = clampi(P[B_GATE], 0, NGATE - 1);
+    if (gate) { /* GATE: at most so many 16ths of output */
+        double most = sps * gate_steps[gate] * h->inc;
+        if ((h->end - h->pos) / h->inc > sps * gate_steps[gate])
+            h->end = h->pos + most;
+    }
+    head_env(h, P);
     live.slice[v] = slice;
+}
+
+double brk_shape(int v, int slice, float *atk, float *rel)
+{
+    const Bank *b = chan_bank(v);
+    const int *P = song.pat.param[v];
+    *atk = *rel = 0.f;
+    if (!b || b->nslices < 1)
+        return 0.0;
+    slice = clampi(slice, 0, b->nslices - 1);
+    double len = (b->start[slice + 1] - b->start[slice]) * P[B_LEN] / 100.0;
+    if (len < 32)
+        len = 32;
+    double rate = pow(2.0, P[B_PITCH] / 12.0) * (P[B_FIT] ? song.bpm / b->bpm : 1.0);
+    int gate = clampi(P[B_GATE], 0, NGATE - 1);
+    double most = sr * 15.0 / song.bpm * gate_steps[gate] * rate;
+    if (gate && len > most)
+        len = most;
+    float a = P[B_ATK] / 100.f, r = P[B_REL] / 100.f;
+    if (a + r > 1.f) {
+        float k = 1.f / (a + r);
+        a *= k;
+        r *= k;
+    }
+    *atk = a, *rel = r;
+    return len;
 }
 
 static void brk_play(int v, int slice, int rev, float semis, float vel)
@@ -536,7 +621,6 @@ static int brk_pick(int v, int step)
     }
 }
 
-static float sps; /* samples per 16th */
 static float step_gain = 1.f; /* BREATH's dynamics for the step playing (engine_step_gain) */
 
 static void brk_trigger(int v, int flags, int step)
@@ -599,8 +683,10 @@ static void brk_ghost(int v, float vel)
         return;
     brk_play_ex(v, live.slice[v], 0, (float)P[B_PITCH], vel * step_gain, 0);
     Head *h = &c->h[0];
-    if (h->on && h->end - h->pos > sps * h->inc)
+    if (h->on && h->end - h->pos > sps * h->inc) {
         h->end = h->pos + sps * h->inc;
+        head_env(h, P);
+    }
     live.trig_count[v]++;
 }
 
@@ -620,6 +706,8 @@ static inline float head_tick(Head *h)
     float tail = (float)(remain / (0.003 * sr)); /* 3 ms fade at the slice end */
     if (tail < 1.f)
         g *= tail;
+    if (h->env)
+        g *= head_env_gain(h, remain);
     if (h->att < 1.f) {
         g *= h->att;
         h->att += h->inc > 0 ? 1.f / (0.0005f * sr) : 1.f / (0.004f * sr);
@@ -2116,6 +2204,55 @@ int song_save(const char *path)
     return song_write(path, &song);
 }
 
+/* a "CST1" song (n bytes of it, as saved up to v0.11, whose patterns had NP_V11
+ * params a channel) into s in this layout, the new params off (0). Returns the
+ * size the song has in this layout, so the checks for older versions still work */
+size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s)
+{
+    unsigned char *out = (unsigned char *)s;
+    size_t o = 0, w = 0;     /* where in the old song, and in s */
+    size_t ends[1 + NSLOT];  /* where each old pattern ended */
+    int np = 0;
+    memset(s, 0, sizeof *s);
+#define UP_COPY(to)                                                    \
+    do {                                                               \
+        size_t len_ = (to) - w;                                        \
+        if (o < n)                                                     \
+            memcpy(out + w, in + o, o + len_ <= n ? len_ : n - o);     \
+        o += len_, w += len_;                                          \
+    } while (0)
+#define UP_PAT(dst)                                                    \
+    do {                                                               \
+        if (o + sizeof(PatternV11) <= n) {                             \
+            PatternV11 t_;                                             \
+            memcpy(&t_, in + o, sizeof t_);                            \
+            memcpy((dst)->cell, t_.cell, sizeof t_.cell);              \
+            for (int v_ = 0; v_ < NV; v_++)                            \
+                memcpy((dst)->param[v_], t_.param[v_], sizeof t_.param[v_]); \
+            memcpy((dst)->mute, t_.mute, sizeof t_.mute);              \
+        }                                                              \
+        o += sizeof(PatternV11), w += sizeof(Pattern);                 \
+        ends[np++] = o;                                                \
+    } while (0)
+    UP_COPY(offsetof(Song, pat));
+    UP_PAT(&s->pat);
+    UP_COPY(offsetof(Song, slot));
+    for (int i = 0; i < NSLOT_V4; i++)
+        UP_PAT(&s->slot[i]);
+    UP_COPY(offsetof(Song, slot_more));
+    for (int i = 0; i < NSLOT - NSLOT_V4; i++)
+        UP_PAT(&s->slot_more[i]);
+    UP_COPY(sizeof *s);
+#undef UP_COPY
+#undef UP_PAT
+    size_t grown = n;
+    for (int i = 0; i < np; i++)
+        if (ends[i] <= n)
+            grown += sizeof(Pattern) - sizeof(PatternV11);
+    s->magic = SONG_MAGIC;
+    return grown;
+}
+
 /* a song file into s, checked and in range; 0 if it isn't one */
 static int song_read(const char *path, Song *s)
 {
@@ -2126,14 +2263,28 @@ static int song_read(const char *path, Song *s)
     }
     Names nm[1 + NSLOT];
     uint32_t hdr[2] = {0, 0};
-    /* this version's size, or an older one's (the fields it lacks start at
-     * their defaults), or a newer one's (its extra fields are skipped) */
-    int ok = fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == SONG_MAGIC &&
-             (hdr[1] == SONG_SIZE_V1 || (hdr[1] >= SONG_SIZE_V2 && hdr[1] <= 4 * sizeof *s));
-    size_t take = ok && hdr[1] < sizeof *s ? hdr[1] : sizeof *s;
     memset(s, 0, sizeof *s);
     memset(nm, 0, sizeof nm);
-    ok = ok && fseek(f, 0, SEEK_SET) == 0 && fread(s, take, 1, f) == 1 && fseek(f, (long)hdr[1], SEEK_SET) == 0 &&
+    int ok = fread(hdr, sizeof hdr, 1, f) == 1;
+    if (ok && hdr[0] == SONG_MAGIC_V1) {
+        /* up to v0.11: read as it was saved, then each pattern widened */
+        static unsigned char raw[sizeof *s];
+        ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
+             fread(raw, hdr[1], 1, f) == 1;
+        uint32_t at = hdr[1];
+        if (ok)
+            hdr[1] = (uint32_t)song_upgrade_v1(raw, hdr[1], s);
+        ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
+    }
+    else {
+        /* this version's size, or an older one's (the fields it lacks start at
+         * their defaults), or a newer one's (its extra fields are skipped) */
+        ok = ok && hdr[0] == SONG_MAGIC && hdr[1] >= SONG_SIZE_V2 && hdr[1] <= 4 * sizeof *s;
+        size_t take = ok && hdr[1] < sizeof *s ? hdr[1] : sizeof *s;
+        ok = ok && fseek(f, 0, SEEK_SET) == 0 && fread(s, take, 1, f) == 1 && fseek(f, (long)hdr[1], SEEK_SET) == 0;
+    }
+    /* a v0.1 save is the only one shorter than the mute scenes' v0.4 */
+    ok = ok && (hdr[1] == SONG_SIZE_V1 || hdr[1] >= SONG_SIZE_V2) &&
          fread(nm, sizeof nm[0], 1 + NSLOT_V4, f) == 1 + NSLOT_V4;
     if (ok && fread(&nm[1 + NSLOT_V4], sizeof nm[0], NSLOT - NSLOT_V4, f) != NSLOT - NSLOT_V4) /* before v0.5: no I, J */
         memset(&nm[1 + NSLOT_V4], 0, sizeof nm[0] * (NSLOT - NSLOT_V4));
