@@ -118,7 +118,7 @@ static void render(const float *const *in, int16_t *s, int frames, float *stems,
 {
     static float lk[2 * 2048];
     double p0 = engine_position(), spf = engine_steps_per_frame(), lpos = -1.0;
-    engine_input(in); /* a break channel's INPUT THRU or GATE plays it */
+    engine_input_mc(in); /* each break channel's IN plays its own input (its REC IN pair) */
     engine_render_mc(s, stems, leave, frames);
     aclock_made(frames, engine_position(), engine_steps_per_frame());
     int lrx = link_rx && frames <= 2048; /* (brickio's blocks are; the SDL path's at most CS_BUFFER) */

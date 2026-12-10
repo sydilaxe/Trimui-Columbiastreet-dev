@@ -645,7 +645,8 @@ static void sample_action(int b, int repeats)
         if (repeats)
             return;
     {
-        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK */
+        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK, and
+         * the channel's own sound (BRKn: after its effects, its live input with them) */
         char nm[64];
         int pair = 0, np = 1;
         int have = ui_input_info && ui_input_info(v, nm, sizeof nm, &pair, &np);
@@ -661,9 +662,10 @@ static void sample_action(int b, int repeats)
         if (rec_src[v] == SRC_IN && have && np > 1)
             say("REC%d SAMPLES %.16s 1-2", v + 1, nm);
         else
-            say(rec_src[v] == SRC_IN    ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
-                : rec_src[v] == SRC_OUT ? "RESAMPLE: THE SOUND OF THIS BRICK"
-                                        : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
+            say(rec_src[v] == SRC_IN     ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
+                : rec_src[v] == SRC_OUT  ? "RESAMPLE: THE SOUND OF THIS BRICK"
+                : rec_src[v] == SRC_CHAN ? "RESAMPLE THIS CHANNEL, AFTER ITS FX"
+                                         : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
         return;
     }
     case BTN_A:
@@ -1749,6 +1751,8 @@ static void draw_chop(void)
             snprintf(src_s, sizeof src_s, "INPUT (NONE)");
         else if (rec_src[v] == SRC_OUT)
             snprintf(src_s, sizeof src_s, "RESAMPLE");
+        else if (rec_src[v] == SRC_CHAN)
+            snprintf(src_s, sizeof src_s, "RESAMPLE %s", voice_names[v]);
         else
             snprintf(src_s, sizeof src_s, lk ? "LINK: %.10s" : "LINK (NONE)", ln.s);
         snprintf(info, sizeof info, "< %s >  %s", len, src_s);
@@ -2141,7 +2145,8 @@ void ui_draw_loading(uint32_t *fb, const char *msg)
  * the one CC 2 chooses (1-4 the breaks, 5 the bass). The numbers are ones
  * MIDI leaves free, in blocks: 14-26 the channel's params (in the order of
  * its page), 27-31 its mixer strip, 85-90 the tempo and the bus, 102-113
- * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot.
+ * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
+ * its live input (IN, TRIM).
  * A CC's 0-127 spans the setting's range; an on / off is on from 64. */
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
        CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM };

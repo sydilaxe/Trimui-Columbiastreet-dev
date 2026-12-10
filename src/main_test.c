@@ -698,7 +698,7 @@ static void test_input(const char *out)
     for (int k = 0; k < 4 && song.in_mode[0] == IN_OFF; k++) { /* down the rows till X changes INPUT */
         ui_button(BTN_X, 1), ui_button(BTN_X, 0);
         if (song.in_mode[0] == IN_OFF)
-            song.vol[0] = vol0, song.pan[0] = pan0, song.send[0] = send0, ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0);
+            song.vol[0] = vol0, song.pan[0] = pan0, song.send[0] = send0, song.in_trim[0] = 0, ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0);
     }
     ui_ok &= song.in_mode[0] == IN_THRU;
     ui_button(BTN_X, 1), ui_button(BTN_X, 0);
@@ -904,6 +904,30 @@ static void test_input_more(void)
     ui_midi_cc(0, 2, 127); /* the bass: no IN */
     ui_midi_cc(0, 117, 127);
     ui_midi_cc(0, 2, 0);
+    /* each channel its own input: BRK1 0.3, BRK2 0.1, BRK3 none, all THRU at full level */
+    static float in_b[2 * 64];
+    for (int i = 0; i < 2 * 64; i++)
+        in_b[i] = 0.1f;
+    const float *ins[NBRK] = {in, in_b, NULL, in};
+    for (int v = 0; v < NBRK; v++) {
+        int *Q = song.pat.param[v];
+        Q[B_TONE] = 0, Q[B_BITS] = 24, Q[B_RATE] = 0, Q[B_COMP] = 0;
+        song.in_mode[v] = IN_THRU, song.in_trim[v] = 0, song.vol[v] = 100, song.pat.mute[v] = 0, song.solo[v] = 0;
+        for (int r = 0; r < NROW; r++)
+            song.pat.cell[v][r].on = 0;
+    }
+    for (int f = 0; f < bar; f += 64) /* any slices out */
+        engine_render_mc(pcm, st, 0, 64);
+    for (int k = 0; k < 4; k++) {
+        engine_input_mc(ins);
+        engine_render_mc(pcm, st, 0, 64);
+    }
+    const float *f32 = st + 32 * STEM_W;
+    int own_ok = fabsf(f32[0] - 0.21f) < 0.002f && fabsf(f32[3] - 0.07f) < 0.002f && f32[6] == 0.f &&
+                 fabsf(f32[9] - 0.21f) < 0.002f;
+    printf("input own: BRK1 %.4f (0.2100), BRK2 %.4f (0.0700), BRK3 with none %.4f, BRK4 %.4f (want 1: %d)\n", f32[0],
+           f32[3], f32[6], f32[9], own_ok);
+    solo_channel(0);
     for (int v = 0; v < NBRK; v++)
         song.in_mode[v] = IN_OFF, song.in_trim[v] = 0;
     printf("input duck: under a slice %.4f (want 0), after it %.4f (want 0.2100) %d; TRIM +6 dB %.4f, meter %.4f %d; "
@@ -3202,6 +3226,36 @@ int main(int argc, char **argv)
         printf("sampler kept: %d, plays on %d (peak %.2f), cut at 16ths live %d (%d slices), kept so %d, back to its hits %d "
                "(want 1: %d)\n",
                kept, pk > 0.05f, pk, cut, n16, renamed, cut_back, ok_all && kept && pk > 0.05f && cut && renamed && cut_back);
+        {
+            /* RESAMPLE BRK4 (SRC_CHAN): the channel after its own processing, before its level, so BRK4 playing
+             * its own input (IN THRU, 0.3, at LEVEL 50) records 0.3; the other channels' inputs none */
+            static float in4[2 * BLK];
+            for (int i = 0; i < 2 * BLK; i++)
+                in4[i] = 0.3f;
+            const float *ins[NBRK] = {NULL, NULL, NULL, in4};
+            song.in_mode[3] = IN_THRU;
+            song.vol[3] = 50;
+            int armed4 = sampler_arm(3, 1, SRC_CHAN);
+            for (int k = 0; k < 2000 && sampler_state(3) != REC_CHOPPING; k++) {
+                double p0 = engine_position(), spf = engine_steps_per_frame();
+                engine_input_mc(ins);
+                engine_render(s16, BLK);
+                sampler_audio_mc(ins, NULL, -1.0, s16, BLK, p0, spf);
+            }
+            char msg4[64] = "";
+            int in4ok = sampler_poll(nopf, nopf, msg4, sizeof msg4);
+            int b4 = song.pat.param[3][B_BANK];
+            /* (a break is brought to a 0.9 peak as it loads: the input steady, so 0.9 throughout) */
+            float lo = 1.f, hi = 0.f;
+            for (int i = 0; i < banks[b4].len; i++)
+                lo = fminf(lo, banks[b4].data[i]), hi = fmaxf(hi, banks[b4].data[i]);
+            song.in_mode[3] = IN_OFF;
+            int want1 = (int)llround(16 * 15.0 * RATE / 170.0);
+            printf("sampler a channel: armed %d, in %d (%s), %d frames (want %d), its input steady throughout %.4f to %.4f "
+                   "(want 1: %d)\n",
+                   armed4, in4ok, msg4, banks[b4].len, want1, lo, hi,
+                   armed4 && in4ok && banks[b4].len == want1 && lo > 0.85f && hi - lo < 0.005f);
+        }
         /* the CHOP page's SAMPLE stop, by the buttons: no input here, so A says so; B to RESAMPLE, A arms
          * it (playing: from the next bar), A again calls it off. Its screen, and the CHOP stop's */
         static uint32_t rfb[SCREEN_W * SCREEN_H];

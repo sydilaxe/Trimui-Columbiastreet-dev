@@ -306,7 +306,9 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     one with more than two inputs, a Bluebox, a MixPre or an MCHStreamer, B steps through its pairs,
     1-2, 3-4 and on, before going on: the pair is this channel's own, remembered in `routing.txt` as
     REC1 IN - REC4 IN), **RESAMPLE** (Columbia Street's
-    own sound) or **LINK** (the sound of the Brick leading this one over the USB link, Jaffedrone say:
+    own sound), **RESAMPLE BRKn** (this channel's own sound after its FILTER, BITS, RATE and COMP and
+    before its LEVEL: with IN on, its live input as the channel plays it, CHOP or GATED say, kept as a
+    break; the recording is brought to the same level as any break) or **LINK** (the sound of the Brick leading this one over the USB link, Jaffedrone say:
     see [Sampling](#sampling); the row names it). A arms it: playing, a recording in bars starts on the next bar line and is exactly
     that long at the tempo, so it plays in time with nothing stretched; stopped, or FREE, it starts
     at once (FREE stops at the next A). A while armed, or during a recording in bars, calls it off.
@@ -358,11 +360,12 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   restarting every two bars). LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
-- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN) and the master
+- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN and TRIM) and the master
   (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). A mutes, B solos; R2 + L1 / R1
   saves the mutes and solos as mute scene M1 / M2.
-  - **IN** plays the live input through that break channel instead of its slices: **OFF** (the
-    default), **THRU** or **GATED**. See [Live input through a channel](#live-input-through-a-channel).
+  - **IN** plays the live input through that break channel: **OFF** (the default), **THRU**, **GATED**,
+    **CHOP** or **DUCK**. **TRIM** (-24 to +12 dB) sets the input's level into the channel; the bar under it
+    is the level after the trim (red at full scale). See [Live input through a channel](#live-input-through-a-channel).
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), X saves the
   pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
   TEMPO and the Wi-Fi SYNC mode (one row), the output row (OUTPUT, CLOCK ON, PPQN, PULSE), the GROOVE row and the last row,
@@ -589,9 +592,12 @@ Brick on a MixPre and another on a bluebox meet at their outputs, not just at th
 
 ### Live input through a channel
 
-A break channel's **IN** row on the MIX page turns it into an effect for the interface's input (the
-sampler's input: the pop-up's IN CH, or SAMPLER IN with MULTICHANNEL on), in time with the pattern, so the
-Brick doubles as an effects unit for a drum machine, a synth or another Brick:
+A break channel's **IN** row on the MIX page turns it into an effect for the interface's input, in time with
+the pattern, so the Brick doubles as an effects unit for a drum machine, a synth or another Brick. Each channel
+takes the input its own sampler records (its **REC1 IN** - **REC4 IN** pair in the audio pop-up: SAME, the
+default, is the SAMPLER IN pair, or the pop-up's IN CH with MULTICHANNEL off), so on an MCHStreamer four
+channels can each play a different input, a drum machine's separate outputs say. **TRIM** sets its level
+(-24 to +12 dB, with a meter under it: red is full scale, where BITS and COMP clip):
 
 - **THRU**: the input plays all the time through the channel's FILTER, BITS, RATE and COMP, then its LEVEL,
   PAN, SEND, mute, solo and its own output (MULTICHANNEL), as the slices would. Its hits play nothing.
@@ -599,11 +605,22 @@ Brick doubles as an effects unit for a drum machine, a synth or another Brick:
   fill and the remix, MIDI notes). Each opening is as long as the slice the hit would have played (its
   LENGTH, PITCH and FIT), cut by GATE and shaped by ATTACK and RELEASE, so the input sounds chopped like a
   slice. ALT's REV opens forwards (the input can't be reversed) and STOP closes it.
+- **CHOP**: the channel keeps the last bar of its input and its hits play it back as 16 slices, one a 16th,
+  like a break: SLICE, MODE and RANGE pick which (GRID plays each hit's own step, so a full HIT cell plays the
+  bar before straight, a one-bar delay), with PITCH, ALT's REV, ROLL ratchets, LENGTH, GATE, ATTACK and
+  RELEASE as on a break. The input is lined up by its latency, as the sampler's is, so a 16th holds what was
+  played on it.
+- **DUCK**: the slices play as usual and the input plays all the time with them, dipping under each slice
+  as deep as the hit is loud, for as long and in the shape the slice has (LENGTH, GATE, ATTACK, RELEASE):
+  the input pumps with the beat, as a sidechain would.
 
 The input is heard a buffer later than it comes in (the interface's round trip, a few milliseconds); the
 openings fall on the steps as the slices do. With no input (the speaker, or `CS_AUDIO_PATH=sdl`) the
 channel is silent; the screen says so when you turn it on. IN is kept in songs and `columbia.sav` (a song
-from before it has it OFF), not in the pattern slots.
+from before it has it OFF), and with each pattern slot as the groove is, so loading a slot brings its IN back
+(TRIM stays with the mixer). MIDI CC 117 sets the chosen channel's IN and CC 118 its TRIM
+([docs/MIDI.md](docs/MIDI.md)). RESAMPLE BRKn on the SAMPLE stop keeps what the channel makes of its input as
+a break.
 
 ## Sampling
 

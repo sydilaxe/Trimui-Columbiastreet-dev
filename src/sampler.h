@@ -30,7 +30,9 @@
 
 #include "breaks.h" /* NREC */
 
-enum { SRC_IN, SRC_OUT, SRC_LINK, NSRC };
+/* SRC_CHAN: the channel's own sound (engine_chan_out: after its filter, bits, rate and comp, before its level,
+ * mute and solo), so a channel playing its live input (IN: CHOP, GATED...) can be kept as a break */
+enum { SRC_IN, SRC_OUT, SRC_LINK, SRC_CHAN, NSRC };
 enum { REC_IDLE, REC_ARMED, REC_RECORDING, REC_CHOPPING };
 
 void sampler_init(int rate, const char *dir); /* the recording buffer (REC_MAX_SECS), and where they are kept */

@@ -62,8 +62,8 @@ void sampler_monitor(int v, int s)
 
 /* ------------------------------------------------------------- audio side */
 
-static void slot_audio(Slot *c, const float *in, const float *link, double link_pos, const int16_t *out, int frames,
-                       double pos0, double spf)
+static void slot_audio(Slot *c, const float *in, const float *link, double link_pos, const int16_t *out,
+                       const float *chan, int frames, double pos0, double spf)
 {
     int st = atomic_load_explicit(&c->state, memory_order_acquire);
     if (st != REC_RECORDING) { /* the meter, before anything is recorded: is there sound to sample? */
@@ -72,8 +72,8 @@ static void slot_audio(Slot *c, const float *in, const float *link, double link_
         for (int k = 0; k < frames; k++) {
             /* either side: sound on the left alone shows (and records, half as loud) */
             const float *f = ms == SRC_LINK ? link : ms == SRC_IN ? in : NULL;
-            float l = f ? f[2 * k] : ms == SRC_OUT ? out[2 * k] / 32768.f : 0.f;
-            float r = f ? f[2 * k + 1] : ms == SRC_OUT ? out[2 * k + 1] / 32768.f : 0.f;
+            float l = f ? f[2 * k] : ms == SRC_OUT ? out[2 * k] / 32768.f : ms == SRC_CHAN && chan ? chan[k] : 0.f;
+            float r = f ? f[2 * k + 1] : ms == SRC_OUT ? out[2 * k + 1] / 32768.f : l;
             pk = fmaxf(pk, fmaxf(fabsf(l), fabsf(r)));
         }
         if (pk > atomic_load(&c->level))
@@ -117,6 +117,8 @@ static void slot_audio(Slot *c, const float *in, const float *link, double link_
             x = (out[2 * i] + out[2 * i + 1]) * (0.5f / 32768.f);
         else if (c->src == SRC_LINK)
             x = link ? 0.5f * (link[2 * i] + link[2 * i + 1]) : 0.f;
+        else if (c->src == SRC_CHAN)
+            x = chan ? chan[i] : 0.f;
         else
             x = in ? 0.5f * (in[2 * i] + in[2 * i + 1]) : 0.f;
         c->buf[c->got++] = x;
@@ -135,7 +137,7 @@ void sampler_audio_mc(const float *const in[NREC], const float *link, double lin
                       double pos0, double spf)
 {
     for (int v = 0; v < NREC; v++)
-        slot_audio(&slot[v], in ? in[v] : NULL, link, link_pos, out, frames, pos0, spf);
+        slot_audio(&slot[v], in ? in[v] : NULL, link, link_pos, out, engine_chan_out(v), frames, pos0, spf);
 }
 
 void sampler_audio(const float *in, const float *link, double link_pos, const int16_t *out, int frames, double pos0,
