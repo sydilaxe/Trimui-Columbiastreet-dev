@@ -7,6 +7,7 @@
  * usage: cs_test OUTDIR [APP_DIR]   (APP_DIR holds breaks/ and bass/) */
 #include <dirent.h>
 #include <math.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@
 #include "link.h"
 #include "midi.h"
 #include "perflog.h"
+#include "route.h"
 #include "sync.h"
 #include "ui.h"
 #include "update.h"
@@ -321,6 +323,190 @@ static void sim_sync(int echo, double *mean_ms, double *worst_ms, float *delay)
     sync_core_init(wifi_clock(), 1);
 }
 
+/* ---- the outputs on a multichannel interface (route.h) */
+
+/* one frame of the engine's mix and stems, each source's stems marked by its number, through a table */
+static void route_frame(const RouteTable *t, int och, float *out, int guard)
+{
+    int16_t mix[2] = {8192, -16384}; /* 0.25, -0.5 */
+    float stems[STEM_W];
+    for (int v = 0; v < NV; v++)
+        stems[3 * v] = 0.01f * (v + 1), stems[3 * v + 1] = 0.1f * (v + 1), stems[3 * v + 2] = -0.1f * (v + 1);
+    for (int i = 0; i < och + guard; i++)
+        out[i] = i < och ? 0.f : 99.f; /* brickio zeroes out_ch; past it, a guard that must stay */
+    const RouteOut *o = route_out_for(t, och);
+    route_out(o, mix, o->lanes ? stems : NULL, out, och, 1);
+}
+static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
+
+static int stress_stop;
+static RouteBox stress_box;
+static long stress_reads, stress_torn;
+static void *stress_reader(void *ud)
+{
+    (void)ud;
+    while (!__atomic_load_n(&stress_stop, __ATOMIC_RELAXED)) {
+        const RouteTable *t = route_acquire(&stress_box);
+        /* a table is all of one setting: every source on 3-4, or every one on 7-8, and the input the same */
+        int a = t->out[8].lane[0][0];
+        for (int k = 0; k < 50; k++)
+            for (int v = 0; v < NV; v++)
+                if (t->out[8].lane[v][0] != a || t->out[8].lane[v][1] != a + 1 || t->in[8].l != a)
+                    stress_torn++;
+        stress_reads++;
+        route_release(&stress_box);
+    }
+    return NULL;
+}
+
+static void test_routing(void)
+{
+    RouteSettings rs;
+    RouteTable t;
+    float o[40];
+
+    /* off: the mix on the pop-up's pair, as brickio did it; the stems nowhere */
+    route_default(&rs);
+    rs.pop_out_pair = 1; /* OUT CH 3-4 */
+    route_build(&t, &rs);
+    route_frame(&t, 2, o, 4);
+    int off2 = near(o[0], 0.25f) && near(o[1], -0.5f) && o[2] == 99.f; /* 3-4 not there: 1-2 */
+    route_frame(&t, 4, o, 4);
+    int off4 = o[0] == 0.f && o[1] == 0.f && near(o[2], 0.25f) && near(o[3], -0.5f) && o[4] == 99.f;
+    route_frame(&t, 1, o, 4);
+    int off1 = near(o[0], -0.125f) && o[1] == 99.f; /* one channel: (L + R) / 2 */
+    route_frame(&t, 0, o, 4);
+    int off0 = o[0] == 99.f;
+    printf("route off: the mix on OUT CH 3-4 %d, on 1-2 where there's no 3-4 %d, mono %d, nothing on none %d (want 1: %d)\n",
+           off4, off2, off1, off0, off4 && off2 && off1 && off0);
+
+    /* on, the default layout (3-6 breaks 1-4, 7 the bass, mono) on 2, 4 and 8 channels */
+    route_default(&rs);
+    rs.multichannel = 1;
+    rs.pop_out_pair = 1; /* ignored when on: 1-2 the mix */
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int on8 = near(o[0], 0.25f) && near(o[1], -0.5f) && o[7] == 0.f && o[8] == 99.f;
+    for (int v = 0; v < NV; v++)
+        on8 &= near(o[2 + v], 0.01f * (v + 1));
+    on8 &= route_out_for(&t, 8)->leave == 0;
+    route_frame(&t, 4, o, 4);
+    int on4 = near(o[0], 0.25f) && near(o[2], 0.01f) && near(o[3], 0.02f) && o[4] == 99.f;
+    route_frame(&t, 2, o, 4);
+    int on2 = near(o[0], 0.25f) && near(o[1], -0.5f) && o[2] == 99.f && !route_out_for(&t, 2)->lanes;
+    printf("route layout: 8 ch 1-2 mix, 3-7 the sources %d; 4 ch breaks 1-2 on 3-4, the rest dropped %d; 2 ch the mix "
+           "alone %d (want 1: %d)\n", on8, on4, on2, on8 && on4 && on2);
+
+    /* leaving the mix: only the sources whose lane is there; the dropped ones stay in it */
+    rs.leave_mix = 1;
+    route_build(&t, &rs);
+    unsigned l8 = route_out_for(&t, 8)->leave, l4 = route_out_for(&t, 4)->leave, l2 = route_out_for(&t, 2)->leave;
+    int leave_ok = l8 == 0x1f && l4 == 0x3 && l2 == 0;
+    printf("route leave: out of the mix on 8 ch 0x%02x, on 4 ch 0x%02x (breaks 1-2), on 2 ch 0x%02x (want 1: %d)\n", l8, l4, l2,
+           leave_ok);
+
+    /* pairs: a stereo break on 3-4, another on 7-8, the bass mixed in with break 1 on 3 (summed); 7-8 on 6
+     * channels is dropped, and nothing is written past out_ch */
+    route_default(&rs);
+    rs.multichannel = 1;
+    rs.dest[0] = RD_PAIR34, rs.dest[1] = RD_PAIR78, rs.dest[2] = RD_MIX, rs.dest[3] = RD_CH5, rs.dest[4] = RD_CH3;
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int pairs8 = near(o[2], 0.1f + 0.05f) && near(o[3], -0.1f) && near(o[4], 0.04f) && o[5] == 0.f && near(o[6], 0.2f) &&
+                 near(o[7], -0.2f) && o[8] == 99.f;
+    route_frame(&t, 6, o, 4);
+    int pairs6 = near(o[2], 0.15f) && near(o[3], -0.1f) && near(o[4], 0.04f) && o[5] == 0.f && o[6] == 99.f && o[7] == 99.f;
+    route_frame(&t, 3, o, 4);
+    int pairs3 = near(o[2], 0.05f) && o[3] == 99.f; /* 3-4 needs 4: break 1 dropped, the bass on 3 stays */
+    printf("route pairs: 3-4 and 7-8 stereo, the bass summed on 3 %d; 7-8 dropped on 6 ch %d; 3-4 dropped on 3 ch %d, "
+           "nothing past out_ch (want 1: %d)\n", pairs8, pairs6, pairs3, pairs8 && pairs6 && pairs3);
+
+    /* the input: off, the pop-up's pair (the first where it isn't there, a mono one on both sides); on, the pair
+     * chosen, a mono interface on both sides, a pair past in_ch silent */
+    float in8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f}, st[2];
+    route_default(&rs);
+    rs.pop_in_pair = 1;
+    route_build(&t, &rs);
+    route_in(route_in_for(&t, 4), in8, 4, st, 1);
+    int ioff4 = near(st[0], 0.3f) && near(st[1], 0.4f);
+    route_in(route_in_for(&t, 2), in8, 2, st, 1);
+    int ioff2 = near(st[0], 0.1f) && near(st[1], 0.2f);
+    route_in(route_in_for(&t, 1), in8, 1, st, 1);
+    int ioff1 = near(st[0], 0.1f) && near(st[1], 0.1f);
+    rs.multichannel = 1, rs.in_pair = 2; /* 5-6 */
+    route_build(&t, &rs);
+    route_in(route_in_for(&t, 8), in8, 8, st, 1);
+    int ion8 = near(st[0], 0.5f) && near(st[1], 0.6f);
+    route_in(route_in_for(&t, 4), in8, 4, st, 1);
+    int ion4 = st[0] == 0.f && st[1] == 0.f && !route_in_fits(2, 4);
+    rs.in_pair = 0;
+    route_build(&t, &rs);
+    route_in(route_in_for(&t, 1), in8, 1, st, 1);
+    int ion1 = near(st[0], 0.1f) && near(st[1], 0.1f);
+    printf("route input: off IN CH 3-4 %d, 1-2 where there's no 3-4 %d, mono %d; on 5-6 %d, 5-6 on 4 ch silent %d, mono on "
+           "both sides %d (want 1: %d)\n", ioff4, ioff2, ioff1, ion8, ion4, ion1,
+           ioff4 && ioff2 && ioff1 && ion8 && ion4 && ion1);
+
+    /* kept in routing.txt */
+    RouteSettings a, b;
+    route_default(&a);
+    a.multichannel = 1, a.dest[0] = RD_PAIR56, a.dest[4] = RD_MIX, a.leave_mix = 1, a.in_pair = 3;
+    int saved = route_save(&a, "build/test/routing.txt");
+    route_default(&b);
+    int loaded = route_load(&b, "build/test/routing.txt");
+    int same = b.multichannel == 1 && b.dest[0] == RD_PAIR56 && b.dest[1] == RD_CH4 && b.dest[4] == RD_MIX && b.leave_mix == 1 &&
+               b.in_pair == 3;
+    route_default(&b);
+    int missing = !route_load(&b, "build/test/no_routing.txt") && !b.multichannel && b.dest[4] == RD_CH7;
+    printf("route kept: saved %d, loaded %d, the same %d, a missing file keeps the defaults %d (want 1: %d)\n", saved, loaded,
+           same, missing, saved && loaded && same && missing);
+
+    /* the hand-over: a reader taking tables as fast as it can while they are published, never half of one */
+    RouteSettings s34, s78;
+    route_default(&s34), route_default(&s78);
+    s34.multichannel = s78.multichannel = 1;
+    for (int v = 0; v < NV; v++)
+        s34.dest[v] = RD_PAIR34, s78.dest[v] = RD_PAIR78;
+    s34.in_pair = 1, s78.in_pair = 3; /* in[8].l: 2 or 6, as the lanes */
+    route_box_init(&stress_box, &s34);
+    pthread_t th;
+    pthread_create(&th, NULL, stress_reader, NULL);
+    int pubs = 0;
+    for (; pubs < 20000; pubs++)
+        route_publish(&stress_box, pubs & 1 ? &s34 : &s78);
+    __atomic_store_n(&stress_stop, 1, __ATOMIC_RELAXED);
+    pthread_join(th, NULL);
+    printf("route hand-over: %d tables published, %ld read, %ld torn (want 1: %d)\n", pubs, stress_reads, stress_torn,
+           stress_torn == 0 && stress_reads > 0);
+
+    /* the engine: sources out of the mix leave it (their reverb too), their stems go on */
+    song_default();
+    engine_set_playing(1);
+    static int16_t m[RATE * 2];
+    static float sm[(size_t)RATE / 10 * STEM_W];
+    double mix_in = 0.0, mix_out = 0.0, stem_out = 0.0;
+    for (int k = 0; k < 10; k++) { /* 1 s in the mix */
+        engine_render_mc(m, sm, 0, RATE / 10);
+        for (int i = 0; i < RATE / 10 * 2; i++)
+            mix_in += (double)m[i] * m[i];
+    }
+    for (int k = 0; k < 60; k++) { /* 6 s out of it: the last second measured, the reverb's tail gone */
+        engine_render_mc(m, sm, 0x1f, RATE / 10);
+        if (k < 50)
+            continue;
+        for (int i = 0; i < RATE / 10 * 2; i++)
+            mix_out += (double)m[i] * m[i];
+        for (int i = 0; i < RATE / 10; i++)
+            for (int v = 0; v < NV; v++)
+                stem_out += (double)sm[(size_t)i * STEM_W + 3 * v] * sm[(size_t)i * STEM_W + 3 * v];
+    }
+    engine_set_playing(0);
+    double rin = sqrt(mix_in / (RATE * 2.0)) / 32768.0, rout = sqrt(mix_out / (RATE / 10 * 10 * 2.0)) / 32768.0;
+    double rst = sqrt(stem_out / (RATE / 10 * 10.0 * NV));
+    int left = rin > 0.01 && rout < 0.001 && rst > 0.005;
+    printf("route engine: the mix %.4f, every source out of it %.5f, their stems %.4f (want 1: %d)\n", rin, rout, rst, left);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -354,6 +540,10 @@ int main(int argc, char **argv)
     int16_t *pcm = malloc(frames * 4);
     int ev = 0, block = RATE / 100; /* 10 ms */
     double dsp_s = 0.0;
+    /* the session renders with the stems on (a multichannel interface's outputs): the mix must be the same
+     * sample for sample (session.wav as the Miyoo harness makes it); the stems checked as it goes */
+    static float sstems[RATE / 100 * STEM_W];
+    double stem_e[NV] = {0}, stem_pair_err = 0.0;
     for (int ms = 0, pos = 0; ms < TOTAL_MS; ms += 10, pos += block) {
         while (ev < NSCRIPT && script[ev].ms <= ms) {
             const Ev *e = &script[ev++];
@@ -367,8 +557,22 @@ int main(int argc, char **argv)
         }
         ui_tick(10);
         clock_t t0 = clock();
-        engine_render(pcm + pos * 2, block);
+        engine_render_mc(pcm + pos * 2, sstems, 0, block);
         dsp_s += (double)(clock() - t0) / CLOCKS_PER_SEC;
+        for (int i = 0; i < block; i++)
+            for (int v = 0; v < NV; v++) {
+                const float *st = sstems + (size_t)i * STEM_W + 3 * v;
+                stem_e[v] += (double)st[0] * st[0];
+                /* a pair's sides hold the mono's power (the pan law) */
+                stem_pair_err = fmax(stem_pair_err, fabs((double)st[1] * st[1] + (double)st[2] * st[2] - 2.0 * st[0] * st[0]));
+            }
+    }
+    {
+        int all = 1;
+        for (int v = 0; v < NV; v++)
+            all &= stem_e[v] > 0.0;
+        printf("stems: every source heard on its own %d, a pair as loud as the mono %d (want 1: %d)\n", all,
+               stem_pair_err < 1e-5, all && stem_pair_err < 1e-5);
     }
     snprintf(path, sizeof path, "%s/session.wav", out);
     write_wav(path, pcm, frames);
@@ -2658,6 +2862,7 @@ int main(int argc, char **argv)
         }
         engine_set_playing(0);
     }
+    test_routing();
     breaks_free();
     return 0;
 }

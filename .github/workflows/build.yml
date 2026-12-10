@@ -158,6 +158,16 @@ jobs:
           grep -q "^link sync: .*(want 1: 1)" $r
           grep -q "^link usb: .*(want 1: 1)" $r
           grep -q "^half time: .*(want 1: 1)" $r
+          # a multichannel interface's outputs and the sampler's input (route.h), the stems, the hand-over
+          grep -q "^stems: .*(want 1: 1)" $r
+          grep -q "^route off: .*(want 1: 1)" $r
+          grep -q "^route layout: .*(want 1: 1)" $r
+          grep -q "^route leave: .*(want 1: 1)" $r
+          grep -q "^route pairs: .*(want 1: 1)" $r
+          grep -q "^route input: .*(want 1: 1)" $r
+          grep -q "^route kept: .*(want 1: 1)" $r
+          grep -q "^route hand-over: .*(want 1: 1)" $r
+          grep -q "^route engine: .*(want 1: 1)" $r
           grep -q "^brick l2: .*(want 1: 1)" $r
           grep -q "^brick r2: .*(want 1: 1)" $r
           grep -q "^stick: .*(darker: 1), .*(open again: 1); fx: stick 1, R2 first 1, back 1, off 1" $r

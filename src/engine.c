@@ -1415,7 +1415,13 @@ static void flush_denormals(void)
 #endif
 }
 
-void engine_render(int16_t *out, int frames)
+/* the stems at the mix's headroom (L *= 0.7 below); a pair's sides by the pan law's sqrt(1/2) back up to 1 */
+#define STEM_HEAD 0.7f
+#define STEM_PAIR (0.7f * 1.41421356f)
+
+void engine_render(int16_t *out, int frames) { engine_render_mc(out, NULL, 0, frames); }
+
+void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
 {
     flush_denormals();
     sps = sr * 15.f / song.bpm;
@@ -1510,6 +1516,9 @@ void engine_render(int16_t *out, int frames)
                 play_step(defer_s, defer_fill);
         }
         float L = 0.f, R = 0.f, verb_in = 0.f;
+        float *stem = stems ? stems + (size_t)n * STEM_W : NULL;
+        if (stem)
+            memset(stem, 0, sizeof(float) * STEM_W);
         for (int v = 0; v < NBRK; v++) {
             BrkCh *c = &brk[v];
             const BrkK *k = &bk[v];
@@ -1541,9 +1550,16 @@ void engine_render(int16_t *out, int frames)
                 x = floorf(x * k->q + 0.5f) * k->iq;
             if (k->comp_on)
                 x *= comp_gain(&c->comp, &k->comp, fabsf(x));
-            L += x * k->gL;
-            R += x * k->gR;
-            verb_in += x * gain[v] * k->send;
+            if (stem) {
+                stem[3 * v] = x * gain[v] * STEM_HEAD;
+                stem[3 * v + 1] = x * k->gL * STEM_PAIR;
+                stem[3 * v + 2] = x * k->gR * STEM_PAIR;
+            }
+            if (!(leave & (1u << v))) {
+                L += x * k->gL;
+                R += x * k->gR;
+                verb_in += x * gain[v] * k->send;
+            }
             float a = fabsf(x * gain[v]);
             if (a > meter_acc[v])
                 meter_acc[v] = a;
@@ -1556,9 +1572,16 @@ void engine_render(int16_t *out, int frames)
                 bass.gate_left = bass.rat_int * 3 / 4;
         }
         float b = bass_tick(&bq);
-        L += b * gL[V_BASS];
-        R += b * gR[V_BASS];
-        verb_in += b * gain[V_BASS] * bass_send;
+        if (stem) {
+            stem[3 * V_BASS] = b * gain[V_BASS] * STEM_HEAD;
+            stem[3 * V_BASS + 1] = b * gL[V_BASS] * STEM_PAIR;
+            stem[3 * V_BASS + 2] = b * gR[V_BASS] * STEM_PAIR;
+        }
+        if (!(leave & (1u << V_BASS))) {
+            L += b * gL[V_BASS];
+            R += b * gR[V_BASS];
+            verb_in += b * gain[V_BASS] * bass_send;
+        }
         if (fabsf(b * gain[V_BASS]) > meter_acc[V_BASS])
             meter_acc[V_BASS] = fabsf(b * gain[V_BASS]);
 

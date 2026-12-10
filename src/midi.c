@@ -87,7 +87,10 @@ static void ul(void) { ui_unlock(); }
 
 /* brickio's Wi-Fi sync (HI5S) talks to the same engine from the main thread,
  * taking the audio lock for each change (and for the position, two variables) */
-static int w_mode(void) { return song.sync_mode; }
+static int wifi_held;
+static int w_mode(void) { return wifi_held ? SYNC_OFF : song.sync_mode; }
+void wifi_sync_hold(int on) { wifi_held = on != 0; }
+int wifi_sync_held(void) { return wifi_held; }
 static void w_set_bpm(float b) { lk(), song.bpm = b, ul(); }
 static double w_position(void) { lk(); double p = engine_position(); ul(); return p; }
 static void w_set_position(double s) { lk(), engine_set_position(s), ul(); }

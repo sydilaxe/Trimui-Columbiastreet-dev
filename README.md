@@ -20,7 +20,7 @@ songs, and the unit syncs tempo over Wi-Fi with HI5 and
 Jaffedrone, leads other gear from a mono + clock-pulse output, and sends and follows MIDI clock
 over USB.
 
-**Latest release:** [v0.6.0](../../releases/tag/v0.6.0) · [all releases](../../releases)
+**Latest release:** [v0.7.0](../../releases/tag/v0.7.0) · [all releases](../../releases)
 
 ## Install
 
@@ -196,11 +196,23 @@ runs it, B or MENU closes it.
 | Row | Does |
 | --- | --- |
 | OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name |
-| OUT CH, IN CH | The channel pair of a multichannel interface |
+| OUT CH, IN CH | The channel pair of a multichannel interface (with MULTICHANNEL off) |
+| CLOCK | An interface with more than one clock (the MCHStreamer ADAT): its own (INTERNAL) or its ADAT input's. Kept for that interface (`clock@<vendor:product>=` in `audio.txt`); CLOCK ... NOT LOCKED shows when the chosen clock isn't there |
 | BUFFER | AUTO or 32-2048 frames, with the delay it makes; A keeps the buffer running now (AUTO's, after it grew for an interface that needed more) as that interface's own |
 | LATENCY | A: the round trip, measured with a cable from the output to the input |
 | AUDIO MODE | The processor at full speed and interrupts off the audio cores: OFF at once, ON from the next start |
 | DRIVER | brickio's newer USB audio driver (NEW) or the kernel's own (BUILT-IN), from the next start |
+| WI-FI | Wi-Fi on or off now (audio mode only; see [Wi-Fi sync](#wi-fi-sync)) |
+
+Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with more than two channels (see
+[Multichannel outputs](#multichannel-outputs)):
+
+| Row | Does |
+| --- | --- |
+| MULTICHANNEL | OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. ON: 1-2 the mix, and the rows below |
+| BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
+| SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
+| SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
 
 Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
@@ -526,6 +538,32 @@ the same samples either way, with memory locked so it never waits for a page to 
 the screen runs below it at 30 frames a second, and the buttons are read every few milliseconds.
 `CS_RATE=44100` does a little less work (the interface must run it).
 
+### Multichannel outputs
+
+On an interface with more channels (an MCHStreamer ADAT, 8 out; a MixPre-6 II in its 4-out setting), turn
+**MULTICHANNEL** on in the audio pop-up and each channel can have an output of its own, to record or mix
+elsewhere:
+
+| Out | With the defaults |
+| --- | --- |
+| 1-2 | The mix, as always (the bus: reverb, glue, the sweep, punch-ins, drive, master) |
+| 3, 4, 5, 6 | Breaks 1-4, each mono |
+| 7 | The bass, mono |
+
+Each source can go to the mix only, any mono channel from 3 to 8, or a pair (3-4, 5-6, 7-8) for a stereo break
+(panned as on the MIX page). Two sources sent to one channel are added. Its own output is the channel after its
+own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's level before the bus:
+the reverb, glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
+unless **SENT ONES IN MIX** is NO; then it leaves the mix and its reverb send. The LEDs and RESAMPLE take the mix.
+
+On an interface with fewer channels, a source whose channel isn't there stays in the mix (even with SENT ONES IN
+MIX at NO), and its row says NOT ON THIS INTERFACE; nothing is written past the interface's channels. On the
+speaker and headphones, or any stereo interface, it is the mix as before. The choices are kept in `routing.txt`.
+
+The sampler's input: **SAMPLER IN** chooses the pair with MULTICHANNEL on (B on the SAMPLE stop steps through
+it too); a mono interface's one channel feeds both sides, and a pair the interface hasn't records silence. With
+MULTICHANNEL off it is the pop-up's IN CH, as before. Everything runs at 48 kHz.
+
 **Latency, and Bricks with different interfaces.** Everything that keeps time (the MIDI clock out,
 the link, the Wi-Fi sync, following a clock, the sampler's input) works from the moment the sound
 is heard, using brickio's figure for the interface open: the buffers, then (DUPLEX) the driver's
@@ -583,6 +621,11 @@ Columbia Street speaks HI5S, the sync protocol of HI5 and Jaffedrone. Units on t
 share tempo, bar phase and transport over UDP broadcast on port 5150. Set the mode on the SONG
 page: OFF, AUTO, LEAD or FOLLOW. A unit set to LEAD wins; otherwise the lowest id leads.
 The TrimUI's Wi-Fi must be on.
+
+**With a USB audio interface the Wi-Fi sync is off by default** (the SONG page says OFF: USB AUDIO, and the mode
+is kept for later), and in audio mode Wi-Fi is turned off once the update check is done, as Wi-Fi costs the
+sound on the Brick. With the speaker and headphones it stays on, as before. `CS_WIFI=1` in `launch.sh` keeps
+Wi-Fi and the sync on with an interface too; `CS_WIFI=0` keeps Wi-Fi off.
 
 Followers line up what is heard, to within a millisecond or so: each packet carries the time it
 was sent, so Wi-Fi delays don't count, and units echo each other's packets to time the trip.

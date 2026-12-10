@@ -35,6 +35,7 @@
 #include "sync.h"
 #include "ui.h"
 #include "update.h"
+#include "route.h"
 #include "sampler.h"
 #include "usbaudio.h"
 #include "uapanel.h"
@@ -52,6 +53,7 @@
 #define CA_BUNDLE "cacert.pem"
 #define REC_DIR "rec"           /* the sampler's recordings */
 #define AUDIO_TXT "audio.txt"   /* brickio's choices: the device, the buffer, for each interface */
+#define ROUTING_TXT "routing.txt" /* the outputs on a multichannel interface (route.h), the sampler's input */
 
 static uint64_t now_us(void)
 {
@@ -108,13 +110,14 @@ static void unlock(void)
 
 /* one block of the engine, the audio lock held: the audio clock told where it
  * is, the sampler given the block (and the input, and the leading Brick's
- * sound over the link with its position) */
+ * sound over the link with its position). stems / leave: each source on its
+ * own as well, and the ones taken out of the mix (engine_render_mc) */
 static int link_rx; /* a leading Brick's sound can come in on the bottom port */
-static void render(const float *in, int16_t *s, int frames)
+static void render(const float *in, int16_t *s, int frames, float *stems, unsigned leave)
 {
     static float lk[2 * 2048];
     double p0 = engine_position(), spf = engine_steps_per_frame(), lpos = -1.0;
-    engine_render(s, frames);
+    engine_render_mc(s, stems, leave, frames);
     aclock_made(frames, engine_position(), engine_steps_per_frame());
     int lrx = link_rx && frames <= 2048; /* (brickio's blocks are; the SDL path's at most CS_BUFFER) */
     if (lrx)
@@ -127,33 +130,48 @@ static void audio_cb(void *ud, Uint8 *stream, int len)
     (void)ud;
     uint64_t t0 = perf_audio_begin(len / 4); /* the log's load and dropout counters */
     aclock_request(t0, len / 4);
-    render(NULL, (int16_t *)stream, len / 4);
+    render(NULL, (int16_t *)stream, len / 4, NULL, 0);
     perf_audio_output((const int16_t *)stream, len / 4); /* JUMP: a click made here */
     leds_audio((const short *)stream, len / 4);          /* the top bar's level meter (Brick Pro) */
     perf_audio_end(t0);
 }
 
-/* brickio's audio thread: stereo float in and out. The engine's 16-bit block
- * turned to float at the very end (the same samples as on the SDL path) */
+/* brickio's audio thread (process_mc, brickio 0.7.2): every channel of the
+ * interface in and out, routed by the table route_publish handed over (route.h):
+ * multichannel off, the mix on the pop-up's pair and the input from its pair, as
+ * before; on, 1-2 the mix and each source where it was sent. in_ch and out_ch
+ * are read each call (a hot-plug changes them). The engine's 16-bit mix turned to
+ * float at the very end (the same samples as on the SDL path). Nothing here
+ * allocates, logs or touches a file; the engine's own lock (bio_mx, shared with the
+ * screen's edits) is the one lock, as before */
 #define BIO_MAX 2048
-static void bio_process(const float *in, float *out, int frames, int have_input, void *ud)
+static RouteBox routes;
+static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud)
 {
     (void)ud;
     static int16_t s[2 * BIO_MAX];
+    static float st[2 * BIO_MAX], stems[(size_t)BIO_MAX * STEM_W];
+    const RouteTable *t = route_acquire(&routes);
+    const RouteOut *o = route_out_for(t, out_ch);
+    const RouteIn *ri = route_in_for(t, in_ch);
+    float *sm = o->lanes ? stems : NULL;
+    int live_in = have_input && in && in_ch > 0;
     uint64_t t0 = perf_audio_begin(frames);
     aclock_request(t0, frames);
     for (int done = 0; done < frames;) {
         int n = frames - done < BIO_MAX ? frames - done : BIO_MAX;
+        if (live_in)
+            route_in(ri, in + (size_t)done * (size_t)in_ch, in_ch, st, n);
         pthread_mutex_lock(&bio_mx);
-        render(have_input ? in + 2 * done : NULL, s, n);
+        render(live_in ? st : NULL, s, n, sm, o->leave);
         pthread_mutex_unlock(&bio_mx);
-        for (int i = 0; i < 2 * n; i++)
-            out[2 * done + i] = s[i] * (1.f / 32768.f);
+        route_out(o, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
         perf_audio_output(s, n);
         leds_audio(s, n);
         done += n;
     }
     perf_audio_end(t0);
+    route_release(&routes);
 }
 
 /* what the sound takes to be heard, and the input's lateness for the sampler:
@@ -197,7 +215,39 @@ static int bio_have_input(void)
     return st.have_input;
 }
 
-/* the input's interface for the SAMPLE stop: "Bluebox" and its pair */
+/* ------------------------------------------- outputs and input (route.h) */
+
+/* the settings, the main thread's (kept in routing.txt); the audio thread
+ * reads only the tables route_publish builds from them */
+static RouteSettings rset;
+static void route_changed(void)
+{
+    route_publish(&routes, &rset);
+    if (!route_save(&rset, ROUTING_TXT))
+        perf_log("AUDIO", "routing: could not write %s", ROUTING_TXT);
+}
+/* the pop-up's pairs (OUT CH, IN CH) are the routing's with multichannel off:
+ * followed each frame, a new table only when one moves */
+static void route_follow(const UaStatus *st)
+{
+    if (st->in_pair == rset.pop_in_pair && st->out_pair == rset.pop_out_pair)
+        return;
+    rset.pop_in_pair = st->in_pair, rset.pop_out_pair = st->out_pair;
+    route_publish(&routes, &rset);
+}
+static void route_log(void)
+{
+    char d[96] = "";
+    for (int v = 0; v < RT_NSRC; v++)
+        snprintf(d + strlen(d), sizeof d - strlen(d), "%s%s", v ? ", " : "", route_dest_name(rset.dest[v]));
+    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass: %s; %s; the sampler from %d-%d",
+             rset.multichannel ? "on" : "off (the mix on OUT CH, the sampler on IN CH)", d,
+             rset.leave_mix ? "out of the mix when on their own output" : "in the mix too", 2 * rset.in_pair + 1,
+             2 * rset.in_pair + 2);
+}
+
+/* the input's interface for the SAMPLE stop: "Bluebox" and its pair (multichannel
+ * on: the routing's; off: the pop-up's IN CH) */
 static int bio_input_info(char *name, int n, int *pair, int *npairs)
 {
     UaStatus st;
@@ -206,11 +256,129 @@ static int bio_input_info(char *name, int n, int *pair, int *npairs)
         return 0;
     /* ALSA's long names ("Bluebox, USB Audio"): up to the comma */
     snprintf(name, (size_t)n, "%.*s", (int)strcspn(st.in_name, ","), st.in_name);
-    *pair = st.in_pair;
+    *pair = rset.multichannel ? rset.in_pair : st.in_pair;
     *npairs = st.in_ch / 2 > 0 ? st.in_ch / 2 : 1;
+    if (rset.multichannel && *npairs > RT_LANES / 2)
+        *npairs = RT_LANES / 2;
     return 1;
 }
-static void bio_next_pair(void) { ua_cycle_pair(1, 1); }
+static void bio_next_pair(void)
+{
+    if (!rset.multichannel) {
+        ua_cycle_pair(1, 1);
+        return;
+    }
+    UaStatus st;
+    ua_status(&st);
+    int np = st.in_ch / 2 > 0 ? st.in_ch / 2 : 1;
+    if (np > RT_LANES / 2)
+        np = RT_LANES / 2;
+    rset.in_pair = (rset.in_pair + 1) % np;
+    route_changed();
+}
+
+/* the pop-up's rows of Columbia Street's own (hold MENU), under brickio's */
+static int pop_out_ch(void)
+{
+    UaStatus st;
+    ua_status(&st);
+    return st.out_ch;
+}
+static void v_multi(char *b, int n, void *ud)
+{
+    (void)ud;
+    snprintf(b, (size_t)n, "%s", rset.multichannel ? "ON: 1-2 THE MIX" : "OFF: THE MIX ON OUT CH");
+}
+static void a_multi(int dir, void *ud)
+{
+    (void)dir, (void)ud;
+    rset.multichannel = !rset.multichannel;
+    route_changed();
+    route_log();
+}
+static void v_dest(char *b, int n, void *ud)
+{
+    int v = (int)(intptr_t)ud, d = rset.dest[v];
+    if (!rset.multichannel)
+        snprintf(b, (size_t)n, "%s (WHEN ON)", route_dest_name(d));
+    else if (d != RD_MIX && !route_dest_fits(d, pop_out_ch()))
+        snprintf(b, (size_t)n, "%s: NOT ON THIS INTERFACE", route_dest_name(d));
+    else
+        snprintf(b, (size_t)n, "%s", route_dest_name(d));
+}
+static void a_dest(int dir, void *ud)
+{
+    int v = (int)(intptr_t)ud;
+    rset.dest[v] = ((rset.dest[v] + (dir < 0 ? -1 : 1)) % RD_COUNT + RD_COUNT) % RD_COUNT;
+    route_changed();
+}
+static void v_leave(char *b, int n, void *ud)
+{
+    (void)ud;
+    snprintf(b, (size_t)n, "%s", rset.leave_mix ? "NO: ITS OWN OUTPUT ONLY" : "YES");
+}
+static void a_leave(int dir, void *ud)
+{
+    (void)dir, (void)ud;
+    rset.leave_mix = !rset.leave_mix;
+    route_changed();
+}
+static void v_inpair(char *b, int n, void *ud)
+{
+    (void)ud;
+    UaStatus st;
+    ua_status(&st);
+    int a = 2 * rset.in_pair + 1;
+    if (!rset.multichannel)
+        snprintf(b, (size_t)n, "%d-%d (WHEN ON; NOW IN CH)", a, a + 1);
+    else if (!st.have_input || !route_in_fits(rset.in_pair, st.in_ch))
+        snprintf(b, (size_t)n, "%d-%d: NOT ON THIS INTERFACE", a, a + 1);
+    else
+        snprintf(b, (size_t)n, "%d-%d", a, a + 1);
+}
+static void a_inpair(int dir, void *ud)
+{
+    (void)ud;
+    rset.in_pair = ((rset.in_pair + (dir < 0 ? -1 : 1)) % (RT_LANES / 2) + RT_LANES / 2) % (RT_LANES / 2);
+    route_changed();
+}
+static const UapRow route_rows[] = {
+    {"MULTICHANNEL", v_multi, a_multi, NULL, NULL},
+    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0},
+    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1},
+    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2},
+    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3},
+    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS},
+    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL},
+    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL},
+};
+
+/* Wi-Fi with a USB audio interface: off by default (the Wi-Fi sync held off with
+ * it), as it was with the speaker and headphones otherwise. CS_WIFI=1 keeps it on
+ * (the sync too), CS_WIFI=0 has it off from the start (brickio's audio mode). Wi-Fi
+ * stays on while the update check needs it. Main thread, each frame */
+static int wifi_env = -1; /* CS_WIFI: -1 not set, 0, 1 */
+static void wifi_follow(const UaStatus *st, int update_auto)
+{
+    static int was_on = 1, held;
+    int usb = st->key_out[0] != 0;
+    int hold = usb && wifi_env != 1;
+    if (hold != held) {
+        held = hold;
+        wifi_sync_hold(hold);
+        perf_log("AUDIO", "Wi-Fi sync %s", hold ? "held off: a USB audio interface (CS_WIFI=1 keeps it)" : "on again");
+        if (song.sync_mode != SYNC_OFF)
+            ui_notice(hold ? "WIFI SYNC OFF WITH USB AUDIO" : "WIFI SYNC ON AGAIN");
+    }
+    if (wifi_env >= 0)
+        return; /* brickio's audio mode keeps it as CS_WIFI says */
+    int u = update_status()->state;
+    int on = !usb || (update_auto && (u == UP_IDLE || u == UP_CHECKING || u == UP_INSTALLING));
+    if (on != was_on) {
+        was_on = on;
+        ua_wifi(on); /* (nothing without the audio mode: Wi-Fi then stays as it is) */
+    }
+}
 
 static void bio_opened(int frames, const char *device)
 {
@@ -998,8 +1166,12 @@ int main(int argc, char **argv)
         const char *p = getenv("CS_AUDIO_PATH");
         use_bio = !(p && !strcasecmp(p, "sdl"));
     }
-    /* the Wi-Fi sync (HI5S) needs Wi-Fi: brickio's audio mode leaves it on (CS_WIFI=0 still turns it off) */
-    setenv("CS_WIFI", "1", 0);
+    /* the Wi-Fi sync (HI5S) needs Wi-Fi: brickio's audio mode leaves it on with the speaker and headphones, and
+     * turns it off with a USB audio interface (wifi_follow); CS_WIFI=1 keeps it on, CS_WIFI=0 off */
+    {
+        const char *w = getenv("CS_WIFI");
+        wifi_env = w && *w ? *w == '1' : -1;
+    }
     if (use_bio) {
         uap_set_title("Columbia Street");
         ua_settings(AUDIO_TXT); /* the pop-up's audio mode and driver, read before they start */
@@ -1097,15 +1269,26 @@ int main(int argc, char **argv)
     sampler_init(rate, REC_DIR);
     int have_audio = 0;
     if (use_bio) {
-        /* both ways: a USB interface's input is the sampler's (DUPLEX on one interface) */
-        UaConfig ac = {.app = "CS", .process = bio_process, .log = perf_log, .settings = AUDIO_TXT, .opened = bio_opened,
-                       .rate = rate};
+        /* both ways: a USB interface's input is the sampler's (DUPLEX on one interface). Every channel comes to
+         * the app (process_mc), routed by route.h: multichannel off, as before */
+        route_default(&rset);
+        route_load(&rset, ROUTING_TXT);
+        route_box_init(&routes, &rset);
+        uap_set_rows("COLUMBIA STREET'S OUTPUTS", route_rows, (int)(sizeof route_rows / sizeof route_rows[0]));
+        UaConfig ac = {.app = "CS", .process_mc = bio_process_mc, .log = perf_log, .settings = AUDIO_TXT,
+                       .opened = bio_opened, .rate = rate};
         ui_lock = lock;
         ui_unlock = unlock;
         ui_audio_input = bio_have_input;
         ui_input_info = bio_input_info;
         ui_input_next_pair = bio_next_pair;
         ua_start(&ac);
+        {
+            UaStatus st;
+            ua_status(&st);
+            route_follow(&st); /* the pop-up's pairs, as audio.txt had them */
+        }
+        route_log();
         have_audio = 1;
         perf_log("AUDIO", "path: brickio (lib/brickio %s); CS_AUDIO_PATH=sdl for the old one", CS_BRICKIO);
     }
@@ -1186,10 +1369,14 @@ int main(int argc, char **argv)
         if (use_bio) {
             int notes = ua_tick(); /* the watchdog, hot-plug, the buffer */
             char nb[96];
-            for (int bit = 1; bit <= UA_NOTE_REOPEN; bit <<= 1)
+            for (int bit = 1; bit <= UA_NOTE_LAST; bit <<= 1) /* every note, the clock's (0.7.2) and later ones too */
                 if ((notes & bit) && ua_note_text(bit, nb, sizeof nb))
                     ui_notice(nb);
             bio_latency();
+            UaStatus st;
+            ua_status(&st);
+            route_follow(&st);
+            wifi_follow(&st, update_auto);
         }
         static int sw_frame;
         if (sw_frame++ % 3 == 0) /* the side switch, 10 times a second */

@@ -30,6 +30,10 @@
 #include "sync.h"
 /* the engine, for brickio's Wi-Fi sync (sync_init, sync_core_init) */
 const SyncClock *wifi_clock(void);
+/* the Wi-Fi sync held off whatever the SONG page's mode (a USB audio interface is connected: Wi-Fi is off
+ * with it unless CS_WIFI=1), the mode kept for when it's let go. Main thread */
+void wifi_sync_hold(int on);
+int wifi_sync_held(void);
 
 /* brickio's reader (real time), the Brick link's follower on the bottom port
  * (CS_LINK=0 leaves it alone), and the clock's own thread (every millisecond,
