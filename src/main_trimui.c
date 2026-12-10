@@ -256,7 +256,15 @@ static void route_log(void)
     char d[128] = "";
     for (int v = 0; v < RT_NSRC; v++)
         snprintf(d + strlen(d), sizeof d - strlen(d), "%s%s", v ? ", " : "", route_dest_name(rset.dest[v]));
-    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass, reverb: %s; %s; the sampler from %d-%d",
+    char r[96] = "";
+    for (int v = 0; v < RT_NREC; v++) {
+        int p = rset.rec_in[v];
+        if (p >= 0)
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%s%d-%d", v ? ", " : "", 2 * p + 1, 2 * p + 2);
+        else
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%ssame", v ? ", " : "");
+    }
+    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass, reverb: %s; %s; the sampler from %d-%d; REC1-REC4 from %s",
              rset.multichannel ? "on" : "off (the mix on OUT CH, the sampler on IN CH)", d,
              rset.leave_mix ? "out of the mix when on their own output" : "in the mix too", 2 * rset.in_pair + 1,
              2 * rset.in_pair + 2, r);
