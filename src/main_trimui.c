@@ -320,7 +320,7 @@ static void mc_apply(int on, int stems, int leave)
 {
     rset.multichannel = on;
     if (on) {
-        for (int v = 0; v < RT_NSRC; v++)
+        for (int v = 0; v < NV; v++) /* breaks 1-4 and the bass: the reverb's return keeps its own row's choice */
             rset.dest[v] = stems ? RD_CH3 + v : RD_MIX;
         rset.leave_mix = leave;
     }
@@ -337,7 +337,7 @@ static int p_which(void *ud)
     if (!rset.multichannel)
         return 0;
     int mix = 1, stems = 1;
-    for (int v = 0; v < RT_NSRC; v++)
+    for (int v = 0; v < NV; v++) /* (the reverb's row is its own, whatever the preset) */
         mix &= rset.dest[v] == RD_MIX, stems &= rset.dest[v] == RD_CH3 + v;
     return mix ? 1 : stems ? (rset.leave_mix ? 3 : 2) : -1;
 }
@@ -396,16 +396,6 @@ static void a_inpair(int dir, void *ud)
     rset.in_pair = ((rset.in_pair + (dir < 0 ? -1 : 1)) % (RT_LANES / 2) + RT_LANES / 2) % (RT_LANES / 2);
     route_changed();
 }
-#define DETAIL UAP_ROW_DETAIL
-static const UapRow route_rows[] = {
-    {"MULTICHANNEL", v_multi, uap_preset_adjust, NULL, (void *)&mc_presets, UAP_ROW_FOLD},
-    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0, DETAIL},
-    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1, DETAIL},
-    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2, DETAIL},
-    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3, DETAIL},
-    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS, DETAIL},
-    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL, DETAIL},
-    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL, DETAIL},
 /* REC1 IN .. REC4 IN: SAME (the SAMPLER IN row's pair, or IN CH with multichannel off), or a pair of its own */
 static void v_recin(char *b, int n, void *ud)
 {
@@ -433,20 +423,21 @@ static void a_recin(int dir, void *ud)
     rset.rec_in[v] = k - 1;
     route_changed();
 }
+#define DETAIL UAP_ROW_DETAIL
 static const UapRow route_rows[] = {
-    {"MULTICHANNEL", v_multi, a_multi, NULL, NULL},
-    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0},
-    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1},
-    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2},
-    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3},
-    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS},
-    {"REVERB", v_dest, a_dest, NULL, (void *)(intptr_t)V_VERB},
-    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL},
-    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL},
-    {"REC1 IN", v_recin, a_recin, NULL, (void *)(intptr_t)0},
-    {"REC2 IN", v_recin, a_recin, NULL, (void *)(intptr_t)1},
-    {"REC3 IN", v_recin, a_recin, NULL, (void *)(intptr_t)2},
-    {"REC4 IN", v_recin, a_recin, NULL, (void *)(intptr_t)3},
+    {"MULTICHANNEL", v_multi, uap_preset_adjust, NULL, (void *)&mc_presets, UAP_ROW_FOLD},
+    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0, DETAIL},
+    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1, DETAIL},
+    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2, DETAIL},
+    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3, DETAIL},
+    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS, DETAIL},
+    {"REVERB", v_dest, a_dest, NULL, (void *)(intptr_t)V_VERB, DETAIL},
+    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL, DETAIL},
+    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL, DETAIL},
+    {"REC1 IN", v_recin, a_recin, NULL, (void *)(intptr_t)0, DETAIL},
+    {"REC2 IN", v_recin, a_recin, NULL, (void *)(intptr_t)1, DETAIL},
+    {"REC3 IN", v_recin, a_recin, NULL, (void *)(intptr_t)2, DETAIL},
+    {"REC4 IN", v_recin, a_recin, NULL, (void *)(intptr_t)3, DETAIL},
 };
 #undef DETAIL
 

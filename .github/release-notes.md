@@ -33,6 +33,12 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/
 - Each break channel has its own sampler, with its own source and input pair (REC1 IN - REC4 IN in the pop-up, or B
   on that channel's SAMPLE stop; SAME, the default, is the sampler's pair as before). Arm several channels and they
   start on the same bar line, so one bar of four instruments on an MCHStreamer can go into four channels at once.
+- The reverb can have its own output too (the REVERB row, MIX ONLY by default): on 7-8, with the sent ones out
+  of the mix, every channel's send still feeds it, so a desk can rebuild the whole sound with its reverb.
+- The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
+  shows when that clock isn't there.
+- brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the
+  newer USB audio driver fixed ("open: Invalid argument" on high-speed interfaces, and a kernel Oops).
 
 **New: name a sample and move it into a folder**
 - On the CHOP page, A on the CHOP stop opens the name pop-up for the channel's break: type a name on the on-screen
@@ -42,10 +48,6 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/
 **Fix: the recordings come back**
 - REC1-REC4 (`rec/`) load again with every set and at start-up, as they were meant to; before, they were only there
   until the app closed or the set changed.
-- The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
-  shows when that clock isn't there.
-- brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the
-  newer USB audio driver fixed ("open: Invalid argument" on high-speed interfaces, and a kernel Oops).
 
 **Change: Wi-Fi sync off with a USB audio interface**
 - While a USB audio interface is connected the Wi-Fi sync is held off and, in audio mode, Wi-Fi is turned off once
