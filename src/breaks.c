@@ -1,4 +1,5 @@
 #include "breaks.h"
+#include "samplefs.h" /* lib/brickio: sample names and folders, the same in every app */
 
 #include <ctype.h>
 #include <errno.h>
@@ -749,28 +750,14 @@ int breaks_load_set(int i)
 
 int breaks_new_set(char *name, int n)
 {
-    char path[1100];
-    struct stat st;
-    for (int k = 1; k < 1000; k++) {
-        snprintf(name, (size_t)n, SAMPLE_SET "%d", k);
-        snprintf(path, sizeof path, "%s/%s", set_root, name);
-        if (stat(path, &st) == 0)
-            continue;
-        mkdir(set_root, 0755);
-        if (mkdir(path, 0755) != 0)
-            return -1;
-        snprintf(path, sizeof path, "%s/%s/" SET_MARK, set_root, name);
-        FILE *f = fopen(path, "w");
-        if (!f)
-            return -1;
-        fputs("Columbia Street: a set for sampling into (listed while empty)\n", f);
-        fclose(f);
-        char root[sizeof set_root];
-        snprintf(root, sizeof root, "%s", set_root); /* (scanning sets set_root from its argument) */
-        breaks_scan_sets(root);
-        return breaks_find_set(name);
-    }
-    return -1;
+    /* SAMPLES1, SAMPLES2 ...: brickio's samplefs, the same folders as the other apps' */
+    sfs_fresh_folder(set_root, SAMPLE_SET, name, n);
+    if (sfs_make_folder(set_root, name, SET_MARK, SET_MARK_TEXT))
+        return -1;
+    char root[sizeof set_root];
+    snprintf(root, sizeof root, "%s", set_root); /* (scanning sets set_root from its argument) */
+    breaks_scan_sets(root);
+    return breaks_find_set(name);
 }
 
 static int is_rec_name(const char *nm) { return !strncmp(nm, "REC", 3) && nm[3] >= '1' && nm[3] <= '0' + NREC && !nm[4]; }
@@ -898,7 +885,9 @@ int breaks_bank_move(int i, const char *name, const char *to, char *label, char 
         snprintf(err, (size_t)en, "%s'S BREAKS STAY: UPDATES REPLACE THEM", CURATED_SET);
         return 0;
     }
-    if (!name || !*name || strchr(name, '/') || strchr(name, '_') || name[0] == '.') {
+    char nm[NP_NAME_MAX + 1];
+    np_fit(nm, sizeof nm, name, NP_NAME_MAX);
+    if (!name || !*nm || strcmp(nm, name)) {
         snprintf(err, (size_t)en, "NOT A NAME");
         return 0;
     }
@@ -912,38 +901,23 @@ int breaks_bank_move(int i, const char *name, const char *to, char *label, char 
     if (ti >= 0)
         set_dir(ti, dir, sizeof dir);
     else {
-        if (!to || !*to || strchr(to, '/') || to[0] == '.') {
-            snprintf(err, (size_t)en, "NOT A FOLDER NAME");
+        int r = sfs_make_folder(set_root, to, SET_MARK, SET_MARK_TEXT);
+        if (r) {
+            snprintf(err, (size_t)en, r == EINVAL ? "NOT A FOLDER NAME" : "COULDN'T MAKE %.20s", to ? to : "");
             return 0;
         }
         snprintf(dir, sizeof dir, "%s/%s", set_root, to);
-        mkdir(set_root, 0755);
-        if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
-            snprintf(err, (size_t)en, "COULDN'T MAKE %.20s", to);
-            return 0;
-        }
-        char mark[1200];
-        snprintf(mark, sizeof mark, "%s/" SET_MARK, dir);
-        FILE *f = fopen(mark, "w");
-        if (f) {
-            fputs("Columbia Street: a set for sampling into (listed while empty)\n", f);
-            fclose(f);
-        }
     }
     /* its new name: the name, then what followed the old one's first '_' (its bars, its tempo, its cut) */
-    const char *base = strrchr(from, '/');
-    base = base ? base + 1 : from;
-    const char *tail = strchr(base, '_');
-    if (!tail)
-        tail = strrchr(base, '.');
-    char dest[1300];
-    snprintf(dest, sizeof dest, "%s/%s%s", dir, name, tail ? tail : "");
-    if (strcmp(dest, from) && access(dest, F_OK) == 0) {
+    char tail[256], dest[1300];
+    sfs_split(from, NULL, 0, tail, sizeof tail);
+    int r = sfs_move(from, dir, name, tail, dest, sizeof dest);
+    if (r == EEXIST) {
         snprintf(err, (size_t)en, "%.16s IS TAKEN THERE", name);
         return 0;
     }
-    if (strcmp(dest, from) && rename(from, dest) != 0) {
-        snprintf(err, (size_t)en, "COULDN'T MOVE IT (%s)", strerror(errno));
+    if (r) {
+        snprintf(err, (size_t)en, "COULDN'T MOVE IT (%s)", strerror(r));
         return 0;
     }
     if (ti < 0) { /* the new folder listed (the set in banks[] keeps its place by name) */

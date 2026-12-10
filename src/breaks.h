@@ -23,6 +23,7 @@
 #define LOOSE_SET "BREAKS"  /* the .wav files straight in breaks/ */
 #define SAMPLE_SET "SAMPLES" /* the sets made for sampling into: SAMPLES1, SAMPLES2 ... */
 #define SET_MARK ".sampleset" /* in a set made here: listed and loaded while still empty */
+#define SET_MARK_TEXT "Columbia Street: a set for sampling into (listed while empty)\n"
 #define EMPTY_BANK "EMPTY"  /* an empty set's silent stand-in, until the first recording takes its place */
 
 /* how a bank is cut: at its hits (onsets, on the 16th grid when its tempo is
