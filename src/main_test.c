@@ -1692,31 +1692,38 @@ int main(int argc, char **argv)
         leds_audio(pk, 256);
         leds_sticks(0.f, 1.f, 1.f, 0.f);
         leds_update(0);
-        usleep(80000); /* the LED thread writes it */
+        /* the LED thread writes it: read until the frame is all there (a slow runner takes longer), at most 2 s */
         char frame[400] = "", en[16] = "";
-        snprintf(fp, sizeof fp, "%s/frame_hex", ld);
-        FILE *f = fopen(fp, "r");
-        if (f) {
-            if (!fgets(frame, sizeof frame, f))
-                frame[0] = 0;
-            fclose(f);
-        }
-        snprintf(fp, sizeof fp, "%s/effect_enable", ld);
-        if ((f = fopen(fp, "r"))) {
-            if (!fgets(en, sizeof en, f))
-                en[0] = 0;
-            fclose(f);
-        }
         unsigned v[23] = {0};
-        int n = 0;
-        for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
-            n++;
-        int ok = started && n == 23 && en[0] == '0' && v[9] == 0xff2030 && !v[8]; /* F1 lit, F2 dark */
-        for (int k = 0; k < 4; k++)
-            ok &= v[k] != 0 && v[4 + k] == 0 && v[18 + k] != 0; /* the bar's left half, the shoulders */
-        ok &= v[10] && !v[11] && !v[12] && v[13];                 /* the left ring: upper corners */
-        ok &= !v[14] && !v[15] && v[16] == 0xffb428 && v[17] == 0xffb428; /* the right ring: right corners */
-        ok &= !v[22];
+        int ok = 0;
+        FILE *f;
+        for (int tries = 0; tries < 100 && !ok; tries++) {
+            usleep(20000);
+            frame[0] = en[0] = 0;
+            memset(v, 0, sizeof v);
+            snprintf(fp, sizeof fp, "%s/frame_hex", ld);
+            f = fopen(fp, "r");
+            if (f) {
+                if (!fgets(frame, sizeof frame, f))
+                    frame[0] = 0;
+                fclose(f);
+            }
+            snprintf(fp, sizeof fp, "%s/effect_enable", ld);
+            if ((f = fopen(fp, "r"))) {
+                if (!fgets(en, sizeof en, f))
+                    en[0] = 0;
+                fclose(f);
+            }
+            int n = 0;
+            for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
+                n++;
+            ok = started && n == 23 && en[0] == '0' && v[9] == 0xff2030 && !v[8]; /* F1 lit, F2 dark */
+            for (int k = 0; k < 4; k++)
+                ok &= v[k] != 0 && v[4 + k] == 0 && v[18 + k] != 0; /* the bar's left half, the shoulders */
+            ok &= v[10] && !v[11] && !v[12] && v[13];                 /* the left ring: upper corners */
+            ok &= !v[14] && !v[15] && v[16] == 0xffb428 && v[17] == 0xffb428; /* the right ring: right corners */
+            ok &= !v[22];
+        }
         leds_stop();
         live.playing = 0;
         unsetenv("CS_LED_FRAME");
