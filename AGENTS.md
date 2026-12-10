@@ -75,6 +75,12 @@ its set's name (`Song.break_set`, after the v0.6 fields); opening one with anoth
 set first and the song after it (`song_open` in `src/ui.c`), and start-up opens `columbia.sav`'s
 set. Sets are new on the TrimUI, like the mute scenes.
 
+The break channels' ATTACK, RELEASE and GATE (`B_ATK`, `B_REL`, `B_GATE`, new on the TrimUI) widened
+`Pattern` from v0.12 (`NP` 16, was `NP_V11` 13), so song files are `"CST2"`: `song_read` widens a `"CST1"`
+song's patterns (`song_upgrade_v1`, the new params 0, which is off) and the older-version checks then work
+on the size it has in this layout; the tests write old songs with `write_v1`. All three at 0 keep the
+engine sample for sample as before (`head_env` only runs when one is set).
+
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints in `src/ui.c`. When you change the engine, run `make
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).

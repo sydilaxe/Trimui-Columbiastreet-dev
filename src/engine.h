@@ -20,7 +20,8 @@
 #define NBRK 4  /* break channels 0..3; channel 4 is the bass */
 #define V_BASS 4
 #define NROW 3
-#define NP 13   /* params per channel */
+#define NP 16   /* params per channel */
+#define NP_V11 13 /* up to v0.11: the breaks had no ATTACK, RELEASE and GATE */
 #define MAX_STEPS 32
 #define NSLOT 10 /* pattern memory A..J */
 #define NSLOT_V4 8 /* A..H, where they were saved up to v0.4; I and J come after */
@@ -33,8 +34,15 @@ enum { TRIG_HIT = 1, TRIG_ROLL = 2, TRIG_ALT = 4 };
 /* break channel params */
 enum {
     B_BANK, B_SLICE, B_MODE, B_RANGE, B_PITCH, B_FIT, B_LEN,
-    B_ROLL, B_ALT, B_TONE, B_BITS, B_RATE, B_COMP
+    B_ROLL, B_ALT, B_TONE, B_BITS, B_RATE, B_COMP,
+    /* v0.12: the slice's attack and release, in % of the length it plays
+     * (after LENGTH), so the shape follows the slice as LENGTH shortens it;
+     * 0 and 0 (the default, and older songs) play the slice as before;
+     * GATE cuts every hit at most a 1/32, 1/16 or 1/8 long (0 off), and the
+     * envelope shapes what is left */
+    B_ATK, B_REL, B_GATE
 };
+enum { GATE_OFF, GATE_32, GATE_16, GATE_8, NGATE };
 /* how a hit picks its slice */
 enum { MODE_FIX, MODE_WALK, MODE_GRID, MODE_RAND, NMODE };
 /* what the ALT cell does to a hit */
@@ -77,6 +85,13 @@ typedef struct {
     int param[NV][NP];
     uint8_t mute[NV];
 } Pattern;
+
+/* a pattern as saved up to v0.11 (song files "CST1"), which song_load brings up to date */
+typedef struct {
+    Cell cell[NV][NROW];
+    int param[NV][NP_V11];
+    uint8_t mute[NV];
+} PatternV11;
 
 /* Everything the user edits; saved to disk as-is. */
 typedef struct {
@@ -200,6 +215,10 @@ void engine_render(int16_t *out, int frames);
 #define STEM_W (3 * NV)
 void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames);
 void engine_audition(int v);
+/* how a plain hit of slice on break channel v plays, for the CHOP page's picture:
+ * the bank samples it runs over (after LENGTH and GATE), and its ATTACK and
+ * RELEASE as fractions of that (0..1 together) */
+double brk_shape(int v, int slice, float *atk, float *rel);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
@@ -247,6 +266,8 @@ void engine_banks_changed(void);
 void engine_bank_replaced(int i);
 int song_save(const char *path);
 int song_load(const char *path);
+/* a song saved up to v0.11 (n bytes) into s; the size it has now (for the tests) */
+size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s);
 
 void slot_save(int i);
 void slot_load(int i); /* now when stopped, at the next switch_div when playing */
