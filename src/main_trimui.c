@@ -109,11 +109,12 @@ static void unlock(void)
 }
 
 /* one block of the engine, the audio lock held: the audio clock told where it
- * is, the sampler given the block (and the input, and the leading Brick's
- * sound over the link with its position). stems / leave: each source on its
- * own as well, and the ones taken out of the mix (engine_render_mc) */
+ * is, the sampler given the block (and each break channel's input, NULL for
+ * none, and the leading Brick's sound over the link with its position).
+ * stems / leave: each source on its own as well, and the ones taken out of the
+ * mix (engine_render_mc) */
 static int link_rx; /* a leading Brick's sound can come in on the bottom port */
-static void render(const float *in, int16_t *s, int frames, float *stems, unsigned leave)
+static void render(const float *const *in, int16_t *s, int frames, float *stems, unsigned leave)
 {
     static float lk[2 * 2048];
     double p0 = engine_position(), spf = engine_steps_per_frame(), lpos = -1.0;
@@ -123,7 +124,7 @@ static void render(const float *in, int16_t *s, int frames, float *stems, unsign
     int lrx = link_rx && frames <= 2048; /* (brickio's blocks are; the SDL path's at most CS_BUFFER) */
     if (lrx)
         midi_link_pull(lk, frames, &lpos);
-    sampler_audio(in, lrx ? lk : NULL, lpos, s, frames, p0, spf);
+    sampler_audio_mc(in, lrx ? lk : NULL, lpos, s, frames, p0, spf);
 }
 
 static void audio_cb(void *ud, Uint8 *stream, int len)
@@ -151,10 +152,23 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
 {
     (void)ud;
     static int16_t s[2 * BIO_MAX];
-    static float st[2 * BIO_MAX], stems[(size_t)BIO_MAX * STEM_W];
+    static float st[RT_NREC][2 * BIO_MAX], stems[(size_t)BIO_MAX * STEM_W];
     const RouteTable *t = route_acquire(&routes);
     const RouteOut *o = route_out_for(t, out_ch);
-    const RouteIn *ri = route_in_for(t, in_ch);
+    /* each break channel's sampler its own pair (the same pair copied once and shared) */
+    const RouteIn *ri[RT_NREC];
+    const float *ins[RT_NREC];
+    int own[RT_NREC];
+    for (int v = 0; v < RT_NREC; v++) {
+        ri[v] = route_rec_for(t, v, in_ch);
+        own[v] = v;
+        for (int u = 0; u < v; u++)
+            if (own[u] == u && ri[u]->l == ri[v]->l && ri[u]->r == ri[v]->r) {
+                own[v] = u;
+                break;
+            }
+        ins[v] = st[own[v]];
+    }
     float *sm = o->lanes ? stems : NULL;
     int live_in = have_input && in && in_ch > 0;
     uint64_t t0 = perf_audio_begin(frames);
@@ -162,9 +176,11 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
     for (int done = 0; done < frames;) {
         int n = frames - done < BIO_MAX ? frames - done : BIO_MAX;
         if (live_in)
-            route_in(ri, in + (size_t)done * (size_t)in_ch, in_ch, st, n);
+            for (int v = 0; v < RT_NREC; v++)
+                if (own[v] == v)
+                    route_in(ri[v], in + (size_t)done * (size_t)in_ch, in_ch, st[v], n);
         pthread_mutex_lock(&bio_mx);
-        render(live_in ? st : NULL, s, n, sm, o->leave);
+        render(live_in ? ins : NULL, s, n, sm, o->leave);
         pthread_mutex_unlock(&bio_mx);
         route_out(o, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
         perf_audio_output(s, n);
@@ -245,40 +261,48 @@ static void route_log(void)
     char d[96] = "";
     for (int v = 0; v < RT_NSRC; v++)
         snprintf(d + strlen(d), sizeof d - strlen(d), "%s%s", v ? ", " : "", route_dest_name(rset.dest[v]));
-    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass: %s; %s; the sampler from %d-%d",
+    char r[96] = "";
+    for (int v = 0; v < RT_NREC; v++) {
+        int p = rset.rec_in[v];
+        if (p >= 0)
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%s%d-%d", v ? ", " : "", 2 * p + 1, 2 * p + 2);
+        else
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%ssame", v ? ", " : "");
+    }
+    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass: %s; %s; the sampler from %d-%d; REC1-REC4 from %s",
              rset.multichannel ? "on" : "off (the mix on OUT CH, the sampler on IN CH)", d,
              rset.leave_mix ? "out of the mix when on their own output" : "in the mix too", 2 * rset.in_pair + 1,
-             2 * rset.in_pair + 2);
+             2 * rset.in_pair + 2, r);
 }
 
-/* the input's interface for the SAMPLE stop: "Bluebox" and its pair (multichannel
- * on: the routing's; off: the pop-up's IN CH) */
-static int bio_input_info(char *name, int n, int *pair, int *npairs)
+/* the input's interface for channel v's SAMPLE stop: "Bluebox" and the pair
+ * that channel's sampler takes (its own, or SAME: multichannel on, the
+ * routing's; off, the pop-up's IN CH), of how many the interface has */
+static int in_pairs(const UaStatus *st)
+{
+    int np = st->in_ch / 2 > 0 ? st->in_ch / 2 : 1;
+    return np > RT_INPAIRS ? RT_INPAIRS : np;
+}
+static int bio_input_info(int v, char *name, int n, int *pair, int *npairs)
 {
     UaStatus st;
     ua_status(&st);
-    if (!st.have_input)
+    if (!st.have_input || v < 0 || v >= RT_NREC)
         return 0;
     /* ALSA's long names ("Bluebox, USB Audio"): up to the comma */
     snprintf(name, (size_t)n, "%.*s", (int)strcspn(st.in_name, ","), st.in_name);
-    *pair = rset.multichannel ? rset.in_pair : st.in_pair;
-    *npairs = st.in_ch / 2 > 0 ? st.in_ch / 2 : 1;
-    if (rset.multichannel && *npairs > RT_LANES / 2)
-        *npairs = RT_LANES / 2;
+    *pair = route_rec_pair(&rset, v);
+    *npairs = in_pairs(&st);
     return 1;
 }
-static void bio_next_pair(void)
+/* B on channel v's SAMPLE stop: that channel's own next pair (the others keep theirs) */
+static void bio_next_pair(int v)
 {
-    if (!rset.multichannel) {
-        ua_cycle_pair(1, 1);
+    if (v < 0 || v >= RT_NREC)
         return;
-    }
     UaStatus st;
     ua_status(&st);
-    int np = st.in_ch / 2 > 0 ? st.in_ch / 2 : 1;
-    if (np > RT_LANES / 2)
-        np = RT_LANES / 2;
-    rset.in_pair = (rset.in_pair + 1) % np;
+    rset.rec_in[v] = (route_rec_pair(&rset, v) + 1) % in_pairs(&st);
     route_changed();
 }
 
@@ -347,6 +371,33 @@ static void a_inpair(int dir, void *ud)
     rset.in_pair = ((rset.in_pair + (dir < 0 ? -1 : 1)) % (RT_LANES / 2) + RT_LANES / 2) % (RT_LANES / 2);
     route_changed();
 }
+/* REC1 IN .. REC4 IN: SAME (the SAMPLER IN row's pair, or IN CH with multichannel off), or a pair of its own */
+static void v_recin(char *b, int n, void *ud)
+{
+    int v = (int)(intptr_t)ud, p = rset.rec_in[v];
+    UaStatus st;
+    ua_status(&st);
+    int a = 2 * route_rec_pair(&rset, v) + 1;
+    if (p < 0)
+        snprintf(b, (size_t)n, "SAME (%d-%d)", a, a + 1);
+    else if (!st.have_input || !(route_in_fits(p, st.in_ch) || (p == 0 && st.in_ch == 1)))
+        snprintf(b, (size_t)n, "%d-%d: NOT ON THIS INTERFACE", a, a + 1);
+    else
+        snprintf(b, (size_t)n, "%d-%d", a, a + 1);
+}
+static void a_recin(int dir, void *ud)
+{
+    int v = (int)(intptr_t)ud;
+    UaStatus st;
+    ua_status(&st);
+    /* SAME, then the interface's pairs (none plugged in: 1-2 .. 7-8) */
+    int np = st.have_input ? in_pairs(&st) : RT_LANES / 2, k = rset.rec_in[v] + 1; /* 0 SAME */
+    if (k < 0 || k > np)
+        k = 0;
+    k = ((k + (dir < 0 ? -1 : 1)) % (np + 1) + np + 1) % (np + 1);
+    rset.rec_in[v] = k - 1;
+    route_changed();
+}
 static const UapRow route_rows[] = {
     {"MULTICHANNEL", v_multi, a_multi, NULL, NULL},
     {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0},
@@ -356,6 +407,10 @@ static const UapRow route_rows[] = {
     {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS},
     {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL},
     {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL},
+    {"REC1 IN", v_recin, a_recin, NULL, (void *)(intptr_t)0},
+    {"REC2 IN", v_recin, a_recin, NULL, (void *)(intptr_t)1},
+    {"REC3 IN", v_recin, a_recin, NULL, (void *)(intptr_t)2},
+    {"REC4 IN", v_recin, a_recin, NULL, (void *)(intptr_t)3},
 };
 
 /* Wi-Fi with a USB audio interface: off by default (the Wi-Fi sync held off with
