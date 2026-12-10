@@ -5,9 +5,11 @@
  * from its IN CH pair, exactly as brickio did it before (a mono interface: the mix as (L + R) / 2 out, its one
  * channel on both sides in).
  * MULTICHANNEL ON: 1-2 the mix; each source (breaks 1-4, the bass) to the mix only, a mono channel (3-8) or a
- * pair (3-4, 5-6, 7-8), by default 3, 4, 5, 6 and 7, mono. A source on its own output stays in the mix too, or
- * leaves it (one setting for all). A lane past the interface's channels is dropped and its source stays in the
- * mix. The sampler records the pair chosen here (a pair the interface hasn't: silence).
+ * pair (3-4, 5-6, 7-8), by default 3, 4, 5, 6 and 7, mono. The reverb's return is one more source (by default the
+ * mix only; 7-8 to rebuild the whole sound from the outputs). A source on its own output stays in the mix too, or
+ * leaves it (one setting for all); the reverb leaving the mix takes every send with it, those of the sources out
+ * of the mix included. A lane past the interface's channels is dropped and its source stays in the mix. The
+ * sampler records the pair chosen here (a pair the interface hasn't: silence).
  *
  * The audio thread reads precomputed tables only (route_out, route_in: no allocation, locks or I/O); the main
  * thread builds a new table when a setting changes and hands it over with route_publish (two tables and an
@@ -16,9 +18,9 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
-#include "engine.h" /* NV, STEM_W */
+#include "engine.h" /* NSTEM, V_VERB, STEM_W */
 
-#define RT_NSRC NV  /* breaks 1-4, the bass */
+#define RT_NSRC NSTEM /* breaks 1-4, the bass, the reverb's return (V_VERB) */
 #define RT_LANES 8  /* the channels a layout uses, at most */
 #define RT_TABCH 32 /* the tables go up to brickio's most channels (an interface with more: as 32) */
 
@@ -36,7 +38,7 @@ typedef struct {
 typedef struct {
     int8_t mix_l, mix_r;     /* the mix's channels; mix_l == mix_r: one channel, (L + R) / 2; -1: none */
     int8_t lane[RT_NSRC][2]; /* a source's own channels: [0] -1 none; [1] -1 a mono lane */
-    uint8_t leave;           /* the sources out of the mix (bit v), for engine_render_mc */
+    uint8_t leave;           /* the sources out of the mix (bit v; V_VERB the reverb), for engine_render_mc */
     uint8_t lanes;           /* any lane at all: the engine's stems are wanted */
 } RouteOut;
 typedef struct {

@@ -19,6 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/
   by default. Each can go to the mix only, a mono channel (3-8) or a pair (3-4, 5-6, 7-8) for a stereo break, and
   stay in the mix too (the default) or leave it. The sampler records the pair chosen there. Off by default: the
   sound is exactly as before; a source whose channel the interface hasn't stays in the mix.
+- The reverb can have its own output too (the REVERB row, MIX ONLY by default): on 7-8, with the sent ones out
+  of the mix, every channel's send still feeds it, so a desk can rebuild the whole sound with its reverb.
 - The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
   shows when that clock isn't there.
 - brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the
