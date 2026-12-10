@@ -9,8 +9,8 @@
 void route_default(RouteSettings *s)
 {
     memset(s, 0, sizeof *s);
-    /* 3-6 breaks 1-4, 7 the bass, each mono */
-    for (int v = 0; v < RT_NSRC; v++)
+    /* 3-6 breaks 1-4, 7 the bass, each mono; the reverb in the mix */
+    for (int v = 0; v < NV; v++)
         s->dest[v] = RD_CH3 + v;
     for (int v = 0; v < RT_NREC; v++)
         s->rec_in[v] = RT_SAME;
@@ -22,6 +22,7 @@ int route_rec_pair(const RouteSettings *s, int v)
     if (p >= 0 && p < RT_INPAIRS)
         return p;
     return s->multichannel ? s->in_pair : s->pop_in_pair;
+    s->dest[V_VERB] = RD_MIX;
 }
 
 /* a destination's channels, counted from 0: b -1 for a mono one; a -1 for the mix only */
@@ -198,7 +199,7 @@ void route_release(RouteBox *b) { atomic_store(&b->reading, -1); }
 
 /* ------------------------------------------------------------- the settings file */
 
-static const char *const src_key[RT_NSRC] = {"break1", "break2", "break3", "break4", "bass"};
+static const char *const src_key[RT_NSRC] = {"break1", "break2", "break3", "break4", "bass", "reverb"};
 static const char *const dest_key[RD_COUNT] = {"mix", "3", "4", "5", "6", "7", "8", "3-4", "5-6", "7-8"};
 
 int route_load(RouteSettings *s, const char *path)

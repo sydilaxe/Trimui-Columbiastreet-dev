@@ -53,7 +53,7 @@ until the power button slept and woke the device). Once its window is up, the ap
 `wake_screen.sh`, which does what MustardOS does on waking: the framebuffer blanked and unblanked,
 and the saved brightness applied again. `CS_SCREEN_WAKE=` (empty) in `mux_launch.sh` turns it off.
 
-The state autosaves to `columbia.sav` in the app folder. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder.
+The state autosaves to `columbia.sav` in the app folder. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder. Songs saved by a version with the slices' ATTACK, RELEASE and GATE don't load in versions before it, which start with the default song instead; older songs load in it with those off.
 
 ### MustardOS's idle
 
@@ -211,6 +211,7 @@ Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with m
 | --- | --- |
 | MULTICHANNEL | OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. ON: 1-2 the mix, and the rows below |
 | BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
+| REVERB | Where the reverb's return goes, as the rows above: MIX ONLY (the default), a mono channel (its two sides summed) or a pair. OUT 7-8 rebuilds the whole sound from the outputs (move the bass off 7 first) |
 | SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
 | SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
 | REC1 IN - REC4 IN | Each break channel's own sampler input: SAME (the default: SAMPLER IN, or IN CH with MULTICHANNEL off) or a pair of its own, on or off. NOT ON THIS INTERFACE when it hasn't that pair |
@@ -342,8 +343,14 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     break, so a full HIT cell plays the break straight and a thinner one drops hits out.
   - **PITCH** in semitones. **FIT** speeds the break up or slows it down to the tempo, as
     jungle does.
-  - **LENGTH** cuts the slice short. **ROLL** is the ratchet count, **ALT** what the ALT cell
-    does.
+  - **ROLL** is the ratchet count, **ALT** what the ALT cell does.
+  - The right-hand column shapes the slice. **LENGTH** cuts it short. **GATE** cuts every hit at
+    most a 1/32, 1/16 or 1/8 long, whatever the slice, for choppy edits without setting lengths.
+    **ATTACK** fades each hit in and **RELEASE** lets it decay, each in % of the length it plays
+    (after LENGTH and GATE), so the shape follows the slice as you shorten it; together over 100%
+    they meet in a peak. OFF and OFF play the slice as it is. While any of them is set, the
+    waveform dims each slice past where it is cut, and a box in its corner draws the shape of
+    a hit of SLICE. Ghost notes and rolls are shaped too.
   - **FILTER**: left of OPEN is a low-pass, right a high-pass.
   - **BITS**: 24 down to 1. **RATE**: sample-rate reduction down to 1.5 kHz.
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB
@@ -559,8 +566,15 @@ elsewhere:
 Each source can go to the mix only, any mono channel from 3 to 8, or a pair (3-4, 5-6, 7-8) for a stereo break
 (panned as on the MIX page). Two sources sent to one channel are added. Its own output is the channel after its
 own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's level before the bus:
-the reverb, glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
+the glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
 unless **SENT ONES IN MIX** is NO; then it leaves the mix and its reverb send. The LEDs and RESAMPLE take the mix.
+
+The reverb can have an output too: **REVERB** sends its return (the reverb alone, at the same level as the
+sources' outputs, before the bus) to a pair, say 7-8 with the bass moved to 8 or the mix, or a mono channel. With
+SENT ONES IN MIX at NO the reverb then leaves the mix as well, and every channel's send still feeds it, the ones
+out of the mix included, so the sources' outputs and the reverb's add up to the whole sound on a desk. With SENT
+ONES IN MIX at YES it stays in the mix and the output is a copy. Left at MIX ONLY (the default), a source out of
+the mix loses its reverb, as before.
 
 On an interface with fewer channels, a source whose channel isn't there stays in the mix (even with SENT ONES IN
 MIX at NO), and its row says NOT ON THIS INTERFACE; nothing is written past the interface's channels. On the

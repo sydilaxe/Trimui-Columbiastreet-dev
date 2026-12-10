@@ -102,6 +102,8 @@ jobs:
           grep -q "^comp: .*(want over 6: 1)" $r
           grep -q "^generator: 199 seeds, 0 identical pairs, 0 out of range" $r
           grep -q "^save/load: 1, same 1, bpm 163.5, bits 7, slot D used 1" $r
+          grep -q "^save compat v0.11: .*(want 1: 1)" $r
+          grep -q "^slice envelope: .*(want 1: 1)" $r
           grep -q "^sets: 5 found .*(want 1: 1)" $r
           grep -q "^sampler resample: armed 1, in 1 .*REC1 135529 frames (want 135529), 32 steps, 170.00 BPM, on the bar line 1 .*BRK1 plays it 1" $r
           grep -q "^sampler input, 1234 frames late: armed 1, in 1 .*REC1 135529 frames (want 135529), 32 steps, 170.00 BPM, on the bar line 1 .*BRK1 plays it 1" $r
@@ -170,6 +172,8 @@ jobs:
           grep -q "^route rec inputs: .*(want 1: 1)" $r
           grep -q "^route hand-over: .*(want 1: 1)" $r
           grep -q "^route engine: .*(want 1: 1)" $r
+          grep -q "^route reverb: .*(want 1: 1)" $r
+          grep -q "^route engine reverb: .*(want 1: 1)" $r
           grep -q "^brick l2: .*(want 1: 1)" $r
           grep -q "^brick r2: .*(want 1: 1)" $r
           grep -q "^stick: .*(darker: 1), .*(open again: 1); fx: stick 1, R2 first 1, back 1, off 1" $r
