@@ -205,11 +205,11 @@ runs it, B or MENU closes it.
 | WI-FI | Wi-Fi on or off now (audio mode only; see [Wi-Fi sync](#wi-fi-sync)) |
 
 Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with more than two channels (see
-[Multichannel outputs](#multichannel-outputs)):
+[Multichannel outputs](#multichannel-outputs)). Only MULTICHANNEL shows until A opens the rows under it:
 
 | Row | Does |
 | --- | --- |
-| MULTICHANNEL | OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. ON: 1-2 the mix, and the rows below |
+| MULTICHANNEL | A one-press preset; left / right step through them: OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. MIX ONLY: 1-2 the mix, every source in it. STEMS + MIX: breaks 1-4 on 3-6 and the bass on 7, each in the mix too. STEMS ONLY: the same, out of the mix. CUSTOM when the rows below match none. A shows the rows below, or hides them again |
 | BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
 | SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
 | SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
@@ -541,8 +541,8 @@ the screen runs below it at 30 frames a second, and the buttons are read every f
 ### Multichannel outputs
 
 On an interface with more channels (an MCHStreamer ADAT, 8 out; a MixPre-6 II in its 4-out setting), turn
-**MULTICHANNEL** on in the audio pop-up and each channel can have an output of its own, to record or mix
-elsewhere:
+**MULTICHANNEL** to STEMS + MIX in the audio pop-up (right twice from OFF) and each channel can have
+an output of its own, to record or mix elsewhere:
 
 | Out | With the defaults |
 | --- | --- |
