@@ -44,14 +44,16 @@ and the pages are shared with the Miyoo version; keep the engine the same sound 
 `build/test/session.wav` matches the Miyoo harness's sample for sample).
 
 The sampler (`src/sampler.c`, the CHOP page's SAMPLE stop, and its CHOP stop to cut a break again live) is
-new on the TrimUI: it records the input or the output into a break channel in time (from the next bar line,
+new on the TrimUI, one for each break channel (its own source, its own input pair: `RouteSettings.rec_in`, SAME by
+default, routed per channel by `route_rec_for`; armed together, several start on the same bar line, and the ones
+that finish together are cut one after the other): it records the input or the output into a break channel in time (from the next bar line,
 exactly its bars long, the input lined up by the round trip), cuts it on a thread of its own and swaps it
 in as RECn under the audio lock (`engine_bank_replaced`), and keeps it in `rec/`, loaded after every set
 (`breaks_set_rec_dir`). The LINK source is a leading Brick's sound (Jaffedrone sends it) over the Brick link's
 data channel beside the clock link (`link_follow_data`, brickio's `blinkauto`, in `src/midi.c`), each block
 with the sender's position, so it starts on the sender's bar line. `make test` records all three sources
 (the input 1234 frames late, the link 2345 frames on the way) and checks they start on the bar line to the
-sample. `rec/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
+sample, and three channels at once from two input pairs and the output (`sampler together`). `rec/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
 and has room (its own 32: `MAX_SET_BANKS`; `MAX_BANKS` keeps four more for REC1-REC4), a recording is one more
 break of the set's (S01, S02..., `breaks_set_add_name`), written into its folder as `Snn_<bars>BAR.wav`; the
 SET stop's + NEW SET makes an empty one (`breaks_new_set`: `breaks/SAMPLESn` with a `.sampleset` mark, listed and

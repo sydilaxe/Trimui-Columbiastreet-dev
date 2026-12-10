@@ -52,10 +52,11 @@ static int set_pick = -1;
 #define CHOP_TOP -3
 static const int rec_lens[] = {0, 1, 2, 4, 8}; /* bars; 0 FREE */
 #define NREC_LEN 5
-static int rec_len = 2, rec_src = SRC_IN;
+static int rec_len = 2;
+static int rec_src[NBRK] = {SRC_IN, SRC_IN, SRC_IN, SRC_IN}; /* each channel's sampler its own source */
 int (*ui_audio_input)(void); /* an input to record from (the main program's) */
-int (*ui_input_info)(char *name, int n, int *pair, int *npairs);
-void (*ui_input_next_pair)(void);
+int (*ui_input_info)(int v, char *name, int n, int *pair, int *npairs);
+void (*ui_input_next_pair)(int v);
 static int song_pending = -1; /* the song waiting for its set to load */
 static int held[BTN_COUNT], hold_ms[BTN_COUNT], rep_ms[BTN_COUNT], rep_n[BTN_COUNT];
 static int b_used; /* B was a modifier this press (PATTERN page) */
@@ -624,11 +625,13 @@ static void rec_len_name(char *s, int n)
 }
 
 /* the SAMPLE stop: X / Y the length, B the source, A records (and stops, or
- * calls it off) */
+ * calls it off). Each channel its own sampler: its own source and input pair,
+ * and several can record at once (A on one, right, A on the next: armed
+ * together, they start on the same bar line) */
 static void sample_action(int b, int repeats)
 {
     char len[16];
-    int st = sampler_state();
+    int v = chop_v, st = sampler_state(v);
     switch (b) {
     case BTN_X:
     case BTN_Y:
@@ -640,25 +643,25 @@ static void sample_action(int b, int repeats)
         if (repeats)
             return;
     {
-        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs), RESAMPLE, LINK */
+        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK */
         char nm[64];
         int pair = 0, np = 1;
-        int have = ui_input_info && ui_input_info(nm, sizeof nm, &pair, &np);
-        if (rec_src == SRC_IN && have && np > 1 && ui_input_next_pair) {
-            ui_input_next_pair(); /* wraps to 1-2: then on to RESAMPLE */
+        int have = ui_input_info && ui_input_info(v, nm, sizeof nm, &pair, &np);
+        if (rec_src[v] == SRC_IN && have && np > 1 && ui_input_next_pair) {
+            ui_input_next_pair(v); /* wraps to 1-2: then on to RESAMPLE */
             if (pair + 1 < np) {
-                say("SAMPLE %.20s %d-%d", nm, 2 * pair + 3, 2 * pair + 4);
+                say("REC%d SAMPLES %.16s %d-%d", v + 1, nm, 2 * pair + 3, 2 * pair + 4);
                 return;
             }
         }
-        rec_src = (rec_src + 1) % NSRC;
-        sampler_monitor(rec_src);
-        if (rec_src == SRC_IN && have && np > 1)
-            say("SAMPLE %.20s 1-2", nm);
+        rec_src[v] = (rec_src[v] + 1) % NSRC;
+        sampler_monitor(v, rec_src[v]);
+        if (rec_src[v] == SRC_IN && have && np > 1)
+            say("REC%d SAMPLES %.16s 1-2", v + 1, nm);
         else
-            say(rec_src == SRC_IN    ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
-                : rec_src == SRC_OUT ? "RESAMPLE: THE SOUND OF THIS BRICK"
-                                     : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
+            say(rec_src[v] == SRC_IN    ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
+                : rec_src[v] == SRC_OUT ? "RESAMPLE: THE SOUND OF THIS BRICK"
+                                        : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
         return;
     }
     case BTN_A:
@@ -666,29 +669,29 @@ static void sample_action(int b, int repeats)
             return;
         if (st == REC_ARMED || st == REC_RECORDING) {
             int free_run = st == REC_RECORDING && !rec_lens[rec_len];
-            sampler_press();
-            say(free_run ? "REC%d: STOPPED, CUTTING..." : "REC%d: CALLED OFF", sampler_channel() + 1);
+            sampler_press(v);
+            say(free_run ? "REC%d: STOPPED, CUTTING..." : "REC%d: CALLED OFF", v + 1);
             return;
         }
         if (st == REC_CHOPPING) {
-            say("REC%d: STILL CUTTING...", sampler_channel() + 1);
+            say("REC%d: STILL CUTTING...", v + 1);
             return;
         }
-        if (rec_src == SRC_IN && !(ui_audio_input && ui_audio_input())) {
+        if (rec_src[v] == SRC_IN && !(ui_audio_input && ui_audio_input())) {
             say("NO INPUT: PLUG IN A USB INTERFACE, OR B: RESAMPLE");
             return;
         }
-        if (rec_src == SRC_LINK && !midi_link_audio(NULL)) {
+        if (rec_src[v] == SRC_LINK && !midi_link_audio(NULL)) {
             say("NO BRICK SENDING ON THE LINK (BOTTOM PORT TO ITS HUB)");
             return;
         }
         rec_len_name(len, sizeof len);
-        if (!sampler_arm(chop_v, rec_lens[rec_len], rec_src))
+        if (!sampler_arm(v, rec_lens[rec_len], rec_src[v]))
             say("THE SAMPLER IS BUSY");
-        else if (sampler_state() == REC_ARMED)
-            say("REC%d: %s FROM THE NEXT BAR", chop_v + 1, len);
+        else if (sampler_state(v) == REC_ARMED)
+            say("REC%d: %s FROM THE NEXT BAR", v + 1, len);
         else
-            say(rec_lens[rec_len] ? "REC%d: RECORDING %s" : "REC%d: RECORDING, A TO STOP", chop_v + 1, len);
+            say(rec_lens[rec_len] ? "REC%d: RECORDING %s" : "REC%d: RECORDING, A TO STOP", v + 1, len);
         return;
     }
 }
@@ -1605,6 +1608,14 @@ static void draw_chop(void)
         snprintf(t, sizeof t, "%s %s", voice_names[i], b);
         gfx_text(x + 8, BODY_Y + 2, t, s ? 0x000000 : (song.pat.mute[i] ? C_DIM : vcol[i]), FONT_SMALL);
         gfx_fill(x, BODY_Y + 24, (int)(w * flash[i]), 2, s ? 0xffffff : vcol[i]);
+        /* its sampler armed (hollow), recording (filled) or cutting (dim): several can at once */
+        int rs = sampler_state(i);
+        if (rs != REC_IDLE) {
+            uint32_t rc = rs == REC_CHOPPING ? 0x803030 : 0xff3030;
+            gfx_fill(x + w - 16, BODY_Y + 7, 10, 10, rc);
+            if (rs == REC_ARMED)
+                gfx_fill(x + w - 14, BODY_Y + 9, 6, 6, s ? vcol[i] : C_PANEL);
+        }
     }
     /* waveform with slice markers */
     int wx = 8, wy = BODY_Y + 32, ww = 624, wh = 120;
@@ -1684,10 +1695,10 @@ static void draw_chop(void)
     if (live.play_pos[v] >= 0.f)
         gfx_fill(wx + (int)(ww * live.play_pos[v]), wy, 2, wh, 0xffffff);
     /* a recording into this channel: how far it has got, over the waveform */
-    int rst = sampler_state();
-    float lv = sampler_level(); /* once a frame: it falls each time it is read */
-    if ((rst == REC_RECORDING || rst == REC_ARMED || rst == REC_CHOPPING) && sampler_channel() == v) {
-        int pw = rst == REC_RECORDING ? (int)(ww * sampler_progress()) : rst == REC_CHOPPING ? ww : 0;
+    int rst = sampler_state(v);
+    float lv = sampler_level(v); /* once a frame: it falls each time it is read */
+    if (rst == REC_RECORDING || rst == REC_ARMED || rst == REC_CHOPPING) {
+        int pw = rst == REC_RECORDING ? (int)(ww * sampler_progress(v)) : rst == REC_CHOPPING ? ww : 0;
         gfx_fill(wx, wy, pw, wh, gfx_mix(C_PANEL, 0xff3030, 0.35f));
         gfx_fill(wx, wy + wh - 4, (int)(ww * lv), 4, 0xff3030);
         gfx_text(wx + 8, wy + 4, rst == REC_ARMED ? "ARMED" : rst == REC_RECORDING ? "REC" : "CUTTING", 0xff5050, FONT_SMALL);
@@ -1702,15 +1713,15 @@ static void draw_chop(void)
         gfx_rect(wx, iy - 2, ww, 24, 2, 0xff3030);
         gfx_text(wx + 8, iy, "SAMPLE", C_TEXT, FONT_SMALL);
         BlinkName ln = {""};
-        int lk = rec_src == SRC_LINK && midi_link_audio(&ln);
+        int lk = rec_src[v] == SRC_LINK && midi_link_audio(&ln);
         char inm[64], src_s[48];
         int pair = 0, np = 1;
-        if (rec_src == SRC_IN && ui_input_info && ui_input_info(inm, sizeof inm, &pair, &np))
+        if (rec_src[v] == SRC_IN && ui_input_info && ui_input_info(v, inm, sizeof inm, &pair, &np))
             np > 1 ? snprintf(src_s, sizeof src_s, "IN: %.12s %d-%d", inm, 2 * pair + 1, 2 * pair + 2)
                    : snprintf(src_s, sizeof src_s, "IN: %.16s", inm);
-        else if (rec_src == SRC_IN)
+        else if (rec_src[v] == SRC_IN)
             snprintf(src_s, sizeof src_s, "INPUT (NONE)");
-        else if (rec_src == SRC_OUT)
+        else if (rec_src[v] == SRC_OUT)
             snprintf(src_s, sizeof src_s, "RESAMPLE");
         else
             snprintf(src_s, sizeof src_s, lk ? "LINK: %.10s" : "LINK (NONE)", ln.s);
@@ -1720,11 +1731,11 @@ static void draw_chop(void)
         gfx_fill(wx + 2, iy + 18, ww - 4, 3, C_LINE);
         gfx_fill(wx + 2, iy + 18, (int)((ww - 4) * lv), 3, lv > 0.95f ? 0xff3030 : 0x40d060);
         if (rst == REC_ARMED)
-            snprintf(info, sizeof info, "REC%d ARMED: NEXT BAR", sampler_channel() + 1);
+            snprintf(info, sizeof info, "REC%d ARMED: NEXT BAR", v + 1);
         else if (rst == REC_RECORDING)
-            snprintf(info, sizeof info, "REC%d %d%%", sampler_channel() + 1, (int)(100.f * sampler_progress()));
+            snprintf(info, sizeof info, "REC%d %d%%", v + 1, (int)(100.f * sampler_progress(v)));
         else if (rst == REC_CHOPPING)
-            snprintf(info, sizeof info, "REC%d CUTTING...", sampler_channel() + 1);
+            snprintf(info, sizeof info, "REC%d CUTTING...", v + 1);
         else if (breaks_set_takes_more())
             snprintf(info, sizeof info, "A: NEW BREAK IN %.10s", breaks_set_name(breaks_set_current()));
         else
