@@ -383,7 +383,7 @@ static void route_frame(const RouteTable *t, int och, float *out, int guard)
 {
     int16_t mix[2] = {8192, -16384}; /* 0.25, -0.5 */
     float stems[STEM_W];
-    for (int v = 0; v < NV; v++)
+    for (int v = 0; v < NSTEM; v++) /* the reverb (V_VERB) too: 0.06, 0.6, -0.6 */
         stems[3 * v] = 0.01f * (v + 1), stems[3 * v + 1] = 0.1f * (v + 1), stems[3 * v + 2] = -0.1f * (v + 1);
     for (int i = 0; i < och + guard; i++)
         out[i] = i < och ? 0.f : 99.f; /* brickio zeroes out_ch; past it, a guard that must stay */
@@ -391,6 +391,70 @@ static void route_frame(const RouteTable *t, int och, float *out, int guard)
     route_out(o, mix, o->lanes ? stems : NULL, out, och, 1);
 }
 static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
+
+/* a song file saved by this build (at src) rewritten at dst as a v0.11 or older
+ * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
+ * field at cut (an offset in this layout) begins, as that version ended; the
+ * bank names follow as they were. 1 if written */
+static size_t v1_off(size_t at)
+{
+    size_t k = 0, pn = sizeof(Pattern);
+    if (at >= offsetof(Song, pat) + pn)
+        k++;
+    for (int i = 0; i < NSLOT_V4; i++)
+        if (at >= offsetof(Song, slot) + (i + 1) * pn)
+            k++;
+    for (int i = 0; i < NSLOT - NSLOT_V4; i++)
+        if (at >= offsetof(Song, slot_more) + (i + 1) * pn)
+            k++;
+    return at - k * (pn - sizeof(PatternV11));
+}
+
+static void v1_pat(unsigned char *o, const Pattern *p)
+{
+    PatternV11 t;
+    memset(&t, 0, sizeof t);
+    memcpy(t.cell, p->cell, sizeof t.cell);
+    for (int v = 0; v < NV; v++)
+        memcpy(t.param[v], p->param[v], sizeof t.param[v]);
+    memcpy(t.mute, p->mute, sizeof t.mute);
+    memcpy(o, &t, sizeof t);
+}
+
+static int write_v1(const char *src, const char *dst, size_t cut)
+{
+    static unsigned char in[sizeof(Song) + 4096], o[sizeof(Song)];
+    FILE *f = fopen(src, "rb");
+    if (!f)
+        return 0;
+    size_t got = fread(in, 1, sizeof in, f);
+    fclose(f);
+    if (got < sizeof(Song))
+        return 0;
+    const Song *s = (const Song *)in;
+    memset(o, 0, sizeof o);
+    const unsigned char *b = in;
+    /* the fields between the patterns are the same, only further up */
+    memcpy(o, b, offsetof(Song, pat));
+    v1_pat(o + v1_off(offsetof(Song, pat)), &s->pat);
+    memcpy(o + v1_off(offsetof(Song, pat) + sizeof(Pattern)), b + offsetof(Song, pat) + sizeof(Pattern),
+           offsetof(Song, slot) - offsetof(Song, pat) - sizeof(Pattern));
+    for (int i = 0; i < NSLOT_V4; i++)
+        v1_pat(o + v1_off(offsetof(Song, slot) + i * sizeof(Pattern)), &s->slot[i]);
+    size_t a = offsetof(Song, slot) + NSLOT_V4 * sizeof(Pattern);
+    memcpy(o + v1_off(a), b + a, offsetof(Song, slot_more) - a);
+    for (int i = 0; i < NSLOT - NSLOT_V4; i++)
+        v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
+    a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
+    memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
+    uint32_t hdr[2] = {0x31545343u, (uint32_t)v1_off(cut)}; /* "CST1" */
+    memcpy(o, hdr, sizeof hdr);
+    f = fopen(dst, "wb");
+    if (!f)
+        return 0;
+    int ok = fwrite(o, hdr[1], 1, f) == 1 && fwrite(in + sizeof(Song), got - sizeof(Song), 1, f) == 1;
+    return fclose(f) == 0 && ok;
+}
 
 static int stress_stop;
 static RouteBox stress_box;
@@ -474,6 +538,27 @@ static void test_routing(void)
     printf("route pairs: 3-4 and 7-8 stereo, the bass summed on 3 %d; 7-8 dropped on 6 ch %d; 3-4 dropped on 3 ch %d, "
            "nothing past out_ch (want 1: %d)\n", pairs8, pairs6, pairs3, pairs8 && pairs6 && pairs3);
 
+    /* the reverb's return on its own output: 7-8 stereo (the bass moved off 7), leaving the mix with the sent
+     * ones (bit V_VERB, so the engine feeds it every send); OUT 8 mono takes (L + R) / 2; 7-8 on 6 channels is
+     * dropped and the reverb stays in the mix; with the sent ones in the mix too it stays there as well */
+    route_default(&rs);
+    rs.multichannel = 1, rs.leave_mix = 1;
+    rs.dest[V_BASS] = RD_CH8, rs.dest[V_VERB] = RD_PAIR78;
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int rv8 = near(o[6], 0.6f) && near(o[7], -0.6f + 0.05f) && o[8] == 99.f && route_out_for(&t, 8)->leave == 0x3f;
+    route_frame(&t, 6, o, 4);
+    int rv6 = o[6] == 99.f && route_out_for(&t, 6)->leave == 0x0f; /* breaks on 3-6 out; the bass, the reverb in */
+    rs.dest[V_BASS] = RD_MIX, rs.dest[V_VERB] = RD_CH8;
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int rvm = near(o[7], 0.06f) && o[6] == 0.f;
+    rs.leave_mix = 0;
+    route_build(&t, &rs);
+    int rvin = route_out_for(&t, 8)->leave == 0 && route_out_for(&t, 8)->lanes;
+    printf("route reverb: 7-8 stereo, out of the mix with the rest 0x3f %d; dropped on 6 ch, in the mix %d; OUT 8 (L + R) / 2 "
+           "%d; in the mix too with the sent ones %d (want 1: %d)\n", rv8, rv6, rvm, rvin, rv8 && rv6 && rvm && rvin);
+
     /* the input: off, the pop-up's pair (the first where it isn't there, a mono one on both sides); on, the pair
      * chosen, a mono interface on both sides, a pair past in_ch silent */
     float in8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f}, st[2];
@@ -503,14 +588,16 @@ static void test_routing(void)
     /* kept in routing.txt */
     RouteSettings a, b;
     route_default(&a);
-    a.multichannel = 1, a.dest[0] = RD_PAIR56, a.dest[4] = RD_MIX, a.leave_mix = 1, a.in_pair = 3;
+    a.multichannel = 1, a.dest[0] = RD_PAIR56, a.dest[4] = RD_MIX, a.dest[V_VERB] = RD_PAIR78, a.leave_mix = 1, a.in_pair = 3;
     int saved = route_save(&a, "build/test/routing.txt");
     route_default(&b);
     int loaded = route_load(&b, "build/test/routing.txt");
-    int same = b.multichannel == 1 && b.dest[0] == RD_PAIR56 && b.dest[1] == RD_CH4 && b.dest[4] == RD_MIX && b.leave_mix == 1 &&
+    int same = b.multichannel == 1 && b.dest[0] == RD_PAIR56 && b.dest[1] == RD_CH4 && b.dest[4] == RD_MIX &&
+               b.dest[V_VERB] == RD_PAIR78 && b.leave_mix == 1 &&
                b.in_pair == 3;
     route_default(&b);
-    int missing = !route_load(&b, "build/test/no_routing.txt") && !b.multichannel && b.dest[4] == RD_CH7;
+    int missing = !route_load(&b, "build/test/no_routing.txt") && !b.multichannel && b.dest[4] == RD_CH7 &&
+                  b.dest[V_VERB] == RD_MIX;
     printf("route kept: saved %d, loaded %d, the same %d, a missing file keeps the defaults %d (want 1: %d)\n", saved, loaded,
            same, missing, saved && loaded && same && missing);
 
@@ -606,6 +693,34 @@ static void test_routing(void)
     double rst = sqrt(stem_out / (RATE / 10 * 10.0 * NV));
     int left = rin > 0.01 && rout < 0.001 && rst > 0.005;
     printf("route engine: the mix %.4f, every source out of it %.5f, their stems %.4f (want 1: %d)\n", rin, rout, rst, left);
+
+    /* the engine's reverb on its own output: every source and the reverb out of the mix, the mix silent and the
+     * reverb's return still fed by their sends; with the sources out and the reverb in the mix, its return dies
+     * away (their sends left with them, as before) */
+    double verb_on = 0.0, mix_on = 0.0, verb_off = 0.0, verb_lr = 0.0;
+    for (int v = 0; v < NV; v++)
+        song.send[v] = 40; /* (the default song sends nothing) */
+    engine_set_playing(1);
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < 60; k++) {
+            engine_render_mc(m, sm, pass ? 0x1f : 0x3f, RATE / 10);
+            if (k < 50)
+                continue;
+            for (int i = 0; i < RATE / 10; i++) {
+                const float *st = sm + (size_t)i * STEM_W + 3 * V_VERB;
+                *(pass ? &verb_off : &verb_on) += (double)st[0] * st[0];
+                if (!pass) {
+                    mix_on += (double)m[2 * i] * m[2 * i] + (double)m[2 * i + 1] * m[2 * i + 1];
+                    verb_lr = fmax(verb_lr, fabs(st[0] - 0.5 * (st[1] + st[2])));
+                }
+            }
+        }
+    engine_set_playing(0);
+    double rv_on = sqrt(verb_on / (RATE / 10 * 10.0)), rv_off = sqrt(verb_off / (RATE / 10 * 10.0));
+    double rm_on = sqrt(mix_on / (RATE / 10 * 10 * 2.0)) / 32768.0;
+    int vok = rv_on > 0.001 && rm_on < 0.001 && rv_off < 0.0001 && verb_lr < 1e-6;
+    printf("route engine reverb: on its own output %.4f (the mix %.5f), its sends gone with the sources %.6f, the mono "
+           "(L + R) / 2 %d (want 1: %d)\n", rv_on, rm_on, rv_off, verb_lr < 1e-6, vok);
 }
 
 int main(int argc, char **argv)
@@ -839,18 +954,9 @@ int main(int argc, char **argv)
         song.bpm = 151.f;
         song.out_mode = OUT_MONO_CLOCK;
         song_save(path);
-        FILE *f = fopen(path, "rb");
-        static unsigned char buf[sizeof(Song) + 4096];
-        size_t got = fread(buf, 1, sizeof buf, f);
-        fclose(f);
-        uint32_t v1 = (uint32_t)offsetof(Song, out_mode);
-        memcpy(buf + 4, &v1, 4);
-        memmove(buf + v1, buf + sizeof(Song), got - sizeof(Song)); /* drop the new fields */
         char p1[600];
         snprintf(p1, sizeof p1, "%s/v01.sav", out);
-        f = fopen(p1, "wb");
-        fwrite(buf, 1, got - (sizeof(Song) - v1), f);
-        fclose(f);
+        write_v1(path, p1, offsetof(Song, out_mode)); /* without the new fields */
         song_default();
         int ok = song_load(p1);
         printf("save compat v0.1: %d, bpm %.0f, output %d, ppqn %d, pulse %d\n", ok, song.bpm, song.out_mode,
@@ -1047,19 +1153,133 @@ int main(int argc, char **argv)
         char p3[600];
         snprintf(p3, sizeof p3, "%s/v03.sav", out);
         song_save(p3);
-        FILE *f = fopen(p3, "rb");
-        static unsigned char buf[sizeof(Song) + 4096];
-        size_t got = fread(buf, 1, sizeof buf, f);
-        fclose(f);
-        uint32_t v3 = (uint32_t)offsetof(Song, scene_mute);
-        memcpy(buf + 4, &v3, 4);
-        memmove(buf + v3, buf + sizeof(Song), got - sizeof(Song)); /* drop the new fields */
-        f = fopen(p3, "wb");
-        fwrite(buf, 1, got - (sizeof(Song) - v3), f);
-        fclose(f);
+        write_v1(p3, p3, offsetof(Song, scene_mute)); /* without the new fields */
         song_default();
         int ok = song_load(p3);
         printf("save compat v0.3: %d, bpm %.0f, scenes %d\n", ok, song.bpm, song.scene_used[0] + song.scene_used[1]);
+    }
+
+    /* ---- a v0.11 song ("CST1", before ATTACK, RELEASE and GATE) loads with
+     * every param where it was, the new ones off; and saves as "CST2" */
+    {
+        song_default();
+        song.bpm = 163.f;
+        song.pat.param[3][B_COMP] = 77;
+        song.pat.param[1][B_LEN] = 35;
+        song.pat.param[V_BASS][S_ALT] = BALT_FIFTH;
+        song.pat.cell[2][ROW_ALT] = (Cell){.on = 1, .steps = 7, .hits = 3, .rot = 2};
+        song.pat.mute[4] = 1;
+        slot_save(9);
+        song_slot(&song, 9)->param[0][B_PITCH] = -7;
+        song.slot[4].param[2][B_RATE] = 13;
+        song.swing = 11;
+        song.half_time = 1;
+        Song want = song;
+        char p11[600];
+        snprintf(p11, sizeof p11, "%s/v011.sav", out);
+        song_save(p11);
+        write_v1(p11, p11, sizeof(Song));
+        song_default();
+        song.pat.param[0][B_ATK] = 40; /* gone once the old song is in */
+        int ok = song_load(p11);
+        int same = 1, off = 1;
+        for (int i = -1; i < NSLOT; i++) {
+            const Pattern *a = i < 0 ? &want.pat : song_slot(&want, i), *c = i < 0 ? &song.pat : song_slot(&song, i);
+            same &= !memcmp(a->cell, c->cell, sizeof a->cell) && !memcmp(a->mute, c->mute, sizeof a->mute);
+            for (int v = 0; v < NV; v++) {
+                same &= !memcmp(a->param[v], c->param[v], sizeof(int) * NP_V11);
+                for (int q = NP_V11; q < NP; q++)
+                    off &= c->param[v][q] == 0;
+            }
+        }
+        int rest = near(song.bpm, 163.f) && song.swing == 11 && song.half_time == 1 &&
+                   *song_slot_used(&song, 9) && song.switch_div == want.switch_div;
+        song.pat.param[0][B_REL] = 30;
+        song_save(p11);
+        FILE *f = fopen(p11, "rb");
+        uint32_t hdr[2] = {0, 0};
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x32545343u && hdr[1] == sizeof(Song);
+        if (f)
+            fclose(f);
+        song_default();
+        int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
+        printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
+               "saved as CST2 %d, read back %d (want 1: %d)\n",
+               ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
+    }
+
+    /* ---- ATTACK and RELEASE shape a slice over the length it plays, and
+     * GATE cuts it at a 16th; all off plays it as before */
+    {
+        engine_set_playing(0);
+        song_default();
+        solo_channel(0);
+        int *Q = song.pat.param[0];
+        Q[B_BANK] = 0;
+        Q[B_FIT] = 0;
+        Q[B_LEN] = 100;
+        Q[B_COMP] = 0;
+        Q[B_PITCH] = 0;
+        const Bank *bk = &banks[0];
+        int sl = 0;
+        for (int i = 0; i < bk->nslices; i++) /* the longest slice, for a clear shape */
+            if (bk->start[i + 1] - bk->start[i] > bk->start[sl + 1] - bk->start[sl])
+                sl = i;
+        Q[B_SLICE] = sl;
+        int L = (int)(bk->start[sl + 1] - bk->start[sl]);
+        float *y = malloc(sizeof(float) * (L + 4800));
+        double w[5][8];
+        static const int cfg[5][4] = {{0, 0, 0, 100}, {100, 0, 0, 100}, {0, 100, 0, 100}, {0, 0, GATE_16, 100},
+                                      {0, 100, 0, 50}}; /* ATTACK, RELEASE, GATE, LENGTH */
+        double after_gate = 0, before_gate = 0, after_len = 0;
+        float sps16 = 48000.f * 15.f / song.bpm;
+        for (int c = 0; c < 5; c++) {
+            Q[B_ATK] = cfg[c][0], Q[B_REL] = cfg[c][1], Q[B_GATE] = cfg[c][2], Q[B_LEN] = cfg[c][3];
+            render_mono(y, 4800); /* the last hit gone */
+            engine_audition(0);
+            render_mono(y, L + 4800);
+            int len = c == 4 ? L / 2 : L;
+            for (int k = 0; k < 8; k++) {
+                double e = 0;
+                for (int i = k * len / 8; i < (k + 1) * len / 8; i++)
+                    e += (double)y[i] * y[i];
+                w[c][k] = sqrt(e / (len / 8));
+            }
+            if (c == 3) {
+                for (int i = 0; i < L; i++) {
+                    if (i > (int)sps16 + 8)
+                        after_gate += fabsf(y[i]);
+                    else
+                        before_gate += fabsf(y[i]);
+                }
+            }
+            if (c == 4)
+                for (int i = L / 2 + 8; i < L; i++)
+                    after_len += fabsf(y[i]);
+        }
+        free(y);
+        /* each eighth of the slice against the same eighth played plain */
+        double a0 = w[1][0] / w[0][0], a7 = w[1][7] / w[0][7], r0 = w[2][0] / w[0][0], r7 = w[2][7] / w[0][7];
+        int atk = a0 < 0.25 && a7 > 0.8, rel = r0 > 0.8 && r7 < 0.05;
+        int gate = before_gate > 0 && after_gate == 0.0;
+        int follows = after_len == 0.0 && w[4][7] < 0.05 * w[4][0] + 1e-9; /* LENGTH 50%: the release ends with it */
+        printf("slice envelope: attack first/last eighth %.2f/%.2f, release %.2f/%.2f, GATE 1/16 silent after %d, "
+               "release follows LENGTH %d (want 1: %d)\n",
+               a0, a7, r0, r7, gate, follows, atk && rel && gate && follows);
+        /* the CHOP page with the shape drawn over the slices in play */
+        for (int v = 0; v < NBRK; v++) {
+            int *R = song.pat.param[v];
+            R[B_BANK] = 0, R[B_SLICE] = 2, R[B_MODE] = MODE_WALK, R[B_RANGE] = 4;
+            R[B_LEN] = 70, R[B_ATK] = 15, R[B_REL] = 60, R[B_GATE] = GATE_OFF;
+        }
+        static uint32_t efb[SCREEN_W * SCREEN_H];
+        ui_set_page(PAGE_CHOP);
+        ui_set_chop_row(B_REL);
+        ui_draw(efb);
+        char ep[600];
+        snprintf(ep, sizeof ep, "%s/chop_envelope.ppm", out);
+        write_ppm(ep, efb);
+        song_default();
     }
 
     /* ---- the LEDs, into a stand-in for the led_anim driver: F1 lit with M1
@@ -1727,18 +1947,7 @@ int main(int argc, char **argv)
         int ij = song_load(sp) && *song_slot_used(&song, 8) && *song_slot_used(&song, 9) &&
                  song_slot(&song, 9)->param[0][B_PITCH] == 5 && song.slot_groove[9][1] == -40 &&
                  song.switch_div == SW_2BARS;
-        FILE *f = fopen(sp, "rb");
-        static unsigned char buf[sizeof(Song) + 4096];
-        size_t got = fread(buf, 1, sizeof buf, f);
-        fclose(f);
-        uint32_t v4 = (uint32_t)offsetof(Song, slot_more);
-        size_t names8 = (size_t)(1 + NSLOT_V4) * NV * 8;
-        memcpy(buf + 4, &v4, 4);
-        memmove(buf + v4, buf + sizeof(Song), names8); /* drop the new fields and I's and J's names */
-        f = fopen(sp, "wb");
-        fwrite(buf, 1, v4 + names8, f);
-        fclose(f);
-        (void)got;
+        write_v1(sp, sp, offsetof(Song, slot_more)); /* without the new fields (I's and J's names are skipped) */
         song_default();
         int v4ok = song_load(sp) && *song_slot_used(&song, 2) && !*song_slot_used(&song, 8) &&
                    !*song_slot_used(&song, 9) && song.switch_div == SW_BAR && !song.groove_ghost;

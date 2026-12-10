@@ -32,7 +32,7 @@ keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_
 `src/route.c`: precomputed tables for each channel count, handed to the audio thread by `route_publish` (two tables
 and an atomic index); MULTICHANNEL off (the default, in `routing.txt`) is the mix on the pop-up's OUT CH and the
 input from its IN CH, exactly as brickio did; on, 1-2 the mix and each source's stem (`engine_render_mc`) where it
-was sent. The rows are the audio pop-up's (`uap_set_rows`). With a USB interface the Wi-Fi sync is held off
+was sent, the reverb's return one more source (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The rows are the audio pop-up's (`uap_set_rows`). With a USB interface the Wi-Fi sync is held off
 (`wifi_sync_hold`) and Wi-Fi turned off in audio mode (`wifi_follow`) unless `CS_WIFI=1`. The engine makes 16-bit stereo on both. MIDI is brickio's reader and its musical clock
 wired by `mclockio` (`mclock` follows, leads and passes on the clock over MIDI and the link; a 1 ms
 real-time clock thread); the clock, the link and the sampler's input are all timed to the heard sound
@@ -79,6 +79,12 @@ in under the audio lock (`engine_banks_changed`); the pick is kept in `breakset.
 its set's name (`Song.break_set`, after the v0.6 fields); opening one with another set loads that
 set first and the song after it (`song_open` in `src/ui.c`), and start-up opens `columbia.sav`'s
 set. Sets are new on the TrimUI, like the mute scenes.
+
+The break channels' ATTACK, RELEASE and GATE (`B_ATK`, `B_REL`, `B_GATE`, new on the TrimUI) widened
+`Pattern` from v0.12 (`NP` 16, was `NP_V11` 13), so song files are `"CST2"`: `song_read` widens a `"CST1"`
+song's patterns (`song_upgrade_v1`, the new params 0, which is off) and the older-version checks then work
+on the size it has in this layout; the tests write old songs with `write_v1`. All three at 0 keep the
+engine sample for sample as before (`head_env` only runs when one is set).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints in `src/ui.c`. When you change the engine, run `make

@@ -808,6 +808,27 @@ static void recut_action(int b)
         say("%s CUT AT %s: %d SLICES", bk->name, chop_name(style), bk->nslices);
 }
 
+/* the CHOP page's params as laid out: the first column picks and plays the
+ * slice, the second shapes it (LENGTH, GATE, ATTACK, RELEASE) and colours it */
+static const int8_t chop_order[NP] = {
+    B_BANK, B_SLICE, B_MODE, B_RANGE, B_PITCH, B_FIT, B_ROLL, B_ALT,
+    B_LEN,  B_GATE,  B_ATK,  B_REL,   B_TONE,  B_BITS, B_RATE, B_COMP,
+};
+#define CHOP_ROWS 8
+
+/* the stop dir away from p, up or down the page: the stops above the params
+ * (SAMPLE, CHOP, SET), then the params in chop_order */
+static int chop_step(int p, int dir)
+{
+    int at = p;
+    if (p >= 0)
+        for (int i = 0; i < NP; i++)
+            if (chop_order[i] == p)
+                at = i;
+    at = wrap(at - CHOP_TOP + dir, NP - CHOP_TOP) + CHOP_TOP;
+    return at < 0 ? at : chop_order[at];
+}
+
 static void chop_action(int b, int repeats)
 {
     if (chop_p == CHOP_TOP && b != BTN_UP && b != BTN_DOWN && b != BTN_LEFT && b != BTN_RIGHT) {
@@ -832,7 +853,7 @@ static void chop_action(int b, int repeats)
     case BTN_UP:
     case BTN_DOWN:
         /* above the params: SET (-1), CHOP (-2), SAMPLE (-3) */
-        chop_p = wrap(chop_p - CHOP_TOP + (b == BTN_DOWN ? 1 : -1), NP - CHOP_TOP) + CHOP_TOP;
+        chop_p = chop_step(chop_p, b == BTN_DOWN ? 1 : -1);
         if (chop_p == -1 && breaks_nsets() && (set_pick < 0 || breaks_switch_state() == SWITCH_IDLE))
             set_pick = breaks_set_current() >= 0 ? breaks_set_current() : 0;
         break;
@@ -1659,10 +1680,12 @@ static void draw_pattern(void)
 
 /* ------- CHOP */
 
-static void draw_params(int v, int n, int sel, int x0, int y0, int colw, int rows, int rowh)
+/* order: the params in the order they're laid out, or NULL for 0..n-1 */
+static void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh)
 {
-    for (int p = 0; p < n; p++) {
-        int x = x0 + (p / rows) * colw, y = y0 + (p % rows) * rowh;
+    for (int i = 0; i < n; i++) {
+        int p = order ? order[i] : i;
+        int x = x0 + (i / rows) * colw, y = y0 + (i % rows) * rowh;
         int s = p == sel;
         if (s)
             gfx_fill(x, y, colw - 10, rowh - 4, C_PANEL2);
@@ -1741,6 +1764,40 @@ static void draw_chop(void)
         gfx_fill(x, wy, 1, wh, in ? vcol[v] : C_LINE + 0x101010);
         uint32_t tc = b->tag[s] & TAG_KICK ? 0xff5a46 : b->tag[s] & TAG_SNARE ? 0xffd23c : 0x46b4ff;
         gfx_fill(x, wy + wh - 5, 5, 5, tc);
+    }
+    /* how a slice is shaped: each one in play dimmed past where LENGTH or GATE
+     * cuts it, and the base slice's shape drawn large in the corner */
+    if (P[B_LEN] < 100 || P[B_GATE] || P[B_ATK] || P[B_REL]) {
+        float fa, fr;
+        for (int s = lo; s <= hi && s < b->nslices; s++) {
+            double run = brk_shape(v, s, &fa, &fr);
+            int x1 = wx + (int)((long long)ww * b->start[s + 1] / b->len);
+            int xe = wx + (int)(ww * (b->start[s] + run) / b->len);
+            if (xe < x1)
+                gfx_fill_a(xe, wy, x1 - xe, wh, C_PANEL, 200);
+        }
+        int s0 = clampi(P[B_SLICE], 0, b->nslices - 1);
+        double run = brk_shape(v, s0, &fa, &fr), whole = b->start[s0 + 1] - b->start[s0];
+        int bw = 132, bh = 48, bx = wx + ww - bw - 6, by = wy + 6;
+        gfx_fill_a(bx, by, bw, bh, 0x000000, 170);
+        gfx_rect(bx, by, bw, bh, 1, vcol[v]);
+        int pw = (int)((bw - 8) * (run < whole ? run / whole : 1.0));
+        if (pw < 2)
+            pw = 2;
+        for (int i = 0; i < bw - 8; i++) {
+            if (i >= pw) {
+                gfx_fill(bx + 4 + i, by + bh - 6, 1, 1, C_LINE);
+                continue;
+            }
+            float t = (float)i / (float)(pw - 1), e = 1.f;
+            if (fa > 0.f && t < fa)
+                e = t / fa;
+            if (fr > 0.f && 1.f - t < fr)
+                e *= ((1.f - t) / fr) * ((1.f - t) / fr);
+            int y = by + 5 + (int)((1.f - e) * (bh - 12));
+            gfx_fill(bx + 4 + i, y, 1, by + bh - 5 - y, gfx_mix(0x000000, vcol[v], 0.35f));
+            gfx_fill(bx + 4 + i, y, 1, 2, vcol[v]);
+        }
     }
     if (live.play_pos[v] >= 0.f)
         gfx_fill(wx + (int)(ww * live.play_pos[v]), wy, 2, wh, 0xffffff);
@@ -1829,7 +1886,7 @@ static void draw_chop(void)
         snprintf(info, sizeof info, "SLICE %d", ls + 1);
         text_r(SCREEN_W - 10, iy, info, vcol[v], FONT_SMALL);
     }
-    draw_params(v, NP, chop_p, 8, wy + wh + 30, 316, 7, 30);
+    draw_params(v, NP, chop_order, chop_p, 8, wy + wh + 28, 316, CHOP_ROWS, 26);
 }
 
 /* ------- BASS */
@@ -1862,7 +1919,7 @@ static void draw_bass(void)
     float m = meter_disp[V_BASS];
     gfx_fill(8, y0 + 92, 624, 6, C_PANEL2);
     gfx_fill(8, y0 + 92, (int)(624 * fminf(1.f, m)), 6, col);
-    draw_params(V_BASS, NBASS_P, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 46);
+    draw_params(V_BASS, NBASS_P, NULL, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 46);
 }
 
 /* ------- MIX */
