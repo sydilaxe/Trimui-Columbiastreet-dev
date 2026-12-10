@@ -16,23 +16,26 @@
 
 static int sr = 48000;
 static char dir[512] = "rec";
-static float *buf; /* mono, at the engine rate */
-static int cap;
 static atomic_int lat_frames;
 static int sync_mode;
 
-/* what the main thread asked for, and how far the audio thread got: the
- * state is the hand-over (the audio thread moves ARMED -> RECORDING ->
- * CHOPPING, the main thread the rest) */
-static atomic_int state = REC_IDLE, cancel_req, stop_req;
-static int ch, bars, src;
-static atomic_int mon_src; /* the meter's source while idle */
-static double target;   /* the bar line it starts on (audio thread's) */
-static int link_wait;   /* LINK armed: frames waited for the sender's position */
-static int want, got;   /* frames: the length (0: FREE), and recorded so far */
-static float rec_bpm;   /* the tempo it was recorded at (0: free, not playing) */
-static _Atomic float level;
-static atomic_int prog; /* got, for the screen */
+/* one for each break channel (REC1-REC4), each its own source and input, so several can record from one bar
+ * at once. The state is the hand-over: the audio thread moves ARMED -> RECORDING -> CHOPPING, the main thread
+ * the rest; what the main thread sets (bars, src, want ...) is written before the release store that arms it */
+typedef struct {
+    float *buf; /* mono, at the engine rate */
+    atomic_int state, cancel_req, stop_req;
+    int bars, src;
+    atomic_int mon_src; /* the meter's source while idle */
+    double target;      /* the bar line it starts on (audio thread's) */
+    int link_wait;      /* LINK armed: frames waited for the sender's position */
+    int want, got;      /* frames: the length (0: FREE), and recorded so far */
+    float rec_bpm;      /* the tempo it was recorded at (0: free, not playing) */
+    _Atomic float level;
+    atomic_int prog; /* got, for the screen */
+} Slot;
+static Slot slot[NREC];
+static int cap;
 
 void sampler_init(int rate, const char *d)
 {
@@ -40,41 +43,47 @@ void sampler_init(int rate, const char *d)
     if (d)
         snprintf(dir, sizeof dir, "%s", d);
     cap = (int)(REC_MAX_SECS * rate);
-    free(buf);
-    buf = calloc((size_t)cap, sizeof(float));
-    if (!buf)
-        cap = 0;
-    atomic_store(&state, REC_IDLE);
+    for (int v = 0; v < NREC; v++) {
+        free(slot[v].buf);
+        slot[v].buf = calloc((size_t)cap, sizeof(float)); /* (untouched pages cost nothing until recorded into) */
+        if (!slot[v].buf)
+            cap = 0;
+        atomic_store(&slot[v].state, REC_IDLE);
+    }
 }
 
 void sampler_set_latency(int frames) { atomic_store(&lat_frames, frames < 0 ? 0 : frames); }
 void sampler_sync_mode(int on) { sync_mode = on; }
-void sampler_monitor(int s) { atomic_store(&mon_src, s); }
+void sampler_monitor(int v, int s)
+{
+    if (v >= 0 && v < NREC)
+        atomic_store(&slot[v].mon_src, s);
+}
 
 /* ------------------------------------------------------------- audio side */
 
-void sampler_audio(const float *in, const float *link, double link_pos, const int16_t *out, int frames, double pos0,
-                   double spf)
+static void slot_audio(Slot *c, const float *in, const float *link, double link_pos, const int16_t *out,
+                       const float *chan, int frames, double pos0, double spf)
 {
-    int st = atomic_load_explicit(&state, memory_order_acquire);
+    int st = atomic_load_explicit(&c->state, memory_order_acquire);
     if (st != REC_RECORDING) { /* the meter, before anything is recorded: is there sound to sample? */
-        int ms = st == REC_ARMED ? src : atomic_load_explicit(&mon_src, memory_order_relaxed);
+        int ms = st == REC_ARMED ? c->src : atomic_load_explicit(&c->mon_src, memory_order_relaxed);
         float pk = 0.f;
         for (int k = 0; k < frames; k++) {
             /* either side: sound on the left alone shows (and records, half as loud) */
             const float *f = ms == SRC_LINK ? link : ms == SRC_IN ? in : NULL;
-            float l = f ? f[2 * k] : ms == SRC_OUT ? out[2 * k] / 32768.f : 0.f;
-            float r = f ? f[2 * k + 1] : ms == SRC_OUT ? out[2 * k + 1] / 32768.f : 0.f;
+            float l = f ? f[2 * k] : ms == SRC_OUT ? out[2 * k] / 32768.f : ms == SRC_CHAN && chan ? chan[k] : 0.f;
+            float r = f ? f[2 * k + 1] : ms == SRC_OUT ? out[2 * k + 1] / 32768.f : l;
             pk = fmaxf(pk, fmaxf(fabsf(l), fabsf(r)));
         }
-        if (pk > atomic_load(&level))
-            atomic_store(&level, pk);
+        if (pk > atomic_load(&c->level))
+            atomic_store(&c->level, pk);
     }
     if (st != REC_ARMED && st != REC_RECORDING)
         return;
-    if (atomic_load(&cancel_req)) {
-        atomic_store(&cancel_req, 0);
-        atomic_store_explicit(&state, REC_IDLE, memory_order_release);
+    if (atomic_load(&c->cancel_req)) {
+        atomic_store(&c->cancel_req, 0);
+        atomic_store_explicit(&c->state, REC_IDLE, memory_order_release);
         return;
     }
     int i = 0;
@@ -82,94 +91,128 @@ void sampler_audio(const float *in, const float *link, double link_pos, const in
         /* the position each frame stands for: the output's own; the input's
          * as long before as it is late (what was heard then is what came in);
          * the link's, the sender's own (its tempo is this one's: it leads) */
-        double lag = src == SRC_IN ? atomic_load(&lat_frames) : 0.0, p0 = pos0;
-        if (src == SRC_LINK && link && link_pos >= 0.0)
+        double lag = c->src == SRC_IN ? atomic_load(&lat_frames) : 0.0, p0 = pos0;
+        if (c->src == SRC_LINK && link && link_pos >= 0.0)
             p0 = link_pos, lag = 0.0, spf = song.bpm / 15.0 / sr;
-        else if (src == SRC_LINK && isnan(target) && (link_wait += frames) < sr / 4)
+        else if (c->src == SRC_LINK && isnan(c->target) && (c->link_wait += frames) < sr / 4)
             return; /* a moment for the sender's position (none: it isn't playing), then this Brick's own bar */
-        if (isnan(target))
-            target = ceil((p0 - lag * spf) / 16.0 - 1e-9) * 16.0;
+        if (isnan(c->target))
+            c->target = ceil((p0 - lag * spf) / 16.0 - 1e-9) * 16.0;
         for (; i < frames; i++)
-            if (p0 + (i - lag) * spf >= target)
+            if (p0 + (i - lag) * spf >= c->target)
                 break;
         if (i >= frames)
             return;
-        want = (int)llround(bars * 16.0 * 15.0 * sr / song.bpm);
-        if (want > cap)
-            want = cap;
-        rec_bpm = song.bpm;
-        got = 0;
-        atomic_store_explicit(&state, REC_RECORDING, memory_order_release);
+        c->want = (int)llround(c->bars * 16.0 * 15.0 * sr / song.bpm);
+        if (c->want > cap)
+            c->want = cap;
+        c->rec_bpm = song.bpm;
+        c->got = 0;
+        atomic_store_explicit(&c->state, REC_RECORDING, memory_order_release);
     }
     float pk = 0.f;
-    for (; i < frames && got < cap && (!want || got < want); i++) {
+    for (; i < frames && c->got < cap && (!c->want || c->got < c->want); i++) {
         float x;
-        if (src == SRC_OUT)
+        if (c->src == SRC_OUT)
             x = (out[2 * i] + out[2 * i + 1]) * (0.5f / 32768.f);
-        else if (src == SRC_LINK)
+        else if (c->src == SRC_LINK)
             x = link ? 0.5f * (link[2 * i] + link[2 * i + 1]) : 0.f;
+        else if (c->src == SRC_CHAN)
+            x = chan ? chan[i] : 0.f;
         else
             x = in ? 0.5f * (in[2 * i] + in[2 * i + 1]) : 0.f;
-        buf[got++] = x;
+        c->buf[c->got++] = x;
         pk = fmaxf(pk, fabsf(x));
     }
-    if (pk > atomic_load(&level))
-        atomic_store(&level, pk);
-    atomic_store(&prog, got);
-    if ((want && got >= want) || got >= cap || atomic_load(&stop_req)) {
-        atomic_store(&stop_req, 0);
-        atomic_store_explicit(&state, REC_CHOPPING, memory_order_release);
+    if (pk > atomic_load(&c->level))
+        atomic_store(&c->level, pk);
+    atomic_store(&c->prog, c->got);
+    if ((c->want && c->got >= c->want) || c->got >= cap || atomic_load(&c->stop_req)) {
+        atomic_store(&c->stop_req, 0);
+        atomic_store_explicit(&c->state, REC_CHOPPING, memory_order_release);
     }
+}
+
+void sampler_audio_mc(const float *const in[NREC], const float *link, double link_pos, const int16_t *out, int frames,
+                      double pos0, double spf)
+{
+    for (int v = 0; v < NREC; v++)
+        slot_audio(&slot[v], in ? in[v] : NULL, link, link_pos, out, engine_chan_out(v), frames, pos0, spf);
+}
+
+void sampler_audio(const float *in, const float *link, double link_pos, const int16_t *out, int frames, double pos0,
+                   double spf)
+{
+    const float *ins[NREC];
+    for (int v = 0; v < NREC; v++)
+        ins[v] = in;
+    sampler_audio_mc(ins, link, link_pos, out, frames, pos0, spf);
 }
 
 /* -------------------------------------------------------------- main side */
 
-int sampler_state(void) { return atomic_load(&state); }
-int sampler_channel(void) { return ch; }
+static int ok_v(int v) { return v >= 0 && v < NREC; }
+int sampler_state(int v) { return ok_v(v) ? atomic_load(&slot[v].state) : REC_IDLE; }
 
-float sampler_progress(void)
+int sampler_busy(void)
 {
-    int n = want ? want : cap;
-    return n ? fminf(1.f, (float)atomic_load(&prog) / n) : 0.f;
+    for (int v = 0; v < NREC; v++)
+        if (atomic_load(&slot[v].state) != REC_IDLE)
+            return 1;
+    return 0;
 }
 
-float sampler_level(void)
+float sampler_progress(int v)
 {
-    float l = atomic_load(&level);
-    atomic_store(&level, l * 0.9f); /* falls between frames */
+    if (!ok_v(v))
+        return 0.f;
+    int n = slot[v].want ? slot[v].want : cap;
+    return n ? fminf(1.f, (float)atomic_load(&slot[v].prog) / n) : 0.f;
+}
+
+float sampler_level(int v)
+{
+    if (!ok_v(v))
+        return 0.f;
+    float l = atomic_load(&slot[v].level);
+    atomic_store(&slot[v].level, l * 0.9f); /* falls between frames */
     return fminf(1.f, l);
 }
 
 int sampler_arm(int v, int nbars, int source)
 {
-    if (!cap || atomic_load(&state) != REC_IDLE)
+    if (!cap || !ok_v(v) || atomic_load(&slot[v].state) != REC_IDLE)
         return 0;
-    ch = v, bars = nbars, src = source;
-    target = NAN, link_wait = 0;
-    got = 0, want = 0;
-    atomic_store(&prog, 0);
-    atomic_store(&cancel_req, 0), atomic_store(&stop_req, 0);
+    Slot *c = &slot[v];
+    c->bars = nbars, c->src = source;
+    c->target = NAN, c->link_wait = 0;
+    c->got = 0, c->want = 0;
+    atomic_store(&c->prog, 0);
+    atomic_store(&c->cancel_req, 0), atomic_store(&c->stop_req, 0);
     if (!live.playing || !nbars) {
         /* stopped, or FREE: from now. Stopped and in time, that many bars at the
          * tempo; FREE until the next press */
-        want = nbars ? (int)llround(nbars * 16.0 * 15.0 * sr / song.bpm) : 0;
-        if (want > cap)
-            want = cap;
-        rec_bpm = nbars || live.playing ? song.bpm : 0.f;
-        atomic_store_explicit(&state, REC_RECORDING, memory_order_release);
+        c->want = nbars ? (int)llround(nbars * 16.0 * 15.0 * sr / song.bpm) : 0;
+        if (c->want > cap)
+            c->want = cap;
+        c->rec_bpm = nbars || live.playing ? song.bpm : 0.f;
+        atomic_store_explicit(&c->state, REC_RECORDING, memory_order_release);
         return 1;
     }
-    atomic_store_explicit(&state, REC_ARMED, memory_order_release);
+    atomic_store_explicit(&c->state, REC_ARMED, memory_order_release);
     return 1;
 }
 
-void sampler_press(void)
+void sampler_press(int v)
 {
-    int st = atomic_load(&state);
-    if (st == REC_ARMED || (st == REC_RECORDING && want))
-        atomic_store(&cancel_req, 1);
+    if (!ok_v(v))
+        return;
+    Slot *c = &slot[v];
+    int st = atomic_load(&c->state);
+    if (st == REC_ARMED || (st == REC_RECORDING && c->want))
+        atomic_store(&c->cancel_req, 1);
     else if (st == REC_RECORDING)
-        atomic_store(&stop_req, 1);
+        atomic_store(&c->stop_req, 1);
 }
 
 /* ---------------------------------------------------- cutting and keeping */
@@ -234,6 +277,7 @@ typedef struct {
     Bank b;
     float *keep; /* a copy to write to the card, after the bank is in */
     int len, k, bars;
+    float bpm;
     int to_set;      /* one more break in the set (label, path), not the channel's RECk */
     char label[8], path[1100], set[SET_NAME];
     atomic_int ready, ok;
@@ -244,7 +288,7 @@ static atomic_int job_busy;
 static void *cut_main(void *arg)
 {
     (void)arg;
-    bank_from_loop(&job.b, job.label, job.b.data, job.len, rec_bpm);
+    bank_from_loop(&job.b, job.label, job.b.data, job.len, job.bpm);
     /* recorded in time: exactly its bars of 16ths long */
     if (job.bars > 0)
         job.b.steps = job.bars * 16;
@@ -281,28 +325,36 @@ static int find_bank(const char *name)
     return -1;
 }
 
+/* one recording at a time is cut (the channels that finished together wait their turn, a frame or so each) */
+static int job_v = -1; /* the channel being cut, or -1 */
 int sampler_poll(void (*lock)(void), void (*unlock)(void), char *msg, int n)
 {
-    int st = atomic_load_explicit(&state, memory_order_acquire);
-    if (st != REC_CHOPPING)
-        return 0;
-    if (!atomic_load(&job.ready)) {
+    if (job_v < 0) {
         if (atomic_load(&job_busy))
             return 0;
-        if (got < sr / 20) { /* under 50 ms: nothing worth keeping */
-            atomic_store(&state, REC_IDLE);
+        for (int v = 0; v < NREC && job_v < 0; v++)
+            if (atomic_load_explicit(&slot[v].state, memory_order_acquire) == REC_CHOPPING)
+                job_v = v;
+        if (job_v < 0)
+            return 0;
+        Slot *c = &slot[job_v];
+        int ch = job_v;
+        if (c->got < sr / 20) { /* under 50 ms: nothing worth keeping */
+            atomic_store(&c->state, REC_IDLE);
+            job_v = -1;
             snprintf(msg, (size_t)n, "REC%d: TOO SHORT, NOTHING KEPT", ch + 1);
             return 1;
         }
         memset(&job.b, 0, sizeof job.b);
-        job.b.data = malloc((size_t)got * sizeof(float));
+        job.b.data = malloc((size_t)c->got * sizeof(float));
         if (!job.b.data) {
-            atomic_store(&state, REC_IDLE);
+            atomic_store(&c->state, REC_IDLE);
+            job_v = -1;
             snprintf(msg, (size_t)n, "REC%d: NO MEMORY", ch + 1);
             return 1;
         }
-        memcpy(job.b.data, buf, (size_t)got * sizeof(float));
-        job.len = got, job.k = ch + 1, job.bars = want ? bars : 0;
+        memcpy(job.b.data, c->buf, (size_t)c->got * sizeof(float));
+        job.len = c->got, job.k = ch + 1, job.bars = c->want ? c->bars : 0, job.bpm = c->rec_bpm;
         /* one more break in the set when it has room (not DIRT), else the channel's RECk */
         job.to_set = breaks_set_add_name(job.path, sizeof job.path, job.label, job.bars);
         if (!job.to_set)
@@ -315,9 +367,10 @@ int sampler_poll(void (*lock)(void), void (*unlock)(void), char *msg, int n)
             cut_main(NULL);
         else
             pthread_detach(t);
-        if (!atomic_load(&job.ready))
-            return 0;
     }
+    if (!atomic_load_explicit(&job.ready, memory_order_acquire))
+        return 0;
+    int ch = job_v;
     /* cut: in under the lock: in the set, in place of the empty set's stand-in or after the rest;
      * RECk in place of the last or after the rest. The set switched meanwhile: kept on the card only */
     float *old = NULL;
@@ -344,7 +397,8 @@ int sampler_poll(void (*lock)(void), void (*unlock)(void), char *msg, int n)
         free(job.b.data);
     free(old);
     atomic_store(&job.ready, 0);
-    atomic_store(&state, REC_IDLE);
+    atomic_store(&slot[ch].state, REC_IDLE);
+    job_v = -1;
     char who[32];
     if (job.to_set)
         snprintf(who, sizeof who, "%s IN %.12s", job.label, job.set);

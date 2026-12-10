@@ -9,9 +9,20 @@
 void route_default(RouteSettings *s)
 {
     memset(s, 0, sizeof *s);
-    /* 3-6 breaks 1-4, 7 the bass, each mono */
-    for (int v = 0; v < RT_NSRC; v++)
+    /* 3-6 breaks 1-4, 7 the bass, each mono; the reverb in the mix */
+    for (int v = 0; v < NV; v++)
         s->dest[v] = RD_CH3 + v;
+    s->dest[V_VERB] = RD_MIX;
+    for (int v = 0; v < RT_NREC; v++)
+        s->rec_in[v] = RT_SAME;
+}
+
+int route_rec_pair(const RouteSettings *s, int v)
+{
+    int p = s->rec_in[v];
+    if (p >= 0 && p < RT_INPAIRS)
+        return p;
+    return s->multichannel ? s->in_pair : s->pop_in_pair;
 }
 
 /* a destination's channels, counted from 0: b -1 for a mono one; a -1 for the mix only */
@@ -86,6 +97,21 @@ void route_build(RouteTable *t, const RouteSettings *s)
             r->l = (int8_t)(2 * s->in_pair), r->r = (int8_t)(2 * s->in_pair + 1);
         else
             r->l = r->r = -1; /* a pair the interface hasn't: silence */
+
+        /* each break channel's sampler: the pair above, or its own (a mono interface's one channel on both sides
+         * for 1-2; a pair it hasn't: silence) */
+        for (int v = 0; v < RT_NREC; v++) {
+            RouteIn *q = &t->rec[v][ch];
+            int p = s->rec_in[v];
+            if (p < 0 || p >= RT_INPAIRS)
+                *q = *r;
+            else if (ch == 1 && p == 0)
+                q->l = q->r = 0;
+            else if (ch > 0 && route_in_fits(p, ch))
+                q->l = (int8_t)(2 * p), q->r = (int8_t)(2 * p + 1);
+            else
+                q->l = q->r = -1;
+        }
     }
 }
 
@@ -173,7 +199,7 @@ void route_release(RouteBox *b) { atomic_store(&b->reading, -1); }
 
 /* ------------------------------------------------------------- the settings file */
 
-static const char *const src_key[RT_NSRC] = {"break1", "break2", "break3", "break4", "bass"};
+static const char *const src_key[RT_NSRC] = {"break1", "break2", "break3", "break4", "bass", "reverb"};
 static const char *const dest_key[RD_COUNT] = {"mix", "3", "4", "5", "6", "7", "8", "3-4", "5-6", "7-8"};
 
 int route_load(RouteSettings *s, const char *path)
@@ -195,6 +221,10 @@ int route_load(RouteSettings *s, const char *path)
         else if (!strcmp(line, "in")) {
             int p = (atoi(v) - 1) / 2; /* "1-2", "3-4" ... */
             s->in_pair = p >= 0 && p < RT_LANES / 2 ? p : 0;
+        }
+        else if (!strncmp(line, "rec", 3) && line[3] >= '1' && line[3] < '1' + RT_NREC && !line[4]) {
+            int p = !strcmp(v, "same") ? RT_SAME : (atoi(v) - 1) / 2; /* "same", "1-2", "3-4" ... */
+            s->rec_in[line[3] - '1'] = p >= 0 && p < RT_INPAIRS ? p : RT_SAME;
         }
         else
             for (int k = 0; k < RT_NSRC; k++)
@@ -219,6 +249,12 @@ int route_save(const RouteSettings *s, const char *path)
     for (int k = 0; k < RT_NSRC; k++)
         fprintf(f, "%s=%s\n", src_key[k], dest_key[s->dest[k] >= 0 && s->dest[k] < RD_COUNT ? s->dest[k] : 0]);
     fprintf(f, "leave_mix=%d\nin=%d-%d\n", s->leave_mix, 2 * s->in_pair + 1, 2 * s->in_pair + 2);
+    fprintf(f, "# each break channel's sampler: same (the sampler's pair above, or IN CH with multichannel off) or its own\n");
+    for (int v = 0; v < RT_NREC; v++)
+        if (s->rec_in[v] >= 0 && s->rec_in[v] < RT_INPAIRS)
+            fprintf(f, "rec%d=%d-%d\n", v + 1, 2 * s->rec_in[v] + 1, 2 * s->rec_in[v] + 2);
+        else
+            fprintf(f, "rec%d=same\n", v + 1);
     int ok = fclose(f) == 0;
     if (ok && rename(tmp, path) != 0)
         ok = 0;

@@ -32,7 +32,12 @@ keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_
 `src/route.c`: precomputed tables for each channel count, handed to the audio thread by `route_publish` (two tables
 and an atomic index); MULTICHANNEL off (the default, in `routing.txt`) is the mix on the pop-up's OUT CH and the
 input from its IN CH, exactly as brickio did; on, 1-2 the mix and each source's stem (`engine_render_mc`) where it
-was sent. The rows are the audio pop-up's (`uap_set_rows`). With a USB interface the Wi-Fi sync is held off
+was sent, the reverb's return one more source (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The rows are the audio pop-up's (`uap_set_rows`). The routed input also goes to the engine (`engine_input`, before
+each block in `render`): each break channel its own (`engine_input_mc`, its REC IN pair), and a break channel's MIX > IN (`Song.in_mode`:
+OFF / THRU / GATED / CHOP / DUCK, kept with the slots in `Song.slot_in`; `Song.in_trim`) plays it through the
+channel: GATED as live heads (`Head.in` HEAD_LIVE) opened by the hits, CHOP as heads reading each channel's
+input ring (HEAD_RING, the bar before, lined up by `engine_set_input_latency`), DUCK dipping it by the slice
+heads' gain. The sampler's SRC_CHAN records `engine_chan_out`. With IN off nothing changes (session.wav). With a USB interface the Wi-Fi sync is held off
 (`wifi_sync_hold`) and Wi-Fi turned off in audio mode (`wifi_follow`) unless `CS_WIFI=1`. The engine makes 16-bit stereo on both. MIDI is brickio's reader and its musical clock
 wired by `mclockio` (`mclock` follows, leads and passes on the clock over MIDI and the link; a 1 ms
 real-time clock thread); the clock, the link and the sampler's input are all timed to the heard sound
@@ -44,14 +49,16 @@ and the pages are shared with the Miyoo version; keep the engine the same sound 
 `build/test/session.wav` matches the Miyoo harness's sample for sample).
 
 The sampler (`src/sampler.c`, the CHOP page's SAMPLE stop, and its CHOP stop to cut a break again live) is
-new on the TrimUI: it records the input or the output into a break channel in time (from the next bar line,
+new on the TrimUI, one for each break channel (its own source, its own input pair: `RouteSettings.rec_in`, SAME by
+default, routed per channel by `route_rec_for`; armed together, several start on the same bar line, and the ones
+that finish together are cut one after the other): it records the input or the output into a break channel in time (from the next bar line,
 exactly its bars long, the input lined up by the round trip), cuts it on a thread of its own and swaps it
 in as RECn under the audio lock (`engine_bank_replaced`), and keeps it in `rec/`, loaded after every set
 (`breaks_set_rec_dir`). The LINK source is a leading Brick's sound (Jaffedrone sends it) over the Brick link's
 data channel beside the clock link (`link_follow_data`, brickio's `blinkauto`, in `src/midi.c`), each block
 with the sender's position, so it starts on the sender's bar line. `make test` records all three sources
 (the input 1234 frames late, the link 2345 frames on the way) and checks they start on the bar line to the
-sample. `rec/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
+sample, and three channels at once from two input pairs and the output (`sampler together`). `rec/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
 and has room (its own 32: `MAX_SET_BANKS`; `MAX_BANKS` keeps four more for REC1-REC4), a recording is one more
 break of the set's (S01, S02..., `breaks_set_add_name`), written into its folder as `Snn_<bars>BAR.wav`; the
 SET stop's + NEW SET makes an empty one (`breaks_new_set`: `breaks/SAMPLESn` with a `.sampleset` mark, listed and
@@ -74,6 +81,12 @@ in under the audio lock (`engine_banks_changed`); the pick is kept in `breakset.
 its set's name (`Song.break_set`, after the v0.6 fields); opening one with another set loads that
 set first and the song after it (`song_open` in `src/ui.c`), and start-up opens `columbia.sav`'s
 set. Sets are new on the TrimUI, like the mute scenes.
+
+The break channels' ATTACK, RELEASE and GATE (`B_ATK`, `B_REL`, `B_GATE`, new on the TrimUI) widened
+`Pattern` from v0.12 (`NP` 16, was `NP_V11` 13), so song files are `"CST2"`: `song_read` widens a `"CST1"`
+song's patterns (`song_upgrade_v1`, the new params 0, which is off) and the older-version checks then work
+on the size it has in this layout; the tests write old songs with `write_v1`. All three at 0 keep the
+engine sample for sample as before (`head_env` only runs when one is set).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints in `src/ui.c`. When you change the engine, run `make

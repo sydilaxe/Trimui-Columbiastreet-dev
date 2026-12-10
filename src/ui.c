@@ -52,10 +52,11 @@ static int set_pick = -1;
 #define CHOP_TOP -3
 static const int rec_lens[] = {0, 1, 2, 4, 8}; /* bars; 0 FREE */
 #define NREC_LEN 5
-static int rec_len = 2, rec_src = SRC_IN;
+static int rec_len = 2;
+static int rec_src[NBRK] = {SRC_IN, SRC_IN, SRC_IN, SRC_IN}; /* each channel's sampler its own source */
 int (*ui_audio_input)(void); /* an input to record from (the main program's) */
-int (*ui_input_info)(char *name, int n, int *pair, int *npairs);
-void (*ui_input_next_pair)(void);
+int (*ui_input_info)(int v, char *name, int n, int *pair, int *npairs);
+void (*ui_input_next_pair)(int v);
 static int song_pending = -1; /* the song waiting for its set to load */
 static int held[BTN_COUNT], hold_ms[BTN_COUNT], rep_ms[BTN_COUNT], rep_n[BTN_COUNT];
 static int b_used; /* B was a modifier this press (PATTERN page) */
@@ -88,10 +89,12 @@ static int upd_open, upd_asked; /* the update prompt is up; it has been shown th
 static int scene_on = -1;
 static uint8_t scene_was_mute[NV], scene_was_solo[NV];
 
-/* mix page rows: voices have LEVEL, PAN, SEND; the master column has more */
-enum { MX_LEVEL, MX_PAN, MX_SEND, NMXV };
+/* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
+ * OFF, THRU, GATED, CHOP, DUCK) and TRIM (its level in dB, with its meter); the master column has more */
+enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, MX_TRIM, NMXV };
 enum { MM_LEVEL, MM_GLUE, MM_DRIVE, MM_VERB, MM_TONE, MM_SWEEP, NMXM };
-static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND"};
+static int mix_rows(int v) { return v == NV ? NMXM : v < NBRK ? NMXV : MX_INPUT; }
+static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND", "IN", "TRIM"};
 static const char *const mxm_names[NMXM] = {"LEVEL", "GLUE", "DRIVE", "VERB", "TONE", "L2"};
 
 /* song page stops: slots A..J (two rows of five), then TEMPO and SYNC */
@@ -624,11 +627,13 @@ static void rec_len_name(char *s, int n)
 }
 
 /* the SAMPLE stop: X / Y the length, B the source, A records (and stops, or
- * calls it off) */
+ * calls it off). Each channel its own sampler: its own source and input pair,
+ * and several can record at once (A on one, right, A on the next: armed
+ * together, they start on the same bar line) */
 static void sample_action(int b, int repeats)
 {
     char len[16];
-    int st = sampler_state();
+    int v = chop_v, st = sampler_state(v);
     switch (b) {
     case BTN_X:
     case BTN_Y:
@@ -640,25 +645,27 @@ static void sample_action(int b, int repeats)
         if (repeats)
             return;
     {
-        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs), RESAMPLE, LINK */
+        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK, and
+         * the channel's own sound (BRKn: after its effects, its live input with them) */
         char nm[64];
         int pair = 0, np = 1;
-        int have = ui_input_info && ui_input_info(nm, sizeof nm, &pair, &np);
-        if (rec_src == SRC_IN && have && np > 1 && ui_input_next_pair) {
-            ui_input_next_pair(); /* wraps to 1-2: then on to RESAMPLE */
+        int have = ui_input_info && ui_input_info(v, nm, sizeof nm, &pair, &np);
+        if (rec_src[v] == SRC_IN && have && np > 1 && ui_input_next_pair) {
+            ui_input_next_pair(v); /* wraps to 1-2: then on to RESAMPLE */
             if (pair + 1 < np) {
-                say("SAMPLE %.20s %d-%d", nm, 2 * pair + 3, 2 * pair + 4);
+                say("REC%d SAMPLES %.16s %d-%d", v + 1, nm, 2 * pair + 3, 2 * pair + 4);
                 return;
             }
         }
-        rec_src = (rec_src + 1) % NSRC;
-        sampler_monitor(rec_src);
-        if (rec_src == SRC_IN && have && np > 1)
-            say("SAMPLE %.20s 1-2", nm);
+        rec_src[v] = (rec_src[v] + 1) % NSRC;
+        sampler_monitor(v, rec_src[v]);
+        if (rec_src[v] == SRC_IN && have && np > 1)
+            say("REC%d SAMPLES %.16s 1-2", v + 1, nm);
         else
-            say(rec_src == SRC_IN    ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
-                : rec_src == SRC_OUT ? "RESAMPLE: THE SOUND OF THIS BRICK"
-                                     : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
+            say(rec_src[v] == SRC_IN     ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
+                : rec_src[v] == SRC_OUT  ? "RESAMPLE: THE SOUND OF THIS BRICK"
+                : rec_src[v] == SRC_CHAN ? "RESAMPLE THIS CHANNEL, AFTER ITS FX"
+                                         : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
         return;
     }
     case BTN_A:
@@ -666,29 +673,29 @@ static void sample_action(int b, int repeats)
             return;
         if (st == REC_ARMED || st == REC_RECORDING) {
             int free_run = st == REC_RECORDING && !rec_lens[rec_len];
-            sampler_press();
-            say(free_run ? "REC%d: STOPPED, CUTTING..." : "REC%d: CALLED OFF", sampler_channel() + 1);
+            sampler_press(v);
+            say(free_run ? "REC%d: STOPPED, CUTTING..." : "REC%d: CALLED OFF", v + 1);
             return;
         }
         if (st == REC_CHOPPING) {
-            say("REC%d: STILL CUTTING...", sampler_channel() + 1);
+            say("REC%d: STILL CUTTING...", v + 1);
             return;
         }
-        if (rec_src == SRC_IN && !(ui_audio_input && ui_audio_input())) {
+        if (rec_src[v] == SRC_IN && !(ui_audio_input && ui_audio_input())) {
             say("NO INPUT: PLUG IN A USB INTERFACE, OR B: RESAMPLE");
             return;
         }
-        if (rec_src == SRC_LINK && !midi_link_audio(NULL)) {
+        if (rec_src[v] == SRC_LINK && !midi_link_audio(NULL)) {
             say("NO BRICK SENDING ON THE LINK (BOTTOM PORT TO ITS HUB)");
             return;
         }
         rec_len_name(len, sizeof len);
-        if (!sampler_arm(chop_v, rec_lens[rec_len], rec_src))
+        if (!sampler_arm(v, rec_lens[rec_len], rec_src[v]))
             say("THE SAMPLER IS BUSY");
-        else if (sampler_state() == REC_ARMED)
-            say("REC%d: %s FROM THE NEXT BAR", chop_v + 1, len);
+        else if (sampler_state(v) == REC_ARMED)
+            say("REC%d: %s FROM THE NEXT BAR", v + 1, len);
         else
-            say(rec_lens[rec_len] ? "REC%d: RECORDING %s" : "REC%d: RECORDING, A TO STOP", chop_v + 1, len);
+            say(rec_lens[rec_len] ? "REC%d: RECORDING %s" : "REC%d: RECORDING, A TO STOP", v + 1, len);
         return;
     }
 }
@@ -707,6 +714,27 @@ static void recut_action(int b)
     int style = (bk->chop + (b == BTN_X ? 1 : NCHOP - 1)) % NCHOP;
     if (sampler_chop(chop_v, style, ui_lock, ui_unlock))
         say("%s CUT AT %s: %d SLICES", bk->name, chop_name(style), bk->nslices);
+}
+
+/* the CHOP page's params as laid out: the first column picks and plays the
+ * slice, the second shapes it (LENGTH, GATE, ATTACK, RELEASE) and colours it */
+static const int8_t chop_order[NP] = {
+    B_BANK, B_SLICE, B_MODE, B_RANGE, B_PITCH, B_FIT, B_ROLL, B_ALT,
+    B_LEN,  B_GATE,  B_ATK,  B_REL,   B_TONE,  B_BITS, B_RATE, B_COMP,
+};
+#define CHOP_ROWS 8
+
+/* the stop dir away from p, up or down the page: the stops above the params
+ * (SAMPLE, CHOP, SET), then the params in chop_order */
+static int chop_step(int p, int dir)
+{
+    int at = p;
+    if (p >= 0)
+        for (int i = 0; i < NP; i++)
+            if (chop_order[i] == p)
+                at = i;
+    at = wrap(at - CHOP_TOP + dir, NP - CHOP_TOP) + CHOP_TOP;
+    return at < 0 ? at : chop_order[at];
 }
 
 static void chop_action(int b, int repeats)
@@ -728,7 +756,7 @@ static void chop_action(int b, int repeats)
     case BTN_UP:
     case BTN_DOWN:
         /* above the params: SET (-1), CHOP (-2), SAMPLE (-3) */
-        chop_p = wrap(chop_p - CHOP_TOP + (b == BTN_DOWN ? 1 : -1), NP - CHOP_TOP) + CHOP_TOP;
+        chop_p = chop_step(chop_p, b == BTN_DOWN ? 1 : -1);
         if (chop_p == -1 && breaks_nsets() && (set_pick < 0 || breaks_switch_state() == SWITCH_IDLE))
             set_pick = breaks_set_current() >= 0 ? breaks_set_current() : 0;
         break;
@@ -762,6 +790,17 @@ static void bass_action(int b, int repeats)
     }
 }
 
+static const char *in_mode_say(int m)
+{
+    switch (m) {
+    case IN_THRU: return "THRU: ALWAYS, THROUGH ITS FX";
+    case IN_GATED: return "GATED: OPENS ON ITS HITS";
+    case IN_CHOP: return "CHOP: ITS HITS PLAY THE LAST BAR";
+    case IN_DUCK: return "DUCK: DIPS UNDER ITS SLICES";
+    default: return "OFF: ITS SLICES PLAY";
+    }
+}
+
 static void mix_adjust(int dir, int repeats)
 {
     int st = repeats > 12 ? 4 : 2;
@@ -783,20 +822,33 @@ static void mix_adjust(int dir, int repeats)
     case MX_LEVEL: song.vol[mix_v] = clampi(song.vol[mix_v] + st * dir, 0, 100); break;
     case MX_PAN: song.pan[mix_v] = clampi(song.pan[mix_v] + 5 * dir, -100, 100); break;
     case MX_SEND: song.send[mix_v] = clampi(song.send[mix_v] + st * dir, 0, 100); break;
+    case MX_INPUT:
+        if (repeats || mix_v >= NBRK)
+            break;
+        song.in_mode[mix_v] = (uint8_t)wrap(song.in_mode[mix_v] + dir, NINMODE);
+        if (song.in_mode[mix_v] != IN_OFF && !(ui_audio_input && ui_audio_input()))
+            say("%s INPUT %s: PLUG IN A USB INTERFACE", voice_names[mix_v], in_mode_name(song.in_mode[mix_v]));
+        else
+            say("%s INPUT %s", voice_names[mix_v], in_mode_say(song.in_mode[mix_v]));
+        break;
+    case MX_TRIM:
+        if (mix_v < NBRK)
+            song.in_trim[mix_v] = (int8_t)clampi(song.in_trim[mix_v] + dir * (repeats > 12 ? 3 : 1), IN_TRIM_MIN, IN_TRIM_MAX);
+        break;
     }
 }
 
 static void mix_action(int b, int repeats)
 {
-    int nrows = mix_v == NV ? NMXM : NMXV;
+    int nrows = mix_rows(mix_v);
     switch (b) {
     case BTN_UP: mix_r = wrap(mix_r - 1, nrows); break;
     case BTN_DOWN: mix_r = wrap(mix_r + 1, nrows); break;
     case BTN_LEFT:
     case BTN_RIGHT:
         mix_v = wrap(mix_v + (b == BTN_RIGHT ? 1 : -1), NV + 1);
-        if (mix_v < NV && mix_r >= NMXV)
-            mix_r = NMXV - 1;
+        if (mix_r >= mix_rows(mix_v))
+            mix_r = mix_rows(mix_v) - 1;
         break;
     case BTN_X: mix_adjust(+1, repeats); break;
     case BTN_Y: mix_adjust(-1, repeats); break;
@@ -1549,10 +1601,12 @@ static void draw_pattern(void)
 
 /* ------- CHOP */
 
-static void draw_params(int v, int n, int sel, int x0, int y0, int colw, int rows, int rowh)
+/* order: the params in the order they're laid out, or NULL for 0..n-1 */
+static void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh)
 {
-    for (int p = 0; p < n; p++) {
-        int x = x0 + (p / rows) * colw, y = y0 + (p % rows) * rowh;
+    for (int i = 0; i < n; i++) {
+        int p = order ? order[i] : i;
+        int x = x0 + (i / rows) * colw, y = y0 + (i % rows) * rowh;
         int s = p == sel;
         if (s)
             gfx_fill(x, y, colw - 10, rowh - 4, C_PANEL2);
@@ -1582,6 +1636,14 @@ static void draw_chop(void)
         snprintf(t, sizeof t, "%s %s", voice_names[i], b);
         gfx_text(x + 8, BODY_Y + 2, t, s ? 0x000000 : (song.pat.mute[i] ? C_DIM : vcol[i]), FONT_SMALL);
         gfx_fill(x, BODY_Y + 24, (int)(w * flash[i]), 2, s ? 0xffffff : vcol[i]);
+        /* its sampler armed (hollow), recording (filled) or cutting (dim): several can at once */
+        int rs = sampler_state(i);
+        if (rs != REC_IDLE) {
+            uint32_t rc = rs == REC_CHOPPING ? 0x803030 : 0xff3030;
+            gfx_fill(x + w - 16, BODY_Y + 7, 10, 10, rc);
+            if (rs == REC_ARMED)
+                gfx_fill(x + w - 14, BODY_Y + 9, 6, 6, s ? vcol[i] : C_PANEL);
+        }
     }
     /* waveform with slice markers */
     int wx = 8, wy = BODY_Y + 32, ww = 624, wh = 120;
@@ -1624,13 +1686,47 @@ static void draw_chop(void)
         uint32_t tc = b->tag[s] & TAG_KICK ? 0xff5a46 : b->tag[s] & TAG_SNARE ? 0xffd23c : 0x46b4ff;
         gfx_fill(x, wy + wh - 5, 5, 5, tc);
     }
+    /* how a slice is shaped: each one in play dimmed past where LENGTH or GATE
+     * cuts it, and the base slice's shape drawn large in the corner */
+    if (P[B_LEN] < 100 || P[B_GATE] || P[B_ATK] || P[B_REL]) {
+        float fa, fr;
+        for (int s = lo; s <= hi && s < b->nslices; s++) {
+            double run = brk_shape(v, s, &fa, &fr);
+            int x1 = wx + (int)((long long)ww * b->start[s + 1] / b->len);
+            int xe = wx + (int)(ww * (b->start[s] + run) / b->len);
+            if (xe < x1)
+                gfx_fill_a(xe, wy, x1 - xe, wh, C_PANEL, 200);
+        }
+        int s0 = clampi(P[B_SLICE], 0, b->nslices - 1);
+        double run = brk_shape(v, s0, &fa, &fr), whole = b->start[s0 + 1] - b->start[s0];
+        int bw = 132, bh = 48, bx = wx + ww - bw - 6, by = wy + 6;
+        gfx_fill_a(bx, by, bw, bh, 0x000000, 170);
+        gfx_rect(bx, by, bw, bh, 1, vcol[v]);
+        int pw = (int)((bw - 8) * (run < whole ? run / whole : 1.0));
+        if (pw < 2)
+            pw = 2;
+        for (int i = 0; i < bw - 8; i++) {
+            if (i >= pw) {
+                gfx_fill(bx + 4 + i, by + bh - 6, 1, 1, C_LINE);
+                continue;
+            }
+            float t = (float)i / (float)(pw - 1), e = 1.f;
+            if (fa > 0.f && t < fa)
+                e = t / fa;
+            if (fr > 0.f && 1.f - t < fr)
+                e *= ((1.f - t) / fr) * ((1.f - t) / fr);
+            int y = by + 5 + (int)((1.f - e) * (bh - 12));
+            gfx_fill(bx + 4 + i, y, 1, by + bh - 5 - y, gfx_mix(0x000000, vcol[v], 0.35f));
+            gfx_fill(bx + 4 + i, y, 1, 2, vcol[v]);
+        }
+    }
     if (live.play_pos[v] >= 0.f)
         gfx_fill(wx + (int)(ww * live.play_pos[v]), wy, 2, wh, 0xffffff);
     /* a recording into this channel: how far it has got, over the waveform */
-    int rst = sampler_state();
-    float lv = sampler_level(); /* once a frame: it falls each time it is read */
-    if ((rst == REC_RECORDING || rst == REC_ARMED || rst == REC_CHOPPING) && sampler_channel() == v) {
-        int pw = rst == REC_RECORDING ? (int)(ww * sampler_progress()) : rst == REC_CHOPPING ? ww : 0;
+    int rst = sampler_state(v);
+    float lv = sampler_level(v); /* once a frame: it falls each time it is read */
+    if (rst == REC_RECORDING || rst == REC_ARMED || rst == REC_CHOPPING) {
+        int pw = rst == REC_RECORDING ? (int)(ww * sampler_progress(v)) : rst == REC_CHOPPING ? ww : 0;
         gfx_fill(wx, wy, pw, wh, gfx_mix(C_PANEL, 0xff3030, 0.35f));
         gfx_fill(wx, wy + wh - 4, (int)(ww * lv), 4, 0xff3030);
         gfx_text(wx + 8, wy + 4, rst == REC_ARMED ? "ARMED" : rst == REC_RECORDING ? "REC" : "CUTTING", 0xff5050, FONT_SMALL);
@@ -1645,16 +1741,18 @@ static void draw_chop(void)
         gfx_rect(wx, iy - 2, ww, 24, 2, 0xff3030);
         gfx_text(wx + 8, iy, "SAMPLE", C_TEXT, FONT_SMALL);
         BlinkName ln = {""};
-        int lk = rec_src == SRC_LINK && midi_link_audio(&ln);
+        int lk = rec_src[v] == SRC_LINK && midi_link_audio(&ln);
         char inm[64], src_s[48];
         int pair = 0, np = 1;
-        if (rec_src == SRC_IN && ui_input_info && ui_input_info(inm, sizeof inm, &pair, &np))
+        if (rec_src[v] == SRC_IN && ui_input_info && ui_input_info(v, inm, sizeof inm, &pair, &np))
             np > 1 ? snprintf(src_s, sizeof src_s, "IN: %.12s %d-%d", inm, 2 * pair + 1, 2 * pair + 2)
                    : snprintf(src_s, sizeof src_s, "IN: %.16s", inm);
-        else if (rec_src == SRC_IN)
+        else if (rec_src[v] == SRC_IN)
             snprintf(src_s, sizeof src_s, "INPUT (NONE)");
-        else if (rec_src == SRC_OUT)
+        else if (rec_src[v] == SRC_OUT)
             snprintf(src_s, sizeof src_s, "RESAMPLE");
+        else if (rec_src[v] == SRC_CHAN)
+            snprintf(src_s, sizeof src_s, "RESAMPLE %s", voice_names[v]);
         else
             snprintf(src_s, sizeof src_s, lk ? "LINK: %.10s" : "LINK (NONE)", ln.s);
         snprintf(info, sizeof info, "< %s >  %s", len, src_s);
@@ -1663,11 +1761,11 @@ static void draw_chop(void)
         gfx_fill(wx + 2, iy + 18, ww - 4, 3, C_LINE);
         gfx_fill(wx + 2, iy + 18, (int)((ww - 4) * lv), 3, lv > 0.95f ? 0xff3030 : 0x40d060);
         if (rst == REC_ARMED)
-            snprintf(info, sizeof info, "REC%d ARMED: NEXT BAR", sampler_channel() + 1);
+            snprintf(info, sizeof info, "REC%d ARMED: NEXT BAR", v + 1);
         else if (rst == REC_RECORDING)
-            snprintf(info, sizeof info, "REC%d %d%%", sampler_channel() + 1, (int)(100.f * sampler_progress()));
+            snprintf(info, sizeof info, "REC%d %d%%", v + 1, (int)(100.f * sampler_progress(v)));
         else if (rst == REC_CHOPPING)
-            snprintf(info, sizeof info, "REC%d CUTTING...", sampler_channel() + 1);
+            snprintf(info, sizeof info, "REC%d CUTTING...", v + 1);
         else if (breaks_set_takes_more())
             snprintf(info, sizeof info, "A: NEW BREAK IN %.10s", breaks_set_name(breaks_set_current()));
         else
@@ -1711,7 +1809,7 @@ static void draw_chop(void)
         snprintf(info, sizeof info, "SLICE %d", ls + 1);
         text_r(SCREEN_W - 10, iy, info, vcol[v], FONT_SMALL);
     }
-    draw_params(v, NP, chop_p, 8, wy + wh + 30, 316, 7, 30);
+    draw_params(v, NP, chop_order, chop_p, 8, wy + wh + 28, 316, CHOP_ROWS, 26);
 }
 
 /* ------- BASS */
@@ -1744,7 +1842,7 @@ static void draw_bass(void)
     float m = meter_disp[V_BASS];
     gfx_fill(8, y0 + 92, 624, 6, C_PANEL2);
     gfx_fill(8, y0 + 92, (int)(624 * fminf(1.f, m)), 6, col);
-    draw_params(V_BASS, NBASS_P, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 46);
+    draw_params(V_BASS, NBASS_P, NULL, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 46);
 }
 
 /* ------- MIX */
@@ -1775,7 +1873,7 @@ static void draw_mix(void)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "MUTE", C_MUTE, FONT_SMALL);
         else if (solo)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "SOLO", C_SOLO, FONT_SMALL);
-        int nrows = v < NV ? NMXV : NMXM;
+        int nrows = mix_rows(v);
         for (int r = 0; r < nrows; r++) {
             int y = BODY_Y + 226 + r * 26;
             int s = sel && r == mix_r;
@@ -1783,7 +1881,17 @@ static void draw_mix(void)
                 gfx_fill(x + 4, y, cw - 14, 24, C_BG);
             const char *nm = v < NV ? mxv_names[r] : mxm_names[r];
             char val[16];
-            if (v < NV) {
+            if (v < NV && r == MX_INPUT)
+                snprintf(val, sizeof val, "%s", in_mode_name(song.in_mode[v]));
+            else if (v < NV && r == MX_TRIM) {
+                snprintf(val, sizeof val, "%+d", song.in_trim[v]);
+                if (song.in_trim[v] == 0)
+                    snprintf(val, sizeof val, "0");
+                /* the input's level after the trim: red at full scale (the bits and comp would clip) */
+                float m = fminf(1.f, live.in_meter[v]);
+                gfx_fill(x + 8, y + 21, (int)((cw - 22) * m), 3, m >= 0.99f ? C_MUTE : C_PLAY);
+            }
+            else if (v < NV) {
                 int x2 = r == MX_LEVEL ? song.vol[v] : r == MX_PAN ? song.pan[v] : song.send[v];
                 if (r == MX_PAN && song.out_mode == OUT_MONO_CLOCK)
                     x2 = 0; /* mono + clock: every channel from the centre (the pan is kept) */
@@ -2037,10 +2145,11 @@ void ui_draw_loading(uint32_t *fb, const char *msg)
  * the one CC 2 chooses (1-4 the breaks, 5 the bass). The numbers are ones
  * MIDI leaves free, in blocks: 14-26 the channel's params (in the order of
  * its page), 27-31 its mixer strip, 85-90 the tempo and the bus, 102-113
- * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot.
+ * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
+ * its live input (IN, TRIM).
  * A CC's 0-127 spans the setting's range; an on / off is on from 64. */
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
-       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT };
+       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM };
 typedef struct {
     unsigned char cc, kind, a, b; /* a, b: the param, or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
@@ -2059,6 +2168,7 @@ static const CcMap cc_map[] = {
     {108, CCK_CELL, ROW_ROLL, 2}, {109, CCK_CELL, ROW_ROLL, 3}, {110, CCK_CELL, ROW_ALT, 0},
     {111, CCK_CELL, ROW_ALT, 1},  {112, CCK_CELL, ROW_ALT, 2},  {113, CCK_CELL, ROW_ALT, 3},
     {114, CCK_SCENE, 0, 0}, {115, CCK_SCENE, 1, 0}, {116, CCK_SLOT, 0, 0},
+    {117, CCK_INMODE, 0, 0}, {118, CCK_INTRIM, 0, 0},
 };
 #define NCC_MAP ((int)(sizeof cc_map / sizeof cc_map[0]))
 static int cc_v; /* the channel the channel CCs act on */
@@ -2096,6 +2206,16 @@ int ui_midi_cc(int ch, int cc, int v)
     case CCK_LEVEL: song.vol[cc_v] = cc_scale(v, 0, 100); break;
     case CCK_PAN: song.pan[cc_v] = cc_scale(v, -100, 100); break;
     case CCK_SEND: song.send[cc_v] = cc_scale(v, 0, 100); break;
+    case CCK_INMODE:
+        if (cc_v < NBRK && v * NINMODE / 128 != song.in_mode[cc_v]) {
+            song.in_mode[cc_v] = (uint8_t)(v * NINMODE / 128);
+            say("MIDI: %s INPUT %s", voice_names[cc_v], in_mode_name(song.in_mode[cc_v]));
+        }
+        break;
+    case CCK_INTRIM:
+        if (cc_v < NBRK)
+            song.in_trim[cc_v] = (int8_t)cc_scale(v, IN_TRIM_MIN, IN_TRIM_MAX);
+        break;
     case CCK_MUTE: song.pat.mute[cc_v] = (uint8_t)on; break;
     case CCK_SOLO: song.solo[cc_v] = (uint8_t)on; break;
     case CCK_BPM: song.bpm = (float)cc_scale(v, 40, 250); break;
@@ -2141,7 +2261,8 @@ void ui_midi_chart(FILE *f)
     static const char *const names[] = {"CHANNEL: the one the channel CCs act on", "", "Channel LEVEL",
                                         "Channel PAN", "Channel SEND (reverb)", "Channel MUTE", "Channel SOLO",
                                         "BPM", "MASTER", "GLUE", "DRIVE", "VERB (reverb time)", "VERB TONE", "",
-                                        "Scene", "Pattern SLOT"};
+                                        "Scene", "Pattern SLOT", "Channel IN (live input; breaks only)",
+                                        "Channel IN TRIM (breaks only)"};
     static const char *const rows[NROW] = {"HIT", "ROLL", "ALT"}, *const fields[4] = {"ON", "STEPS", "HITS", "ROTATE"};
     fprintf(f, "| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NCC_MAP; i++) {
@@ -2178,6 +2299,10 @@ void ui_midi_chart(FILE *f)
                                                                                        : "0 to its steps - 1");
             break;
         case CCK_SCENE: fprintf(f, "| %d | %s M%d | 0-63 off, 64-127 on (if saved) |\n", m->cc, names[m->kind], m->a + 1); break;
+        case CCK_INMODE:
+            fprintf(f, "| %d | %s | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |\n", m->cc, names[m->kind]);
+            break;
+        case CCK_INTRIM: fprintf(f, "| %d | %s | %d to %d dB |\n", m->cc, names[m->kind], IN_TRIM_MIN, IN_TRIM_MAX); break;
         case CCK_SLOT: fprintf(f, "| %d | %s | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |\n", m->cc, names[m->kind]); break;
         default: fprintf(f, "| %d | %s | 0 to 100 |\n", m->cc, names[m->kind]); break;
         }
