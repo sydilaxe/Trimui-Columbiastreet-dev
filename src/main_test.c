@@ -181,6 +181,59 @@ static double corr(const float *a, const float *b, int n)
 /* render n frames to a mono float buffer (left channel) */
 static void nopf(void) {}
 
+/* the name pop-up's keyboard (brickio's namepop): the buttons that type s from the key at (*r, *c), found by a
+ * search over the same moves (DEL is three keys wide, OK the whole last row) */
+static const char np_keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-<<<1234567890**********";
+static void np_move(int *r, int *c, int b)
+{
+    int k = np_keys[*r * 10 + *c], a = *c, e = *c;
+    while ((k == '<' || k == '*') && a > 0 && np_keys[*r * 10 + a - 1] == k)
+        a--;
+    while ((k == '<' || k == '*') && e < 9 && np_keys[*r * 10 + e + 1] == k)
+        e++;
+    if (b == BTN_UP) *r = (*r + 4) % 5;
+    else if (b == BTN_DOWN) *r = (*r + 1) % 5;
+    else if (b == BTN_LEFT) *c = (a + 9) % 10;
+    else if (b == BTN_RIGHT) *c = (e + 1) % 10;
+}
+static void np_type(const char *s, int *r, int *c)
+{
+    static const int mv[4] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT};
+    for (; *s; s++) {
+        int prev[50], how[50], q[50], qh = 0, qt = 0, goal = -1;
+        for (int i = 0; i < 50; i++)
+            prev[i] = -2;
+        prev[*r * 10 + *c] = -1, q[qt++] = *r * 10 + *c;
+        while (qh < qt && goal < 0) {
+            int at = q[qh++];
+            if (np_keys[at] == *s) {
+                goal = at;
+                break;
+            }
+            for (int m = 0; m < 4; m++) {
+                int rr = at / 10, cc = at % 10;
+                np_move(&rr, &cc, mv[m]);
+                if (prev[rr * 10 + cc] == -2)
+                    prev[rr * 10 + cc] = at, how[rr * 10 + cc] = mv[m], q[qt++] = rr * 10 + cc;
+            }
+        }
+        if (goal < 0)
+            return;
+        int path[50], n = 0;
+        for (int at = goal; prev[at] >= 0; at = prev[at])
+            path[n++] = how[at];
+        while (n-- > 0)
+            ui_button(path[n], 1), ui_button(path[n], 0);
+        ui_button(BTN_A, 1), ui_button(BTN_A, 0);
+        *r = goal / 10, *c = goal % 10;
+    }
+}
+static void tap(int b, int n)
+{
+    while (n-- > 0)
+        ui_button(b, 1), ui_button(b, 0);
+}
+
 /* set i in through the SET stop's machinery (a thread, then the commit in ui_tick), the music stopped */
 static int switch_set_wait(int i)
 {
@@ -2665,6 +2718,7 @@ int main(int argc, char **argv)
         if (dd)
             closedir(dd);
         sampler_init(RATE, rec);
+        breaks_set_rec_dir(rec); /* as the app does: rec/ loaded after every set */
         sampler_sync_mode(1);
         /* on DIRT, the curated set, which takes no more breaks: recordings go to the channel's RECn */
         int on_dirt = switch_set_wait(breaks_find_set("DIRT")) && !breaks_set_takes_more();
@@ -2996,6 +3050,74 @@ int main(int argc, char **argv)
                    "(want 1: %d)\n",
                    armed, nin, m[0], m[1], m[2], c[0], c[1], c[2], c1[0], c1[1], c1[2], cross, ok);
             sampler_set_latency(0);
+        }
+        /* the CHOP stop's A: the name pop-up. REC1 (in rec/, on DIRT) named FLIP into a new folder, SAMPLES2: its file
+         * moved there as FLIP_2BAR.wav (its bars kept), the bank FLIP now, the new set listed, DIRT still in. DIRT's own
+         * breaks refused. B cancels with nothing renamed. Then in SAMPLES2, FLIP renamed FLIP-2 where it is */
+        {
+            engine_set_playing(0);
+            ui_set_page(PAGE_CHOP);
+            ui_set_chop_channel(0);
+            ui_set_chop_row(-2);
+            int bi = song.pat.param[0][B_BANK];
+            int was_rec = bi >= 0 && bi < nbanks && !strcmp(banks[bi].name, "REC1");
+            tap(BTN_A, 1);
+            int opened = ui_naming();
+            int r = 0, c = 0;
+            tap(BTN_A, 1); /* NAME: the keyboard */
+            tap(BTN_B, 4); /* REC1 deleted */
+            np_type("FLIP", &r, &c);
+            static uint32_t nfb2[SCREEN_W * SCREEN_H];
+            char p[1300];
+            ui_draw(nfb2);
+            snprintf(p, sizeof p, "%s/name_popup.ppm", out);
+            write_ppm(p, nfb2);
+            tap(BTN_START, 1); /* done typing */
+            tap(BTN_DOWN, 2);  /* FOLDER (+ NEW: SAMPLES2), SAVE */
+            tap(BTN_A, 1);
+            int closed = !ui_naming();
+            char moved[1300], gone[1300];
+            snprintf(moved, sizeof moved, "%s/sets/breaks/SAMPLES2/FLIP_2BAR.wav", out);
+            snprintf(gone, sizeof gone, "%s/REC1_2BAR.wav", rec);
+            int there = access(moved, F_OK) == 0 && access(gone, F_OK) != 0;
+            int named = !strcmp(banks[bi].name, "FLIP") && breaks_find_set("SAMPLES2") >= 0 &&
+                        !strcmp(breaks_set_name(breaks_set_current()), "DIRT");
+            /* DIRT's own: refused, nothing opens */
+            ui_set_chop_channel(3);
+            int b3 = song.pat.param[3][B_BANK];
+            tap(BTN_A, 1);
+            int dirt_kept = !ui_naming() && strncmp(banks[b3].name, "REC", 3) != 0;
+            /* B cancels */
+            ui_set_chop_channel(1);
+            int b1 = song.pat.param[1][B_BANK];
+            tap(BTN_A, 1);
+            int opened2 = ui_naming();
+            tap(BTN_B, 1);
+            int cancelled = opened2 && !ui_naming() && !strcmp(banks[b1].name, "REC2");
+            /* in SAMPLES2: renamed where it is */
+            int in2 = switch_set_wait(breaks_find_set("SAMPLES2"));
+            int fi = -1;
+            for (int i = 0; i < nbanks; i++)
+                fi = !strcmp(banks[i].name, "FLIP") ? i : fi;
+            int renamed = 0;
+            if (fi >= 0) {
+                ui_set_chop_channel(0);
+                song.pat.param[0][B_BANK] = fi;
+                tap(BTN_A, 1);
+                r = c = 0;
+                tap(BTN_A, 1);
+                np_type("-2", &r, &c);
+                tap(BTN_START, 1);
+                tap(BTN_DOWN, 2), tap(BTN_A, 1); /* FOLDER stays SAMPLES2; SAVE */
+                char p2[1300];
+                snprintf(p2, sizeof p2, "%s/sets/breaks/SAMPLES2/FLIP-2_2BAR.wav", out);
+                renamed = !ui_naming() && access(p2, F_OK) == 0 && access(moved, F_OK) != 0;
+            }
+            switch_set_wait(breaks_find_set("DIRT"));
+            printf("name pop-up: REC1 %d, opened %d, saved %d, FLIP_2BAR.wav in a new SAMPLES2 %d, the bank FLIP and DIRT still "
+                   "in %d; DIRT's own refused %d; B cancels %d; renamed FLIP-2 in its set %d (want 1: %d)\n",
+                   was_rec, opened, closed, there, named, dirt_kept, cancelled, in2 && renamed,
+                   was_rec && opened && closed && there && named && dirt_kept && cancelled && in2 && renamed);
         }
         engine_set_playing(0);
     }

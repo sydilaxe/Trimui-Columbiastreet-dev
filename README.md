@@ -330,7 +330,15 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **CHOP** (under SAMPLE): how the channel's break is cut. X / Y cut it again, live, while it
     plays: at its **HITS**, or evenly every **16TH**, **8TH** or **BEAT**. A recording keeps its cut;
     a break from a set has its own again at the next start. A pre-chopped break (a folder) keeps its
-    files.
+    files. **A names it and moves it** (the name pop-up): NAME opens an on-screen keyboard (A-Z, 0-9
+    and '-'; the d-pad picks a key, A types it, B or Y deletes, X types '-', L1 / R1 move the cursor,
+    START is done); FOLDER (left / right) is the set it goes in, any of your own sets or **+ NEW**,
+    named on the same keyboard (`breaks/<NAME>`, listed while empty); then SAVE, or B / CANCEL to
+    leave it as it was. The file keeps what followed its old name's first `_` (`REC1_2BAR.wav` named
+    FLIP is `FLIP_2BAR.wav`, still in time). A recording in `rec/` (REC1-REC4) moves out of it into
+    the set, so its slot is free again. In another set it plays on here until the set changes, then
+    lives in that set. DIRT's own breaks stay where updates put them. A song finds a break by its
+    name, so a song saved with the old name won't find it under the new one.
   - **SET** (up from BREAK, under the waveform): the set of breaks, a folder in `breaks/` (see
     [sets](#your-own-breaks-sets)). X / Y pick a set, A loads it. The beat plays on while it
     loads and the new set comes in when it is ready. After the last set, **+ NEW SET**: A makes an

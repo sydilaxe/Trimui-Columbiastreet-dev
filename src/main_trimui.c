@@ -1164,6 +1164,7 @@ static void *load_samples(void *arg)
     Loader *ld = arg;
     breaks_scan_sets(BREAK_DIR);
     breaks_set_choice_file(SET_CHOICE);
+    breaks_set_rec_dir(REC_DIR); /* the recordings (REC1-REC4) come back with every set, start-up's too */
     /* the set the last song was saved with, so its breaks are found by name;
      * else the one picked last */
     char want[SET_NAME] = "";

@@ -1,6 +1,7 @@
 #include "breaks.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <pthread.h>
 #include <math.h>
@@ -827,6 +828,140 @@ int breaks_set_add_name(char *path, int n, char *label, int bars)
         return 1;
     }
     return 0;
+}
+
+/* ------------------------------------------------------ naming and moving */
+
+/* where bank i came from: RECn's file in rec/, or the set's file or folder whose label (the loader's, repeats
+ * numbered the same way) is its name. *what: 1 rec/, 2 the set; 0 when none (the stand-in, the fallback) */
+int breaks_bank_file(int i, char *path, int n, int *what)
+{
+    *what = 0;
+    if (i < 0 || i >= nbanks || !strcmp(banks[i].name, EMPTY_BANK))
+        return 0;
+    const char *nm = banks[i].name;
+    if (is_rec_name(nm)) {
+        char *names[MAX_BANKS];
+        int nn = rec_dir[0] ? list_dir(rec_dir, names, MAX_BANKS, 0) : 0, found = 0;
+        char pre[8], pre2[8];
+        snprintf(pre, sizeof pre, "%s_", nm);
+        snprintf(pre2, sizeof pre2, "%s.", nm);
+        for (int k = 0; k < nn; k++) {
+            if (!found && (!strncmp(names[k], pre, strlen(pre)) || !strncmp(names[k], pre2, strlen(pre2)))) {
+                snprintf(path, (size_t)n, "%s/%s", rec_dir, names[k]);
+                found = 1;
+            }
+            free(names[k]);
+        }
+        if (found)
+            *what = 1;
+        return found;
+    }
+    if (set_cur < 0)
+        return 0;
+    char dir[1100];
+    set_dir(set_cur, dir, sizeof dir);
+    char labels[MAX_SET_BANKS * 4][8];
+    int nl = 0, found = 0;
+    for (int pass = 0; pass < 2 && !found; pass++) { /* the files, then the folders, as load_set_dir */
+        char *names[MAX_SET_BANKS * 2];
+        int nn = list_dir(dir, names, MAX_SET_BANKS * 2, pass);
+        for (int k = 0; k < nn; k++) {
+            if (!found && nl < MAX_SET_BANKS * 4) {
+                label_from_name(names[k], labels[nl]);
+                dedupe(labels[nl], labels[0], 8, nl);
+                if (!strcmp(labels[nl], nm)) {
+                    snprintf(path, (size_t)n, "%s/%s", dir, names[k]);
+                    found = 1;
+                }
+                nl++;
+            }
+            free(names[k]);
+        }
+    }
+    if (found)
+        *what = 2;
+    return found;
+}
+
+int breaks_set_is_curated(int i) { return i >= 0 && i < nsets && !strcmp(set_names[i], CURATED_SET); }
+
+int breaks_bank_move(int i, const char *name, const char *to, char *label, char *err, int en)
+{
+    char from[1100];
+    int what;
+    if (!breaks_bank_file(i, from, sizeof from, &what)) {
+        snprintf(err, (size_t)en, "NO FILE FOR %s", i >= 0 && i < nbanks ? banks[i].name : "?");
+        return 0;
+    }
+    if (what == 2 && breaks_set_is_curated(set_cur)) {
+        snprintf(err, (size_t)en, "%s'S BREAKS STAY: UPDATES REPLACE THEM", CURATED_SET);
+        return 0;
+    }
+    if (!name || !*name || strchr(name, '/') || strchr(name, '_') || name[0] == '.') {
+        snprintf(err, (size_t)en, "NOT A NAME");
+        return 0;
+    }
+    /* the folder: a set's (not DIRT), or a new one made for sampling into */
+    int ti = to && *to ? breaks_find_set(to) : -1;
+    if (ti >= 0 && breaks_set_is_curated(ti)) {
+        snprintf(err, (size_t)en, "NOT INTO %s: UPDATES REPLACE IT", CURATED_SET);
+        return 0;
+    }
+    char dir[1100];
+    if (ti >= 0)
+        set_dir(ti, dir, sizeof dir);
+    else {
+        if (!to || !*to || strchr(to, '/') || to[0] == '.') {
+            snprintf(err, (size_t)en, "NOT A FOLDER NAME");
+            return 0;
+        }
+        snprintf(dir, sizeof dir, "%s/%s", set_root, to);
+        mkdir(set_root, 0755);
+        if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
+            snprintf(err, (size_t)en, "COULDN'T MAKE %.20s", to);
+            return 0;
+        }
+        char mark[1200];
+        snprintf(mark, sizeof mark, "%s/" SET_MARK, dir);
+        FILE *f = fopen(mark, "w");
+        if (f) {
+            fputs("Columbia Street: a set for sampling into (listed while empty)\n", f);
+            fclose(f);
+        }
+    }
+    /* its new name: the name, then what followed the old one's first '_' (its bars, its tempo, its cut) */
+    const char *base = strrchr(from, '/');
+    base = base ? base + 1 : from;
+    const char *tail = strchr(base, '_');
+    if (!tail)
+        tail = strrchr(base, '.');
+    char dest[1300];
+    snprintf(dest, sizeof dest, "%s/%s%s", dir, name, tail ? tail : "");
+    if (strcmp(dest, from) && access(dest, F_OK) == 0) {
+        snprintf(err, (size_t)en, "%.16s IS TAKEN THERE", name);
+        return 0;
+    }
+    if (strcmp(dest, from) && rename(from, dest) != 0) {
+        snprintf(err, (size_t)en, "COULDN'T MOVE IT (%s)", strerror(errno));
+        return 0;
+    }
+    if (ti < 0) { /* the new folder listed (the set in banks[] keeps its place by name) */
+        char root[sizeof set_root];
+        snprintf(root, sizeof root, "%s", set_root);
+        breaks_scan_sets(root);
+    }
+    /* its label, as the set's loader will give it, unique among the banks in */
+    char lb[8];
+    label_from_name(dest + strlen(dir) + 1, lb);
+    char taken[MAX_BANKS][8];
+    int nt = 0;
+    for (int k = 0; k < nbanks; k++)
+        if (k != i)
+            snprintf(taken[nt++], 8, "%s", banks[k].name);
+    dedupe(lb, taken[0], 8, nt);
+    snprintf(label, 8, "%s", lb);
+    return 1;
 }
 
 int breaks_load_chosen(void)

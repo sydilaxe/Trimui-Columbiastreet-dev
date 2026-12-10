@@ -22,6 +22,15 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/
 - Each break channel has its own sampler, with its own source and input pair (REC1 IN - REC4 IN in the pop-up, or B
   on that channel's SAMPLE stop; SAME, the default, is the sampler's pair as before). Arm several channels and they
   start on the same bar line, so one bar of four instruments on an MCHStreamer can go into four channels at once.
+
+**New: name a sample and move it into a folder**
+- On the CHOP page, A on the CHOP stop opens the name pop-up for the channel's break: type a name on the on-screen
+  keyboard and choose the folder (set) it goes in, one of your own or a new one you name. A recording moves out of
+  `rec/` into the set; its bars stay in the file name, so it still plays in time. DIRT's own breaks stay as they are.
+
+**Fix: the recordings come back**
+- REC1-REC4 (`rec/`) load again with every set and at start-up, as they were meant to; before, they were only there
+  until the app closed or the set changed.
 - The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
   shows when that clock isn't there.
 - brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the
