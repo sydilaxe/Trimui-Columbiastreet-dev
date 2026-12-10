@@ -313,17 +313,42 @@ static int pop_out_ch(void)
     ua_status(&st);
     return st.out_ch;
 }
-static void v_multi(char *b, int n, void *ud)
+/* MULTICHANNEL is a one-press preset (brickio 0.7.3), the rows for each source folded under it: OFF (the mix on
+ * OUT CH), MIX ONLY, STEMS + MIX (breaks 1-4 on 3-6, the bass on 7, each in the mix too), STEMS ONLY (out of the
+ * mix). Another choice in the rows under it reads CUSTOM. The sampler's input isn't part of it */
+static void mc_apply(int on, int stems, int leave)
 {
-    (void)ud;
-    snprintf(b, (size_t)n, "%s", rset.multichannel ? "ON: 1-2 THE MIX" : "OFF: THE MIX ON OUT CH");
-}
-static void a_multi(int dir, void *ud)
-{
-    (void)dir, (void)ud;
-    rset.multichannel = !rset.multichannel;
+    rset.multichannel = on;
+    if (on) {
+        for (int v = 0; v < RT_NSRC; v++)
+            rset.dest[v] = stems ? RD_CH3 + v : RD_MIX;
+        rset.leave_mix = leave;
+    }
     route_changed();
     route_log();
+}
+static void p_off(void *ud) { (void)ud; mc_apply(0, 0, 0); }
+static void p_mix(void *ud) { (void)ud; mc_apply(1, 0, 0); }
+static void p_stems(void *ud) { (void)ud; mc_apply(1, 1, 0); }
+static void p_stems_only(void *ud) { (void)ud; mc_apply(1, 1, 1); }
+static int p_which(void *ud)
+{
+    (void)ud;
+    if (!rset.multichannel)
+        return 0;
+    int mix = 1, stems = 1;
+    for (int v = 0; v < RT_NSRC; v++)
+        mix &= rset.dest[v] == RD_MIX, stems &= rset.dest[v] == RD_CH3 + v;
+    return mix ? 1 : stems ? (rset.leave_mix ? 3 : 2) : -1;
+}
+static const UapPreset mc_list[] = {{"OFF: THE MIX ON OUT CH", p_off}, {"MIX ONLY", p_mix},
+                                    {"STEMS + MIX", p_stems}, {"STEMS ONLY", p_stems_only}};
+static const UapPresets mc_presets = {mc_list, (int)(sizeof mc_list / sizeof mc_list[0]), p_which, NULL};
+static void v_multi(char *b, int n, void *ud)
+{
+    uap_preset_value(b, n, ud);
+    if (rset.multichannel && pop_out_ch() <= 2 && strlen(b) + 1 < (size_t)n)
+        snprintf(b + strlen(b), (size_t)n - strlen(b), ": 2 CH HERE");
 }
 static void v_dest(char *b, int n, void *ud)
 {
@@ -371,6 +396,16 @@ static void a_inpair(int dir, void *ud)
     rset.in_pair = ((rset.in_pair + (dir < 0 ? -1 : 1)) % (RT_LANES / 2) + RT_LANES / 2) % (RT_LANES / 2);
     route_changed();
 }
+#define DETAIL UAP_ROW_DETAIL
+static const UapRow route_rows[] = {
+    {"MULTICHANNEL", v_multi, uap_preset_adjust, NULL, (void *)&mc_presets, UAP_ROW_FOLD},
+    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0, DETAIL},
+    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1, DETAIL},
+    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2, DETAIL},
+    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3, DETAIL},
+    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS, DETAIL},
+    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL, DETAIL},
+    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL, DETAIL},
 /* REC1 IN .. REC4 IN: SAME (the SAMPLER IN row's pair, or IN CH with multichannel off), or a pair of its own */
 static void v_recin(char *b, int n, void *ud)
 {
@@ -413,6 +448,7 @@ static const UapRow route_rows[] = {
     {"REC3 IN", v_recin, a_recin, NULL, (void *)(intptr_t)2},
     {"REC4 IN", v_recin, a_recin, NULL, (void *)(intptr_t)3},
 };
+#undef DETAIL
 
 /* Wi-Fi with a USB audio interface: off by default (the Wi-Fi sync held off with
  * it), as it was with the speaker and headphones otherwise. CS_WIFI=1 keeps it on
