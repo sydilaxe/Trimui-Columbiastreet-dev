@@ -14,6 +14,7 @@
 #include "gfx.h"
 #include "link.h"
 #include "midi.h"
+#include "namepop.h"
 #include "sampler.h"
 #include "sync.h"
 #include "update.h"
@@ -84,6 +85,8 @@ static int have_undo;
 static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
+/* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
+static int modal(void) { return upd_open || np_is_open(); }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 static int scene_on = -1;
@@ -221,7 +224,7 @@ static void left_stick_apply(void)
 {
     if (l2_sticks)
         return;
-    int edit = held[BTN_R2] && !upd_open;
+    int edit = held[BTN_R2] && !modal();
     float x = lstick_x, up = lstick_up, amount = sqrtf(x * x + up * up);
     live.sweep_hand = !edit && !lstick_groove ? fminf(1.f, amount) : 0.f;
     /* squared, so the first part of the travel is the slight variations */
@@ -240,7 +243,7 @@ void ui_left_stick(float x, float up, int groove)
 /* R2 + the left stick held over: the kept groove moves, faster the further over */
 static void groove_edit(int ms)
 {
-    if (l2_sticks || !held[BTN_R2] || upd_open || (lstick_x == 0.f && lstick_up == 0.f))
+    if (l2_sticks || !held[BTN_R2] || modal() || (lstick_x == 0.f && lstick_up == 0.f))
         return;
     float r = GROOVE_EDIT_RATE * ms / 1000.f;
     groove_acc[0] += lstick_up * fabsf(lstick_up) * r;
@@ -271,7 +274,7 @@ static void fill_toggle(void)
 
 void ui_fill(void)
 {
-    if (upd_open)
+    if (modal())
         return;
     ui_lock();
     fill_toggle();
@@ -286,7 +289,7 @@ void ui_fill(void)
 static int short_on, short_was[NBRK];
 void ui_r3(void)
 {
-    if (upd_open)
+    if (modal())
         return;
     ui_lock();
     if (held[BTN_R2]) {
@@ -370,8 +373,8 @@ static void update_fx(void)
     static const int fx_of[4] = {FX_REPEAT8, FX_TAPESTOP, FX_REVERSE, FX_REPEAT16};
     /* L2 + A B X Y, each where the right stick would point: X up, A right, Y left, B down */
     static const int face_fx[4] = {FX_REPEAT16, FX_TAPESTOP, FX_REPEAT8, FX_REVERSE};
-    live.fx = upd_open ? -1 : stick_fx;
-    if (l2_sticks && held[BTN_L2] && !upd_open)
+    live.fx = modal() ? -1 : stick_fx;
+    if (l2_sticks && held[BTN_L2] && !modal())
         for (int i = face_norder - 1; i >= 0; i--)
             if (held[face_order[i]]) {
                 live.fx = face_fx[face_order[i] - BTN_A];
@@ -449,7 +452,7 @@ void ui_stick_fx(int fx)
 
 void ui_half_time(void)
 {
-    if (upd_open)
+    if (modal())
         return;
     ui_lock();
     if (!half_on) {
@@ -492,7 +495,7 @@ void ui_left_mode(int groove, const char *msg)
 
 void ui_l3(void)
 {
-    if (upd_open)
+    if (modal())
         return;
     ui_lock();
     if (held[BTN_R2]) {
@@ -700,6 +703,99 @@ static void sample_action(int b, int repeats)
     }
 }
 
+/* the CHOP stop's A: the name pop-up (brickio's namepop) for the channel's break, a recording (RECn in rec/) or a
+ * break of one of your own sets: a name of its own, and the folder (set) it goes in, or a new one. DIRT's own
+ * breaks stay where updates put them */
+static int name_bank = -1; /* the bank the pop-up is naming */
+static char name_folders[MAX_SETS][SET_NAME];
+static void name_open(void)
+{
+    if (!nbanks)
+        return;
+    int bi = song.pat.param[chop_v][B_BANK], what = 0;
+    char path[1100];
+    if (bi < 0 || bi >= nbanks || !breaks_bank_file(bi, path, sizeof path, &what)) {
+        say("%s HAS NO FILE TO NAME", bi >= 0 && bi < nbanks ? banks[bi].name : "?");
+        return;
+    }
+    if (what == 2 && breaks_set_is_curated(breaks_set_current())) {
+        say("DIRT'S BREAKS STAY: SAMPLE ONE TO NAME IT");
+        return;
+    }
+    /* its name now: the file's, up to its first '_' (or '.') */
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    char nm[64];
+    snprintf(nm, sizeof nm, "%.*s", (int)strcspn(base, "_."), base);
+    /* the folders: every set but DIRT; the set it is in at first (a recording in rec/: + NEW FOLDER) */
+    const char *fl[MAX_SETS];
+    int nf = 0, at = -1;
+    for (int i = 0; i < breaks_nsets() && nf < MAX_SETS && nf < NP_FOLDERS_MAX; i++) {
+        if (breaks_set_is_curated(i))
+            continue;
+        if (what == 2 && i == breaks_set_current())
+            at = nf;
+        snprintf(name_folders[nf], SET_NAME, "%s", breaks_set_name(i));
+        fl[nf] = name_folders[nf];
+        nf++;
+    }
+    char fresh[SET_NAME];
+    for (int k = 1; k < 1000; k++) {
+        snprintf(fresh, sizeof fresh, SAMPLE_SET "%d", k);
+        if (breaks_find_set(fresh) < 0)
+            break;
+    }
+    char title[48];
+    snprintf(title, sizeof title, "NAME %s  (BRK%d)", banks[bi].name, chop_v + 1);
+    NpOpen o = {title, nm, fl, nf, at >= 0 ? at : nf, 1, fresh};
+    np_open(&o);
+    name_bank = bi;
+}
+
+static void name_saved(void)
+{
+    char nm[NP_NAME_MAX + 1], nf[NP_NAME_MAX + 1], label[8], err[64];
+    int fo = -1;
+    np_result(nm, sizeof nm, &fo, nf, sizeof nf);
+    const char *to = fo >= 0 ? name_folders[fo] : nf;
+    int bi = name_bank;
+    name_bank = -1;
+    if (bi < 0 || bi >= nbanks) /* (the set changed meanwhile) */
+        return;
+    char was[8];
+    snprintf(was, sizeof was, "%s", banks[bi].name);
+    if (!breaks_bank_move(bi, nm, to, label, err, sizeof err)) {
+        say("%s: %s", was, err);
+        return;
+    }
+    /* the bank goes by its new label (the lock held: ui_button's); in another set, it stays here until the set
+     * changes */
+    snprintf(banks[bi].name, sizeof banks[bi].name, "%s", label);
+    int here = breaks_set_current() >= 0 && !strcmp(breaks_set_name(breaks_set_current()), to);
+    if (here)
+        say("%s IS %s NOW", was, nm);
+    else
+        say("%s -> %.16s/%.16s (IN THAT SET FROM NOW ON)", was, to, nm);
+}
+
+static void name_button(int b)
+{
+    static const int map[BTN_COUNT] = {[BTN_UP] = NP_UP + 1,     [BTN_DOWN] = NP_DOWN + 1, [BTN_LEFT] = NP_LEFT + 1,
+                                       [BTN_RIGHT] = NP_RIGHT + 1, [BTN_A] = NP_A + 1,       [BTN_B] = NP_B + 1,
+                                       [BTN_X] = NP_X + 1,         [BTN_Y] = NP_Y + 1,       [BTN_L1] = NP_L1 + 1,
+                                       [BTN_R1] = NP_R1 + 1,       [BTN_START] = NP_START + 1,
+                                       [BTN_SELECT] = NP_SELECT + 1, [BTN_MENU] = NP_B + 1};
+    if (b < 0 || b >= BTN_COUNT || !map[b])
+        return;
+    int r = np_button(map[b] - 1);
+    if (r == NP_SAVED)
+        name_saved();
+    else if (r == NP_CANCELLED)
+        name_bank = -1, say("NOTHING RENAMED");
+}
+
+int ui_naming(void) { return np_is_open(); }
+
 /* the CHOP stop: X / Y cut the channel's break again, live */
 static void recut_action(int b)
 {
@@ -741,6 +837,11 @@ static void chop_action(int b, int repeats)
 {
     if (chop_p == CHOP_TOP && b != BTN_UP && b != BTN_DOWN && b != BTN_LEFT && b != BTN_RIGHT) {
         sample_action(b, repeats);
+        return;
+    }
+    if (chop_p == CHOP_TOP + 1 && b == BTN_A) {
+        if (!repeats)
+            name_open();
         return;
     }
     if (chop_p == CHOP_TOP + 1 && (b == BTN_X || b == BTN_Y)) {
@@ -1257,7 +1358,7 @@ void ui_button(int b, int down)
         if (b == BTN_L2) {
             if (down)
                 l2_tap = 1;
-            else if (l2_tap && !upd_open)
+            else if (l2_tap && !modal())
                 fill_toggle();
         }
         if (b != BTN_L2 && down)
@@ -1267,7 +1368,7 @@ void ui_button(int b, int down)
          * toward the breakbeats, down the clave family, right / left ghost notes
          * after / before the hits (two at once, the diagonal) */
         live.filter_held = held[BTN_L2] && (held[BTN_UP] || held[BTN_DOWN] || held[BTN_LEFT] || held[BTN_RIGHT]);
-        int r2 = held[BTN_R2] && !upd_open;
+        int r2 = held[BTN_R2] && !modal();
         live.groove_lock = r2 ? BRICK_GROOVE_LOCK * (held[BTN_UP] - held[BTN_DOWN]) : 0.f;
         live.groove_ghost = r2 ? BRICK_GROOVE_GHOST * (held[BTN_RIGHT] - held[BTN_LEFT]) : 0.f;
     }
@@ -1275,9 +1376,15 @@ void ui_button(int b, int down)
         live.filter_held = down;
     if (b == BTN_R2) /* R2 + the Brick Pro's left stick edits the kept groove rather than playing */
         left_stick_apply();
-    if (down && is_dpad(b) && !upd_open)
+    if (down && is_dpad(b) && !modal())
         note_dpad_press(b);
-    if (upd_open) {
+    if (np_is_open()) { /* the name pop-up takes the buttons while it is up; the music keeps playing */
+        if (down)
+            name_button(b);
+        if (b == BTN_B)
+            b_used = 1;
+    }
+    else if (upd_open) {
         if (down)
             update_action(b);
         if (b == BTN_B)
@@ -1355,7 +1462,7 @@ void ui_tick(int ms)
     if (upd && upd->state == UP_AVAILABLE && !upd_asked)
         upd_asked = upd_open = 1;
     for (int b = 0; b < BTN_COUNT; b++) {
-        if (!held[b] || !repeatable(b) || upd_open)
+        if (!held[b] || !repeatable(b) || modal())
             continue;
         hold_ms[b] += ms;
         if (hold_ms[b] < 300)
@@ -1495,7 +1602,7 @@ static void draw_footer(void)
     if (page == PAGE_CHOP && chop_p == CHOP_TOP)
         hint = "X/Y:LENGTH  B:SOURCE  A:REC / STOP";
     else if (page == PAGE_CHOP && chop_p == CHOP_TOP + 1)
-        hint = "X/Y:CUT IT AGAIN, LIVE  A:PLAY SLICE  B:MUTE";
+        hint = "X/Y:CUT IT AGAIN, LIVE  A:NAME / MOVE  B:MUTE";
     else if (page == PAGE_CHOP && chop_p < 0)
         hint = "^v:PARAMS  X/Y:PICK A SET (OR + NEW)  A:LOAD IT  B:MUTE";
     if (page == PAGE_SONG && song_cur >= NSLOT)
@@ -2071,6 +2178,19 @@ static void draw_fx_overlay(void)
     }
 }
 
+static void np_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud, gfx_fill(x, y, w, h, rgb); }
+static void np_text(int x, int y, const char *t, unsigned rgb, void *ud) { (void)ud, gfx_text(x, y, t, rgb, FONT_SMALL); }
+static void draw_name(void)
+{
+    if (!np_is_open())
+        return;
+    /* drawn like the audio pop-up: Columbia Street's colours */
+    const UapDraw d = {np_fill, np_text, gfx_text_w("M", FONT_SMALL), gfx_font_h(FONT_SMALL) + 4, 0, C_PANEL, C_LINE,
+                       C_ACCENT, C_TEXT, C_DIM, C_PANEL2, C_PLAY, C_MUTE, NULL};
+    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
+    np_draw(&d, 8, 8, SCREEN_W - 16, SCREEN_H - 16);
+}
+
 static void draw_update(void)
 {
     if (!upd_open)
@@ -2125,6 +2245,7 @@ void ui_draw(uint32_t *fb)
     draw_footer();
     draw_fx_overlay();
     draw_update();
+    draw_name();
     draw_toast();
 }
 
