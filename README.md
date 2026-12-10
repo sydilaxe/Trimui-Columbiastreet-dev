@@ -213,6 +213,7 @@ Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with m
 | BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
 | SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
 | SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
+| REC1 IN - REC4 IN | Each break channel's own sampler input: SAME (the default: SAMPLER IN, or IN CH with MULTICHANNEL off) or a pair of its own, on or off. NOT ON THIS INTERFACE when it hasn't that pair |
 
 Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
@@ -302,12 +303,17 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **SAMPLE** (the top stop, up from CHOP): records into this channel while the beat plays.
     X / Y pick the length: 1, 2, 4 or 8 bars, or FREE. B picks the source: **INPUT** (a USB
     interface's input: another Brick, a drum machine, a record; the row names the interface, and on
-    one with more than two inputs, a Bluebox or a MixPre, B steps through its pairs, 1-2, 3-4 and
-    on, before going on: the pair is remembered in `audio.txt`), **RESAMPLE** (Columbia Street's
+    one with more than two inputs, a Bluebox, a MixPre or an MCHStreamer, B steps through its pairs,
+    1-2, 3-4 and on, before going on: the pair is this channel's own, remembered in `routing.txt` as
+    REC1 IN - REC4 IN), **RESAMPLE** (Columbia Street's
     own sound) or **LINK** (the sound of the Brick leading this one over the USB link, Jaffedrone say:
     see [Sampling](#sampling); the row names it). A arms it: playing, a recording in bars starts on the next bar line and is exactly
     that long at the tempo, so it plays in time with nothing stretched; stopped, or FREE, it starts
     at once (FREE stops at the next A). A while armed, or during a recording in bars, calls it off.
+    **Each channel has its own sampler**, with its own source and pair: arm BRK1, right, arm BRK2,
+    and both start on the same bar line, so several channels can sample one bar at once (four
+    instruments on an MCHStreamer's pairs, say, each into its own channel). The channel tabs show a
+    red square on each one armed (hollow), recording or being cut.
     A meter under the row shows the source's level all the time, so you can see there is sound
     before recording (red: near clipping). The waveform shows it filling. Done, it is cut at its hits
     on the 16th grid and comes in while the beat plays on; the channel plays it at once (on GRID, so it
@@ -560,9 +566,11 @@ On an interface with fewer channels, a source whose channel isn't there stays in
 MIX at NO), and its row says NOT ON THIS INTERFACE; nothing is written past the interface's channels. On the
 speaker and headphones, or any stereo interface, it is the mix as before. The choices are kept in `routing.txt`.
 
-The sampler's input: **SAMPLER IN** chooses the pair with MULTICHANNEL on (B on the SAMPLE stop steps through
-it too); a mono interface's one channel feeds both sides, and a pair the interface hasn't records silence. With
-MULTICHANNEL off it is the pop-up's IN CH, as before. Everything runs at 48 kHz.
+The sampler's input: **SAMPLER IN** chooses the pair with MULTICHANNEL on; with MULTICHANNEL off it is the
+pop-up's IN CH, as before. Each break channel's sampler takes that pair (SAME, the default) or one of its own
+(**REC1 IN** - **REC4 IN**, or B on that channel's SAMPLE stop), with MULTICHANNEL on or off, so several channels can
+record different inputs from the same bar. A mono interface's one channel feeds both sides, and a pair the interface
+hasn't records silence. Everything runs at 48 kHz.
 
 **Latency, and Bricks with different interfaces.** Everything that keeps time (the MIDI clock out,
 the link, the Wi-Fi sync, following a clock, the sampler's input) works from the moment the sound
@@ -697,7 +705,7 @@ SHA-256) into `third_party/mbedtls/` (not committed) and links in statically.
 | `src/breaks.c` | WAV loading, sets of breaks and switching them, onset slicing, bass pitch detection |
 | `src/ui.c` | Pages, input, drawing |
 | `src/gfx.c`, `src/font_data.h` | Framebuffer drawing and the font |
-| `src/sampler.c` | The sampler: records the input or the output in time, cut and swapped in live |
+| `src/sampler.c` | The sampler: one for each break channel, records its input pair, the output or the link in time, cut and swapped in live |
 | `src/update.c`, `src/net.c` | Self-update: GitHub's latest release, the download and unzip; HTTPS |
 | `src/main_trimui.c` | Device entry point (SDL2: video scaled 1.6x, buttons, sticks; audio through brickio, or SDL) |
 | `src/midi.c` | USB MIDI: the notes, CCs and the SONG page's setting, on brickio's reader and clock |

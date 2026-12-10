@@ -461,6 +461,54 @@ static void test_routing(void)
     printf("route kept: saved %d, loaded %d, the same %d, a missing file keeps the defaults %d (want 1: %d)\n", saved, loaded,
            same, missing, saved && loaded && same && missing);
 
+    /* each break channel's sampler: SAME (the sampler's pair, multichannel off or on) or its own pair, off or on;
+     * a pair the interface hasn't silent; a mono interface's 1-2 on both sides; kept in routing.txt (an older
+     * file without the rows: SAME) */
+    {
+        float in16[16];
+        for (int k = 0; k < 16; k++)
+            in16[k] = 0.05f * (k + 1);
+        route_default(&rs);
+        rs.pop_in_pair = 1;                                                   /* IN CH 3-4 */
+        rs.rec_in[1] = 2, rs.rec_in[2] = 0, rs.rec_in[3] = 7;                 /* 5-6, 1-2, 15-16 */
+        route_build(&t, &rs);
+        route_in(route_rec_for(&t, 0, 8), in16, 8, st, 1);
+        int same_off = near(st[0], 0.15f) && near(st[1], 0.2f);
+        route_in(route_rec_for(&t, 1, 8), in16, 8, st, 1);
+        int own56 = near(st[0], 0.25f) && near(st[1], 0.3f);
+        route_in(route_rec_for(&t, 2, 8), in16, 8, st, 1);
+        int own12 = near(st[0], 0.05f) && near(st[1], 0.1f);
+        route_in(route_rec_for(&t, 3, 8), in16, 8, st, 1);
+        int past = st[0] == 0.f && st[1] == 0.f;
+        route_in(route_rec_for(&t, 3, 16), in16, 16, st, 1);
+        int on16 = near(st[0], 0.75f) && near(st[1], 0.8f);
+        route_in(route_rec_for(&t, 2, 1), in16, 1, st, 1);
+        int mono = near(st[0], 0.05f) && near(st[1], 0.05f);
+        rs.multichannel = 1, rs.in_pair = 3; /* SAME follows the SAMPLER IN row with it on: 7-8 */
+        route_build(&t, &rs);
+        route_in(route_rec_for(&t, 0, 8), in16, 8, st, 1);
+        int same_on = near(st[0], 0.35f) && near(st[1], 0.4f) && route_rec_pair(&rs, 0) == 3 && route_rec_pair(&rs, 1) == 2;
+        route_in(route_rec_for(&t, 1, 8), in16, 8, st, 1);
+        same_on &= near(st[0], 0.25f) && near(st[1], 0.3f);
+        int kept_r = route_save(&rs, "build/test/routing.txt");
+        route_default(&b);
+        kept_r &= route_load(&b, "build/test/routing.txt") && b.rec_in[0] == RT_SAME && b.rec_in[1] == 2 && b.rec_in[2] == 0 &&
+                  b.rec_in[3] == 7;
+        FILE *old = fopen("build/test/routing_old.txt", "w");
+        if (old) {
+            fputs("multichannel=1\nin=3-4\n", old);
+            fclose(old);
+        }
+        route_default(&b);
+        int older = route_load(&b, "build/test/routing_old.txt") && b.in_pair == 1;
+        for (int v = 0; v < RT_NREC; v++)
+            older &= b.rec_in[v] == RT_SAME;
+        printf("route rec inputs: same as IN CH 3-4 %d, own 5-6 %d, own 1-2 %d, 15-16 on 8 ch silent %d, on 16 ch %d, mono %d; "
+               "same as SAMPLER IN with it on %d; kept %d, an older file all SAME %d (want 1: %d)\n",
+               same_off, own56, own12, past, on16, mono, same_on, kept_r, older,
+               same_off && own56 && own12 && past && on16 && mono && same_on && kept_r && older);
+    }
+
     /* the hand-over: a reader taking tables as fast as it can while they are published, never half of one */
     RouteSettings s34, s78;
     route_default(&s34), route_default(&s78);
@@ -2644,7 +2692,7 @@ int main(int argc, char **argv)
                 (void)p0;
             }
             int armed = sampler_arm(0, 2, src);
-            while (sampler_state() != REC_CHOPPING && nh + BLK < MAXF) {
+            while (sampler_state(0) != REC_CHOPPING && nh + BLK < MAXF) {
                 double p0 = engine_position(), spf = engine_steps_per_frame();
                 engine_render(s16, BLK);
                 /* the input: what was played LAG frames ago */
@@ -2711,10 +2759,10 @@ int main(int argc, char **argv)
         ui_set_chop_channel(0);
         ui_set_chop_row(-3);
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
-        int refused = sampler_state() == REC_IDLE;
+        int refused = sampler_state(0) == REC_IDLE;
         ui_button(BTN_B, 1), ui_button(BTN_B, 0);
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
-        int armed = sampler_state() == REC_ARMED;
+        int armed = sampler_state(0) == REC_ARMED;
         for (int k = 0; k < 4; k++) { /* a little way in, so the screen shows it */
             double p0 = engine_position(), spf = engine_steps_per_frame();
             engine_render(s16, BLK);
@@ -2727,7 +2775,7 @@ int main(int argc, char **argv)
         double p0 = engine_position(), spf = engine_steps_per_frame();
         engine_render(s16, BLK);
         sampler_audio(NULL, NULL, -1.0, s16, BLK, p0, spf);
-        int off = sampler_state() == REC_IDLE;
+        int off = sampler_state(0) == REC_IDLE;
         ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0); /* SAMPLE -> CHOP */
         ui_button(BTN_X, 1), ui_button(BTN_X, 0);       /* HITS -> 16THS, live */
         int cut16 = banks[song.pat.param[0][B_BANK]].chop == CHOP_16;
@@ -2742,27 +2790,27 @@ int main(int argc, char **argv)
             static float tone[2 * BLK];
             for (int i = 0; i < BLK; i++)
                 tone[2 * i] = 0.f, tone[2 * i + 1] = 0.6f * sinf(i * 0.05f); /* the right side only */
-            sampler_monitor(SRC_IN);
-            sampler_level();
+            sampler_monitor(0, SRC_IN);
+            sampler_level(0);
             for (int k = 0; k < 30; k++) /* quiet first: whatever was left falls away */
-                sampler_level();
-            float quiet = sampler_level();
+                sampler_level(0);
+            float quiet = sampler_level(0);
             double q0 = engine_position(), qspf = engine_steps_per_frame();
             engine_render(s16, BLK);
             sampler_audio(tone, NULL, -1.0, s16, BLK, q0, qspf);
-            float heard = sampler_level();
+            float heard = sampler_level(0);
             static float silence[2 * BLK];
             for (int k = 0; k < 60; k++) {
                 q0 = engine_position(), qspf = engine_steps_per_frame();
                 engine_render(s16, BLK);
                 sampler_audio(silence, NULL, -1.0, s16, BLK, q0, qspf);
-                sampler_level();
+                sampler_level(0);
             }
-            float after = sampler_level();
-            int idle = sampler_state() == REC_IDLE;
+            float after = sampler_level(0);
+            int idle = !sampler_busy();
             printf("sampler meter: quiet %.3f, the input's right side %.3f, quiet again %.3f, nothing recorded %d (want 1: %d)\n",
                    quiet, heard, after, idle, quiet < 0.05f && heard > 0.55f && after < 0.05f && idle);
-            sampler_monitor(SRC_OUT);
+            sampler_monitor(0, SRC_OUT);
         }
         /* a full set: 32 breaks of its own, and a recording still goes in (room kept for REC1-REC4) */
         {
@@ -2779,7 +2827,7 @@ int main(int argc, char **argv)
             ui_set_chop_channel(1);
             ui_set_chop_row(-3);
             engine_set_playing(0);
-            int ok = sampler_arm(1, 1, SRC_OUT) && sampler_state() == REC_RECORDING;
+            int ok = sampler_arm(1, 1, SRC_OUT) && sampler_state(1) == REC_RECORDING;
             char msg[64] = "";
             int in = 0;
             for (int k = 0; k < 400 && !in; k++) {
@@ -2859,6 +2907,95 @@ int main(int argc, char **argv)
                    "breaks in time %d (%.2f BPM, %d steps) (want 1: %d)\n",
                    breaks_set_name(si), made, m1, m2, went, kept, timed, a >= 0 ? banks[a].bpm : 0.f, a >= 0 ? banks[a].steps : 0,
                    made && went && kept && back && timed);
+        }
+        /* each channel its own sampler: REC1 from one input pair (the output come back LAG frames late), REC2 from
+         * another (a tone), REC3 resampling, all armed in the same bar while playing: each starts on the bar line,
+         * exactly 2 bars, its own sound; the three cut one after the other and go into BRK1-BRK3 */
+        {
+            int dirt = switch_set_wait(breaks_find_set("DIRT"));
+            song_default();
+            song.bpm = 170.f;
+            engine_set_playing(1);
+            sampler_set_latency(LAG);
+            memset(ring, 0, sizeof ring);
+            static float tone[2 * BLK], ttrack[MAXF];
+            const float *ins[NREC] = {fin, tone, NULL, NULL};
+            for (int k = 0; k < 40; k++)
+                engine_render(s16, BLK);
+            int armed = sampler_arm(0, 2, SRC_IN) && sampler_arm(1, 2, SRC_IN) && sampler_arm(2, 2, SRC_OUT) &&
+                        !sampler_arm(1, 2, SRC_IN); /* (that channel's busy: refused) */
+            int nh = 0, rp = 0, both_armed = sampler_state(0) == REC_ARMED && sampler_state(1) == REC_ARMED;
+            while ((sampler_state(0) != REC_CHOPPING || sampler_state(1) != REC_CHOPPING || sampler_state(2) != REC_CHOPPING) &&
+                   nh + BLK < MAXF) {
+                double p0 = engine_position(), spf = engine_steps_per_frame();
+                engine_render(s16, BLK);
+                for (int i = 0; i < BLK; i++) {
+                    int w = (rp + i) % (LAG + BLK);
+                    ring[2 * w] = s16[2 * i] / 32768.f, ring[2 * w + 1] = s16[2 * i + 1] / 32768.f;
+                    int r = (rp + i + BLK) % (LAG + BLK);
+                    fin[2 * i] = ring[2 * r], fin[2 * i + 1] = ring[2 * r + 1];
+                    float x = 0.4f * sinf((nh + i) * 0.0123f) * (0.6f + 0.4f * sinf((nh + i) * 0.00031f));
+                    tone[2 * i] = tone[2 * i + 1] = x;
+                    ttrack[nh + i] = x;
+                }
+                rp = (rp + BLK) % (LAG + BLK);
+                for (int i = 0; i < BLK; i++)
+                    hist[nh + i] = (s16[2 * i] + s16[2 * i + 1]) * (0.5f / 32768.f), hpos[nh + i] = p0 + i * spf;
+                sampler_audio_mc(ins, NULL, -1.0, s16, BLK, p0, spf);
+                nh += BLK;
+                static int shot;
+                if (!shot && sampler_state(0) == REC_RECORDING && sampler_progress(0) > 0.3f) { /* the screen: three at once */
+                    static uint32_t tfb[SCREEN_W * SCREEN_H];
+                    char tp[1200];
+                    ui_set_page(PAGE_CHOP);
+                    ui_set_chop_channel(1);
+                    ui_set_chop_row(-3);
+                    ui_draw(tfb);
+                    snprintf(tp, sizeof tp, "%s/sampler_together.ppm", out);
+                    write_ppm(tp, tfb);
+                    shot = 1;
+                }
+            }
+            char m[3][64] = {"", "", ""};
+            int nin = 0;
+            for (int k = 0; k < 20 && nin < 3; k++)
+                if (sampler_poll(nopf, nopf, m[nin], 64))
+                    nin++;
+            int bi[3] = {-1, -1, -1};
+            for (int i = 0; i < nbanks; i++)
+                for (int v = 0; v < 3; v++) {
+                    char nm[8];
+                    snprintf(nm, sizeof nm, "REC%d", v + 1);
+                    if (!strcmp(banks[i].name, nm))
+                        bi[v] = i;
+                }
+            double spf0 = hpos[1] - hpos[0];
+            double bar_in = ceil((hpos[0] - LAG * spf0) / 16.0 - 1e-9) * 16.0, bar_out = ceil(hpos[0] / 16.0 - 1e-9) * 16.0;
+            int fi = 0, fo = 0;
+            while (fi < nh && hpos[fi] < bar_in)
+                fi++;
+            while (fo < nh && hpos[fo] < bar_out)
+                fo++;
+            /* REC1: what was heard from the bar line (it came in LAG frames later); REC2: the tone as it came in
+             * then; REC3: the output from its bar line */
+            double c[3] = {0, 0, 0}, c1[3] = {0, 0, 0};
+            const float *ref[3] = {hist + fi, ttrack + fi + LAG, hist + fo};
+            int room[3] = {fi + 1 + want <= nh, fi + LAG + 1 + want <= nh, fo + 1 + want <= nh};
+            int ok = dirt && armed && both_armed && nin == 3;
+            for (int v = 0; v < 3; v++) {
+                if (bi[v] >= 0 && room[v])
+                    c[v] = corr(banks[bi[v]].data, ref[v], want), c1[v] = corr(banks[bi[v]].data, ref[v] + 1, want);
+                ok &= bi[v] >= 0 && banks[bi[v]].len == want && song.pat.param[v][B_BANK] == bi[v] && c[v] > 0.9999 &&
+                      c[v] > c1[v];
+            }
+            /* and not each other's: REC2 isn't the music */
+            double cross = bi[1] >= 0 && room[0] ? fabs(corr(banks[bi[1]].data, ref[0], want)) : 1.0;
+            ok &= cross < 0.5;
+            printf("sampler together: armed 3 in one bar %d (a busy channel refused), went in %d (%s; %s; %s), REC1 input 1-2 "
+                   "%.5f, REC2 its own input %.5f, REC3 resample %.5f (a frame later %.5f %.5f %.5f), REC2 not the music %.3f "
+                   "(want 1: %d)\n",
+                   armed, nin, m[0], m[1], m[2], c[0], c[1], c[2], c1[0], c1[1], c1[2], cross, ok);
+            sampler_set_latency(0);
         }
         engine_set_playing(0);
     }
