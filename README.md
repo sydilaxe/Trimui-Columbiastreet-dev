@@ -211,6 +211,7 @@ Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with m
 | --- | --- |
 | MULTICHANNEL | OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. ON: 1-2 the mix, and the rows below |
 | BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
+| REVERB | Where the reverb's return goes, as the rows above: MIX ONLY (the default), a mono channel (its two sides summed) or a pair. OUT 7-8 rebuilds the whole sound from the outputs (move the bass off 7 first) |
 | SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
 | SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
 
@@ -559,8 +560,15 @@ elsewhere:
 Each source can go to the mix only, any mono channel from 3 to 8, or a pair (3-4, 5-6, 7-8) for a stereo break
 (panned as on the MIX page). Two sources sent to one channel are added. Its own output is the channel after its
 own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's level before the bus:
-the reverb, glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
+the glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
 unless **SENT ONES IN MIX** is NO; then it leaves the mix and its reverb send. The LEDs and RESAMPLE take the mix.
+
+The reverb can have an output too: **REVERB** sends its return (the reverb alone, at the same level as the
+sources' outputs, before the bus) to a pair, say 7-8 with the bass moved to 8 or the mix, or a mono channel. With
+SENT ONES IN MIX at NO the reverb then leaves the mix as well, and every channel's send still feeds it, the ones
+out of the mix included, so the sources' outputs and the reverb's add up to the whole sound on a desk. With SENT
+ONES IN MIX at YES it stays in the mix and the output is a copy. Left at MIX ONLY (the default), a source out of
+the mix loses its reverb, as before.
 
 On an interface with fewer channels, a source whose channel isn't there stays in the mix (even with SENT ONES IN
 MIX at NO), and its row says NOT ON THIS INTERFACE; nothing is written past the interface's channels. On the

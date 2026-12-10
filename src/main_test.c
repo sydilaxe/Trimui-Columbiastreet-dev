@@ -330,7 +330,7 @@ static void route_frame(const RouteTable *t, int och, float *out, int guard)
 {
     int16_t mix[2] = {8192, -16384}; /* 0.25, -0.5 */
     float stems[STEM_W];
-    for (int v = 0; v < NV; v++)
+    for (int v = 0; v < NSTEM; v++) /* the reverb (V_VERB) too: 0.06, 0.6, -0.6 */
         stems[3 * v] = 0.01f * (v + 1), stems[3 * v + 1] = 0.1f * (v + 1), stems[3 * v + 2] = -0.1f * (v + 1);
     for (int i = 0; i < och + guard; i++)
         out[i] = i < och ? 0.f : 99.f; /* brickio zeroes out_ch; past it, a guard that must stay */
@@ -485,6 +485,27 @@ static void test_routing(void)
     printf("route pairs: 3-4 and 7-8 stereo, the bass summed on 3 %d; 7-8 dropped on 6 ch %d; 3-4 dropped on 3 ch %d, "
            "nothing past out_ch (want 1: %d)\n", pairs8, pairs6, pairs3, pairs8 && pairs6 && pairs3);
 
+    /* the reverb's return on its own output: 7-8 stereo (the bass moved off 7), leaving the mix with the sent
+     * ones (bit V_VERB, so the engine feeds it every send); OUT 8 mono takes (L + R) / 2; 7-8 on 6 channels is
+     * dropped and the reverb stays in the mix; with the sent ones in the mix too it stays there as well */
+    route_default(&rs);
+    rs.multichannel = 1, rs.leave_mix = 1;
+    rs.dest[V_BASS] = RD_CH8, rs.dest[V_VERB] = RD_PAIR78;
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int rv8 = near(o[6], 0.6f) && near(o[7], -0.6f + 0.05f) && o[8] == 99.f && route_out_for(&t, 8)->leave == 0x3f;
+    route_frame(&t, 6, o, 4);
+    int rv6 = o[6] == 99.f && route_out_for(&t, 6)->leave == 0x0f; /* breaks on 3-6 out; the bass, the reverb in */
+    rs.dest[V_BASS] = RD_MIX, rs.dest[V_VERB] = RD_CH8;
+    route_build(&t, &rs);
+    route_frame(&t, 8, o, 4);
+    int rvm = near(o[7], 0.06f) && o[6] == 0.f;
+    rs.leave_mix = 0;
+    route_build(&t, &rs);
+    int rvin = route_out_for(&t, 8)->leave == 0 && route_out_for(&t, 8)->lanes;
+    printf("route reverb: 7-8 stereo, out of the mix with the rest 0x3f %d; dropped on 6 ch, in the mix %d; OUT 8 (L + R) / 2 "
+           "%d; in the mix too with the sent ones %d (want 1: %d)\n", rv8, rv6, rvm, rvin, rv8 && rv6 && rvm && rvin);
+
     /* the input: off, the pop-up's pair (the first where it isn't there, a mono one on both sides); on, the pair
      * chosen, a mono interface on both sides, a pair past in_ch silent */
     float in8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f}, st[2];
@@ -514,14 +535,16 @@ static void test_routing(void)
     /* kept in routing.txt */
     RouteSettings a, b;
     route_default(&a);
-    a.multichannel = 1, a.dest[0] = RD_PAIR56, a.dest[4] = RD_MIX, a.leave_mix = 1, a.in_pair = 3;
+    a.multichannel = 1, a.dest[0] = RD_PAIR56, a.dest[4] = RD_MIX, a.dest[V_VERB] = RD_PAIR78, a.leave_mix = 1, a.in_pair = 3;
     int saved = route_save(&a, "build/test/routing.txt");
     route_default(&b);
     int loaded = route_load(&b, "build/test/routing.txt");
-    int same = b.multichannel == 1 && b.dest[0] == RD_PAIR56 && b.dest[1] == RD_CH4 && b.dest[4] == RD_MIX && b.leave_mix == 1 &&
+    int same = b.multichannel == 1 && b.dest[0] == RD_PAIR56 && b.dest[1] == RD_CH4 && b.dest[4] == RD_MIX &&
+               b.dest[V_VERB] == RD_PAIR78 && b.leave_mix == 1 &&
                b.in_pair == 3;
     route_default(&b);
-    int missing = !route_load(&b, "build/test/no_routing.txt") && !b.multichannel && b.dest[4] == RD_CH7;
+    int missing = !route_load(&b, "build/test/no_routing.txt") && !b.multichannel && b.dest[4] == RD_CH7 &&
+                  b.dest[V_VERB] == RD_MIX;
     printf("route kept: saved %d, loaded %d, the same %d, a missing file keeps the defaults %d (want 1: %d)\n", saved, loaded,
            same, missing, saved && loaded && same && missing);
 
@@ -569,6 +592,34 @@ static void test_routing(void)
     double rst = sqrt(stem_out / (RATE / 10 * 10.0 * NV));
     int left = rin > 0.01 && rout < 0.001 && rst > 0.005;
     printf("route engine: the mix %.4f, every source out of it %.5f, their stems %.4f (want 1: %d)\n", rin, rout, rst, left);
+
+    /* the engine's reverb on its own output: every source and the reverb out of the mix, the mix silent and the
+     * reverb's return still fed by their sends; with the sources out and the reverb in the mix, its return dies
+     * away (their sends left with them, as before) */
+    double verb_on = 0.0, mix_on = 0.0, verb_off = 0.0, verb_lr = 0.0;
+    for (int v = 0; v < NV; v++)
+        song.send[v] = 40; /* (the default song sends nothing) */
+    engine_set_playing(1);
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < 60; k++) {
+            engine_render_mc(m, sm, pass ? 0x1f : 0x3f, RATE / 10);
+            if (k < 50)
+                continue;
+            for (int i = 0; i < RATE / 10; i++) {
+                const float *st = sm + (size_t)i * STEM_W + 3 * V_VERB;
+                *(pass ? &verb_off : &verb_on) += (double)st[0] * st[0];
+                if (!pass) {
+                    mix_on += (double)m[2 * i] * m[2 * i] + (double)m[2 * i + 1] * m[2 * i + 1];
+                    verb_lr = fmax(verb_lr, fabs(st[0] - 0.5 * (st[1] + st[2])));
+                }
+            }
+        }
+    engine_set_playing(0);
+    double rv_on = sqrt(verb_on / (RATE / 10 * 10.0)), rv_off = sqrt(verb_off / (RATE / 10 * 10.0));
+    double rm_on = sqrt(mix_on / (RATE / 10 * 10 * 2.0)) / 32768.0;
+    int vok = rv_on > 0.001 && rm_on < 0.001 && rv_off < 0.0001 && verb_lr < 1e-6;
+    printf("route engine reverb: on its own output %.4f (the mix %.5f), its sends gone with the sources %.6f, the mono "
+           "(L + R) / 2 %d (want 1: %d)\n", rv_on, rm_on, rv_off, verb_lr < 1e-6, vok);
 }
 
 int main(int argc, char **argv)

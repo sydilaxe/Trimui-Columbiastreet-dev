@@ -32,7 +32,7 @@ keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_
 `src/route.c`: precomputed tables for each channel count, handed to the audio thread by `route_publish` (two tables
 and an atomic index); MULTICHANNEL off (the default, in `routing.txt`) is the mix on the pop-up's OUT CH and the
 input from its IN CH, exactly as brickio did; on, 1-2 the mix and each source's stem (`engine_render_mc`) where it
-was sent. The rows are the audio pop-up's (`uap_set_rows`). With a USB interface the Wi-Fi sync is held off
+was sent, the reverb's return one more source (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The rows are the audio pop-up's (`uap_set_rows`). With a USB interface the Wi-Fi sync is held off
 (`wifi_sync_hold`) and Wi-Fi turned off in audio mode (`wifi_follow`) unless `CS_WIFI=1`. The engine makes 16-bit stereo on both. MIDI is brickio's reader and its musical clock
 wired by `mclockio` (`mclock` follows, leads and passes on the clock over MIDI and the link; a 1 ms
 real-time clock thread); the clock, the link and the sampler's input are all timed to the heard sound

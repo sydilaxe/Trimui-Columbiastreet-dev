@@ -21,7 +21,7 @@ export LD_LIBRARY_PATH="/usr/lib:$LD_LIBRARY_PATH"
 #   CS_WIFI=1          Wi-Fi (and the Wi-Fi sync) kept on with a USB audio interface too. By default it stays on with
 #                      the speaker and headphones and goes off while a USB interface is connected (once the update
 #                      check is done); CS_WIFI=0 has it off from the start. (Wi-Fi is only turned off in audio mode)
-#   Multichannel outputs (breaks 1-4 and the bass each on its own channel, the sampler's input pair): the audio
+#   Multichannel outputs (breaks 1-4, the bass and the reverb each on its own channel, the sampler's input pair): the audio
 #                      pop-up's COLUMBIA STREET'S OUTPUTS rows (hold MENU), kept in routing.txt. Off by default: the
 #                      mix on OUT CH, as before
 #   In audio.txt (the pop-up writes it; vendor:product as the log's "AUDIO" lines show it):
