@@ -44,6 +44,8 @@ void ui_stick_fx(int fx);
  * stick's effects (X repeat 1/8, A repeat 1/16, Y reverse, B tape stop), and
  * R2 + the d-pad plays the groove as the left stick does with the switch up */
 void ui_l2_sticks(int on);
+/* the name pop-up (the CHOP stop's A) is up: it takes the buttons */
+int ui_naming(void);
 /* the main program's answer to "is there an input to sample?" (NULL: none) */
 extern int (*ui_audio_input)(void);
 /* the input's interface: its name and which pair of channels the sampler takes, of how many

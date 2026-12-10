@@ -86,6 +86,15 @@ int breaks_set_takes_more(void);
  * exact from the length; S01.wav free). 0 when the set can't take it */
 int breaks_set_add_name(char *path, int n, char *label, int bars);
 
+/* naming and moving a break (the CHOP stop's A: the name pop-up). breaks_bank_file: where bank i came from (what 1:
+ * RECn's file in rec/, 2 the set's file or pre-chopped folder); 0 for none. breaks_bank_move: its file (or folder)
+ * renamed <name><what followed its first '_'> (its bars, tempo or cut kept) and moved into the set folder `to`, a
+ * set's (not DIRT) or a new one made for sampling into; label set to the label it has now (the caller puts it on the
+ * bank, under the audio lock). 0 with err set (DIRT's own breaks stay; a name taken there) */
+int breaks_bank_file(int i, char *path, int n, int *what);
+int breaks_bank_move(int i, const char *name, const char *to, char *label, char *err, int en);
+int breaks_set_is_curated(int i);
+
 /* switching while the music plays: start loading set i on a thread (0 if one
  * is loading already); once the state is READY, commit swaps it into banks[]
  * with the audio locked (1; -1 if nothing in it loaded, and banks[] is
