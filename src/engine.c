@@ -1716,6 +1716,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         bq.lfo_inc = song.bpm / 60.f * 2.f / sr; /* 1/8 note wobble */
     }
     float bass_send = song.send[V_BASS] / 100.f;
+    /* the reverb on its own output: the sources out of the mix still feed it */
+    const int verb_out = (leave >> V_VERB) & 1;
 
     CompK gk = comp_coef(song.glue, 20.f, 4.f, 10.f, 120.f);
     float mdrive = 1.f + song.master_drive * 0.06f, mnorm = 1.f / softclip(mdrive);
@@ -1817,6 +1819,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 R += x * k->gR;
                 verb_in += x * gain[v] * k->send;
             }
+            else if (verb_out)
+                verb_in += x * gain[v] * k->send;
             float a = fabsf(x * gain[v]);
             if (a > meter_acc[v])
                 meter_acc[v] = a;
@@ -1839,6 +1843,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             R += b * gR[V_BASS];
             verb_in += b * gain[V_BASS] * bass_send;
         }
+        else if (verb_out)
+            verb_in += b * gain[V_BASS] * bass_send;
         if (fabsf(b * gain[V_BASS]) > meter_acc[V_BASS])
             meter_acc[V_BASS] = fabsf(b * gain[V_BASS]);
 
@@ -1852,8 +1858,15 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             wl = ap_tick(&aps[0][i], wl);
             wr = ap_tick(&aps[1][i], wr);
         }
-        L += wl;
-        R += wr;
+        if (stem) {
+            stem[3 * V_VERB] = 0.5f * (wl + wr) * STEM_HEAD;
+            stem[3 * V_VERB + 1] = wl * STEM_HEAD;
+            stem[3 * V_VERB + 2] = wr * STEM_HEAD;
+        }
+        if (!verb_out) {
+            L += wl;
+            R += wr;
+        }
 
         L *= 0.7f; /* headroom for four breaks and a sub */
         R *= 0.7f;

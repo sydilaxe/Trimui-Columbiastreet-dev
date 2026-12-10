@@ -32,7 +32,7 @@ keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_
 `src/route.c`: precomputed tables for each channel count, handed to the audio thread by `route_publish` (two tables
 and an atomic index); MULTICHANNEL off (the default, in `routing.txt`) is the mix on the pop-up's OUT CH and the
 input from its IN CH, exactly as brickio did; on, 1-2 the mix and each source's stem (`engine_render_mc`) where it
-was sent. The rows are the audio pop-up's (`uap_set_rows`). The routed input also goes to the engine (`engine_input`, before
+was sent, the reverb's return one more source (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The rows are the audio pop-up's (`uap_set_rows`). The routed input also goes to the engine (`engine_input`, before
 each block in `render`): each break channel its own (`engine_input_mc`, its REC IN pair), and a break channel's MIX > IN (`Song.in_mode`:
 OFF / THRU / GATED / CHOP / DUCK, kept with the slots in `Song.slot_in`; `Song.in_trim`) plays it through the
 channel: GATED as live heads (`Head.in` HEAD_LIVE) opened by the hits, CHOP as heads reading each channel's

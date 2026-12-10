@@ -33,6 +33,8 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/
 - Each break channel has its own sampler, with its own source and input pair (REC1 IN - REC4 IN in the pop-up, or B
   on that channel's SAMPLE stop; SAME, the default, is the sampler's pair as before). Arm several channels and they
   start on the same bar line, so one bar of four instruments on an MCHStreamer can go into four channels at once.
+- The reverb can have its own output too (the REVERB row, MIX ONLY by default): on 7-8, with the sent ones out
+  of the mix, every channel's send still feeds it, so a desk can rebuild the whole sound with its reverb.
 - The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
   shows when that clock isn't there.
 - brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the

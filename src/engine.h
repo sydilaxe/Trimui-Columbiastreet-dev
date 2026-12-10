@@ -245,9 +245,14 @@ void engine_render(int16_t *out, int frames);
  * NULL, gets STEM_W floats a frame, for each source v (breaks 0-3, the bass 4) at 3v its sound in mono, at 3v + 1
  * and 3v + 2 panned to a pair (the centre as loud as the mono). A stem is the channel after its own processing,
  * level, mute and solo, at the mix's headroom, before the bus (reverb, glue, sweep, punch-ins, drive, master).
- * leave: bit v takes source v out of the mix (and its reverb send). engine_render(out, n) is
- * engine_render_mc(out, NULL, 0, n), sample for sample */
-#define STEM_W (3 * NV)
+ * The reverb's return is one more (V_VERB): at 3 V_VERB its two sides summed, (L + R) / 2, at + 1 and + 2 its
+ * left and right, at the same headroom.
+ * leave: bit v takes source v out of the mix (and its reverb send). Bit V_VERB takes the reverb out of the mix
+ * (to its own output): the sources out of the mix then still feed it, so the outputs add up to the whole sound.
+ * engine_render(out, n) is engine_render_mc(out, NULL, 0, n), sample for sample */
+#define V_VERB NV           /* the reverb's return, after the sources */
+#define NSTEM (NV + 1)
+#define STEM_W (3 * NSTEM)
 void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames);
 void engine_audition(int v);
 /* how a plain hit of slice on break channel v plays, for the CHOP page's picture:

@@ -177,6 +177,8 @@ jobs:
           grep -q "^input own: .*(want 1: 1)" $r
           grep -q "^input duck: .*(want 1: 1)" $r
           grep -q "^sampler a channel: .*(want 1: 1)" $r
+          grep -q "^route reverb: .*(want 1: 1)" $r
+          grep -q "^route engine reverb: .*(want 1: 1)" $r
           grep -q "^brick l2: .*(want 1: 1)" $r
           grep -q "^brick r2: .*(want 1: 1)" $r
           grep -q "^stick: .*(darker: 1), .*(open again: 1); fx: stick 1, R2 first 1, back 1, off 1" $r
