@@ -12,6 +12,7 @@ void route_default(RouteSettings *s)
     /* 3-6 breaks 1-4, 7 the bass, each mono; the reverb in the mix */
     for (int v = 0; v < NV; v++)
         s->dest[v] = RD_CH3 + v;
+    s->dest[V_VERB] = RD_MIX;
     for (int v = 0; v < RT_NREC; v++)
         s->rec_in[v] = RT_SAME;
 }
@@ -22,7 +23,6 @@ int route_rec_pair(const RouteSettings *s, int v)
     if (p >= 0 && p < RT_INPAIRS)
         return p;
     return s->multichannel ? s->in_pair : s->pop_in_pair;
-    s->dest[V_VERB] = RD_MIX;
 }
 
 /* a destination's channels, counted from 0: b -1 for a mono one; a -1 for the mix only */

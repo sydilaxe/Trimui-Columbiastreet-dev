@@ -13,6 +13,17 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New: live input through a break channel**
+- MIX > IN on each break channel plays the interface's input through that channel's FILTER, BITS, RATE and COMP:
+  THRU (all the time), GATED (opening only on the channel's hits, each as long as the slice would have played and
+  shaped by GATE, ATTACK and RELEASE), CHOP (the hits play the last bar of the input as 16 slices, with PITCH,
+  REV and ROLL) or DUCK (the slices play and the input dips under them). OFF by default: the sound is exactly as
+  before.
+- Each channel takes its own sampler's input pair (REC1 IN - REC4 IN), with a TRIM and meter on the MIX page.
+  IN is kept with the pattern slots, and MIDI CC 117 / 118 set it and its trim.
+- The SAMPLE stop's RESAMPLE BRKn records the channel's own sound after its effects, to keep a chopped input as
+  a break.
+
 **New: multichannel outputs (brickio 0.7.2)**
 - On an interface with more than two channels (the MCHStreamer ADAT, a MixPre-6 II), MULTICHANNEL in the audio
   pop-up (hold MENU) puts each channel on an output of its own: 1-2 the mix, 3-6 breaks 1-4, 7 the bass, each mono

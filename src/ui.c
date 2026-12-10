@@ -89,10 +89,12 @@ static int upd_open, upd_asked; /* the update prompt is up; it has been shown th
 static int scene_on = -1;
 static uint8_t scene_was_mute[NV], scene_was_solo[NV];
 
-/* mix page rows: voices have LEVEL, PAN, SEND; the master column has more */
-enum { MX_LEVEL, MX_PAN, MX_SEND, NMXV };
+/* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
+ * OFF, THRU, GATED, CHOP, DUCK) and TRIM (its level in dB, with its meter); the master column has more */
+enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, MX_TRIM, NMXV };
 enum { MM_LEVEL, MM_GLUE, MM_DRIVE, MM_VERB, MM_TONE, MM_SWEEP, NMXM };
-static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND"};
+static int mix_rows(int v) { return v == NV ? NMXM : v < NBRK ? NMXV : MX_INPUT; }
+static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND", "IN", "TRIM"};
 static const char *const mxm_names[NMXM] = {"LEVEL", "GLUE", "DRIVE", "VERB", "TONE", "L2"};
 
 /* song page stops: slots A..J (two rows of five), then TEMPO and SYNC */
@@ -643,7 +645,8 @@ static void sample_action(int b, int repeats)
         if (repeats)
             return;
     {
-        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK */
+        /* INPUT 1-2, INPUT 3-4 ... (a multichannel interface's pairs: this channel's own), RESAMPLE, LINK, and
+         * the channel's own sound (BRKn: after its effects, its live input with them) */
         char nm[64];
         int pair = 0, np = 1;
         int have = ui_input_info && ui_input_info(v, nm, sizeof nm, &pair, &np);
@@ -659,9 +662,10 @@ static void sample_action(int b, int repeats)
         if (rec_src[v] == SRC_IN && have && np > 1)
             say("REC%d SAMPLES %.16s 1-2", v + 1, nm);
         else
-            say(rec_src[v] == SRC_IN    ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
-                : rec_src[v] == SRC_OUT ? "RESAMPLE: THE SOUND OF THIS BRICK"
-                                        : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
+            say(rec_src[v] == SRC_IN     ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
+                : rec_src[v] == SRC_OUT  ? "RESAMPLE: THE SOUND OF THIS BRICK"
+                : rec_src[v] == SRC_CHAN ? "RESAMPLE THIS CHANNEL, AFTER ITS FX"
+                                         : "SAMPLE THE LINK: THE LEADING BRICK'S SOUND");
         return;
     }
     case BTN_A:
@@ -786,6 +790,17 @@ static void bass_action(int b, int repeats)
     }
 }
 
+static const char *in_mode_say(int m)
+{
+    switch (m) {
+    case IN_THRU: return "THRU: ALWAYS, THROUGH ITS FX";
+    case IN_GATED: return "GATED: OPENS ON ITS HITS";
+    case IN_CHOP: return "CHOP: ITS HITS PLAY THE LAST BAR";
+    case IN_DUCK: return "DUCK: DIPS UNDER ITS SLICES";
+    default: return "OFF: ITS SLICES PLAY";
+    }
+}
+
 static void mix_adjust(int dir, int repeats)
 {
     int st = repeats > 12 ? 4 : 2;
@@ -807,20 +822,33 @@ static void mix_adjust(int dir, int repeats)
     case MX_LEVEL: song.vol[mix_v] = clampi(song.vol[mix_v] + st * dir, 0, 100); break;
     case MX_PAN: song.pan[mix_v] = clampi(song.pan[mix_v] + 5 * dir, -100, 100); break;
     case MX_SEND: song.send[mix_v] = clampi(song.send[mix_v] + st * dir, 0, 100); break;
+    case MX_INPUT:
+        if (repeats || mix_v >= NBRK)
+            break;
+        song.in_mode[mix_v] = (uint8_t)wrap(song.in_mode[mix_v] + dir, NINMODE);
+        if (song.in_mode[mix_v] != IN_OFF && !(ui_audio_input && ui_audio_input()))
+            say("%s INPUT %s: PLUG IN A USB INTERFACE", voice_names[mix_v], in_mode_name(song.in_mode[mix_v]));
+        else
+            say("%s INPUT %s", voice_names[mix_v], in_mode_say(song.in_mode[mix_v]));
+        break;
+    case MX_TRIM:
+        if (mix_v < NBRK)
+            song.in_trim[mix_v] = (int8_t)clampi(song.in_trim[mix_v] + dir * (repeats > 12 ? 3 : 1), IN_TRIM_MIN, IN_TRIM_MAX);
+        break;
     }
 }
 
 static void mix_action(int b, int repeats)
 {
-    int nrows = mix_v == NV ? NMXM : NMXV;
+    int nrows = mix_rows(mix_v);
     switch (b) {
     case BTN_UP: mix_r = wrap(mix_r - 1, nrows); break;
     case BTN_DOWN: mix_r = wrap(mix_r + 1, nrows); break;
     case BTN_LEFT:
     case BTN_RIGHT:
         mix_v = wrap(mix_v + (b == BTN_RIGHT ? 1 : -1), NV + 1);
-        if (mix_v < NV && mix_r >= NMXV)
-            mix_r = NMXV - 1;
+        if (mix_r >= mix_rows(mix_v))
+            mix_r = mix_rows(mix_v) - 1;
         break;
     case BTN_X: mix_adjust(+1, repeats); break;
     case BTN_Y: mix_adjust(-1, repeats); break;
@@ -1723,6 +1751,8 @@ static void draw_chop(void)
             snprintf(src_s, sizeof src_s, "INPUT (NONE)");
         else if (rec_src[v] == SRC_OUT)
             snprintf(src_s, sizeof src_s, "RESAMPLE");
+        else if (rec_src[v] == SRC_CHAN)
+            snprintf(src_s, sizeof src_s, "RESAMPLE %s", voice_names[v]);
         else
             snprintf(src_s, sizeof src_s, lk ? "LINK: %.10s" : "LINK (NONE)", ln.s);
         snprintf(info, sizeof info, "< %s >  %s", len, src_s);
@@ -1843,7 +1873,7 @@ static void draw_mix(void)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "MUTE", C_MUTE, FONT_SMALL);
         else if (solo)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "SOLO", C_SOLO, FONT_SMALL);
-        int nrows = v < NV ? NMXV : NMXM;
+        int nrows = mix_rows(v);
         for (int r = 0; r < nrows; r++) {
             int y = BODY_Y + 226 + r * 26;
             int s = sel && r == mix_r;
@@ -1851,7 +1881,17 @@ static void draw_mix(void)
                 gfx_fill(x + 4, y, cw - 14, 24, C_BG);
             const char *nm = v < NV ? mxv_names[r] : mxm_names[r];
             char val[16];
-            if (v < NV) {
+            if (v < NV && r == MX_INPUT)
+                snprintf(val, sizeof val, "%s", in_mode_name(song.in_mode[v]));
+            else if (v < NV && r == MX_TRIM) {
+                snprintf(val, sizeof val, "%+d", song.in_trim[v]);
+                if (song.in_trim[v] == 0)
+                    snprintf(val, sizeof val, "0");
+                /* the input's level after the trim: red at full scale (the bits and comp would clip) */
+                float m = fminf(1.f, live.in_meter[v]);
+                gfx_fill(x + 8, y + 21, (int)((cw - 22) * m), 3, m >= 0.99f ? C_MUTE : C_PLAY);
+            }
+            else if (v < NV) {
                 int x2 = r == MX_LEVEL ? song.vol[v] : r == MX_PAN ? song.pan[v] : song.send[v];
                 if (r == MX_PAN && song.out_mode == OUT_MONO_CLOCK)
                     x2 = 0; /* mono + clock: every channel from the centre (the pan is kept) */
@@ -2105,10 +2145,11 @@ void ui_draw_loading(uint32_t *fb, const char *msg)
  * the one CC 2 chooses (1-4 the breaks, 5 the bass). The numbers are ones
  * MIDI leaves free, in blocks: 14-26 the channel's params (in the order of
  * its page), 27-31 its mixer strip, 85-90 the tempo and the bus, 102-113
- * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot.
+ * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
+ * its live input (IN, TRIM).
  * A CC's 0-127 spans the setting's range; an on / off is on from 64. */
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
-       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT };
+       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM };
 typedef struct {
     unsigned char cc, kind, a, b; /* a, b: the param, or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
@@ -2127,6 +2168,7 @@ static const CcMap cc_map[] = {
     {108, CCK_CELL, ROW_ROLL, 2}, {109, CCK_CELL, ROW_ROLL, 3}, {110, CCK_CELL, ROW_ALT, 0},
     {111, CCK_CELL, ROW_ALT, 1},  {112, CCK_CELL, ROW_ALT, 2},  {113, CCK_CELL, ROW_ALT, 3},
     {114, CCK_SCENE, 0, 0}, {115, CCK_SCENE, 1, 0}, {116, CCK_SLOT, 0, 0},
+    {117, CCK_INMODE, 0, 0}, {118, CCK_INTRIM, 0, 0},
 };
 #define NCC_MAP ((int)(sizeof cc_map / sizeof cc_map[0]))
 static int cc_v; /* the channel the channel CCs act on */
@@ -2164,6 +2206,16 @@ int ui_midi_cc(int ch, int cc, int v)
     case CCK_LEVEL: song.vol[cc_v] = cc_scale(v, 0, 100); break;
     case CCK_PAN: song.pan[cc_v] = cc_scale(v, -100, 100); break;
     case CCK_SEND: song.send[cc_v] = cc_scale(v, 0, 100); break;
+    case CCK_INMODE:
+        if (cc_v < NBRK && v * NINMODE / 128 != song.in_mode[cc_v]) {
+            song.in_mode[cc_v] = (uint8_t)(v * NINMODE / 128);
+            say("MIDI: %s INPUT %s", voice_names[cc_v], in_mode_name(song.in_mode[cc_v]));
+        }
+        break;
+    case CCK_INTRIM:
+        if (cc_v < NBRK)
+            song.in_trim[cc_v] = (int8_t)cc_scale(v, IN_TRIM_MIN, IN_TRIM_MAX);
+        break;
     case CCK_MUTE: song.pat.mute[cc_v] = (uint8_t)on; break;
     case CCK_SOLO: song.solo[cc_v] = (uint8_t)on; break;
     case CCK_BPM: song.bpm = (float)cc_scale(v, 40, 250); break;
@@ -2209,7 +2261,8 @@ void ui_midi_chart(FILE *f)
     static const char *const names[] = {"CHANNEL: the one the channel CCs act on", "", "Channel LEVEL",
                                         "Channel PAN", "Channel SEND (reverb)", "Channel MUTE", "Channel SOLO",
                                         "BPM", "MASTER", "GLUE", "DRIVE", "VERB (reverb time)", "VERB TONE", "",
-                                        "Scene", "Pattern SLOT"};
+                                        "Scene", "Pattern SLOT", "Channel IN (live input; breaks only)",
+                                        "Channel IN TRIM (breaks only)"};
     static const char *const rows[NROW] = {"HIT", "ROLL", "ALT"}, *const fields[4] = {"ON", "STEPS", "HITS", "ROTATE"};
     fprintf(f, "| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NCC_MAP; i++) {
@@ -2246,6 +2299,10 @@ void ui_midi_chart(FILE *f)
                                                                                        : "0 to its steps - 1");
             break;
         case CCK_SCENE: fprintf(f, "| %d | %s M%d | 0-63 off, 64-127 on (if saved) |\n", m->cc, names[m->kind], m->a + 1); break;
+        case CCK_INMODE:
+            fprintf(f, "| %d | %s | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |\n", m->cc, names[m->kind]);
+            break;
+        case CCK_INTRIM: fprintf(f, "| %d | %s | %d to %d dB |\n", m->cc, names[m->kind], IN_TRIM_MIN, IN_TRIM_MAX); break;
         case CCK_SLOT: fprintf(f, "| %d | %s | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |\n", m->cc, names[m->kind]); break;
         default: fprintf(f, "| %d | %s | 0 to 100 |\n", m->cc, names[m->kind]); break;
         }

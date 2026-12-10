@@ -118,6 +118,7 @@ static void render(const float *const *in, int16_t *s, int frames, float *stems,
 {
     static float lk[2 * 2048];
     double p0 = engine_position(), spf = engine_steps_per_frame(), lpos = -1.0;
+    engine_input_mc(in); /* each break channel's IN plays its own input (its REC IN pair) */
     engine_render_mc(s, stems, leave, frames);
     aclock_made(frames, engine_position(), engine_steps_per_frame());
     int lrx = link_rx && frames <= 2048; /* (brickio's blocks are; the SDL path's at most CS_BUFFER) */
@@ -219,7 +220,11 @@ static void bio_latency(void)
         aclock_set_latency(lat);
     midi_set_latency((float)lat / rate);
     /* the input: the round trip (what was heard comes back in that much later), and a trim by ear */
-    sampler_set_latency(lat + env_int("CS_REC_OFFSET", 0) * rate / 1000);
+    int in_lat = lat + env_int("CS_REC_OFFSET", 0) * rate / 1000;
+    sampler_set_latency(in_lat);
+    lock();
+    engine_set_input_latency(in_lat); /* IN's CHOP lines its bar up the same way */
+    unlock();
     perf_log("AUDIO", "latency %.1f ms (%s): the clock out and the sampler's input lined up by it", ms,
              st.duplex ? "measured, DUPLEX" : "the buffers");
 }
@@ -256,7 +261,15 @@ static void route_log(void)
     char d[128] = "";
     for (int v = 0; v < RT_NSRC; v++)
         snprintf(d + strlen(d), sizeof d - strlen(d), "%s%s", v ? ", " : "", route_dest_name(rset.dest[v]));
-    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass, reverb: %s; %s; the sampler from %d-%d",
+    char r[96] = "";
+    for (int v = 0; v < RT_NREC; v++) {
+        int p = rset.rec_in[v];
+        if (p >= 0)
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%s%d-%d", v ? ", " : "", 2 * p + 1, 2 * p + 2);
+        else
+            snprintf(r + strlen(r), sizeof r - strlen(r), "%ssame", v ? ", " : "");
+    }
+    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass, reverb: %s; %s; the sampler from %d-%d; REC1-REC4 from %s",
              rset.multichannel ? "on" : "off (the mix on OUT CH, the sampler on IN CH)", d,
              rset.leave_mix ? "out of the mix when on their own output" : "in the mix too", 2 * rset.in_pair + 1,
              2 * rset.in_pair + 2, r);

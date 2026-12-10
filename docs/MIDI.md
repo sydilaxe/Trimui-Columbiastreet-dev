@@ -43,7 +43,8 @@ The important channel, mixer, pattern and play settings, all on one channel (any
 spans the setting's whole range; an on / off setting is on from 64. The channel settings act on the channel CC 2
 chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order of its page, so their meaning depends on
 whether a break channel or the bass is chosen. The CC numbers are ones MIDI leaves free, in blocks: 14-31 the
-channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot.
+channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot, 117-118 the
+channel's live input (IN and its TRIM).
 
 <!-- cc table -->
 | CC | Setting | Range |
@@ -88,4 +89,6 @@ channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scene
 | 114 | Scene M1 | 0-63 off, 64-127 on (if saved) |
 | 115 | Scene M2 | 0-63 off, 64-127 on (if saved) |
 | 116 | Pattern SLOT | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |
+| 117 | Channel IN (live input; breaks only) | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |
+| 118 | Channel IN TRIM (breaks only) | -24 to 12 dB |
 <!-- end cc table -->

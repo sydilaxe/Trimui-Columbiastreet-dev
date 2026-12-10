@@ -172,6 +172,11 @@ jobs:
           grep -q "^route rec inputs: .*(want 1: 1)" $r
           grep -q "^route hand-over: .*(want 1: 1)" $r
           grep -q "^route engine: .*(want 1: 1)" $r
+          grep -q "^input: .*(want 1: 1)" $r
+          grep -q "^input chop: .*(want 1: 1)" $r
+          grep -q "^input own: .*(want 1: 1)" $r
+          grep -q "^input duck: .*(want 1: 1)" $r
+          grep -q "^sampler a channel: .*(want 1: 1)" $r
           grep -q "^route reverb: .*(want 1: 1)" $r
           grep -q "^route engine reverb: .*(want 1: 1)" $r
           grep -q "^brick l2: .*(want 1: 1)" $r
