@@ -47,7 +47,7 @@ static const ParamDef bass_defs[NP] = {
     {"", 0, 0, 0},
 };
 
-static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED"};
+static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED", "CHOP", "DUCK"};
 const char *in_mode_name(int m) { return in_names[clampi(m, 0, NINMODE - 1)]; }
 static const char *const mode_names[NMODE] = {"FIX", "WALK", "GRID", "RAND"};
 static const char *const alt_names[NALT] = {"REV", "OCT+", "OCT-", "NEXT", "RAND", "STOP"};
@@ -481,8 +481,11 @@ typedef struct {
     int env;
     double env_tot;
     float env_a, env_r;
-    int in;               /* GATE: an opening of the live input (pos counts output samples, inc 1), not a slice */
+    int in;               /* 0 a slice; HEAD_LIVE an opening of the live input (GATED: pos counts output samples,
+                           * inc 1); HEAD_RING a slice of the input's ring (CHOP: pos a frame of it, b NULL) */
 } Head;
+
+enum { HEAD_SLICE, HEAD_LIVE, HEAD_RING };
 
 /* the AR envelope over what is left of the slice from here */
 static void head_env(Head *h, const int *P)
@@ -534,10 +537,33 @@ static void head_release(Head *h)
         h->rel = 0.999f;
 }
 
+/* CHOP: each break channel's input, mono and untrimmed, kept in a ring (RING_N frames, over 20 s at 48 kHz: two
+ * bars at the slowest tempo, and the latency); in_w the frame being written. chop_bar0 is the ring's frame where
+ * the bar before the one playing starts (set at each step), in_lat how late the input is */
+#define RING_N (1 << 20)
+#define RING_M (RING_N - 1)
+static float ring[NBRK][RING_N]; /* 16 MB, touched as it is written */
+static long in_w;
+static double chop_bar0;
+static int in_lat;
+void engine_set_input_latency(int frames) { in_lat = frames < 0 ? 0 : frames; }
+
+static inline float ring_read(const float *d, double pos)
+{
+    double fl = floor(pos);
+    long i = (long)fl;
+    float f = (float)(pos - fl);
+    float xm = d[(i - 1) & RING_M], x0 = d[i & RING_M], x1 = d[(i + 1) & RING_M], x2 = d[(i + 2) & RING_M];
+    float c1 = 0.5f * (x1 - xm);
+    float c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2;
+    float c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+    return ((c3 * f + c2) * f + c1) * f + x0;
+}
+
 /* an input head's gain now, without its velocity (where a new opening takes over from it) */
 static float in_env(const Head *h)
 {
-    if (!h->on || !h->in)
+    if (!h->on || h->in != HEAD_LIVE)
         return 0.f;
     double remain = h->end - h->pos;
     float g = h->att < 1.f ? h->att : 1.f;
@@ -557,18 +583,18 @@ static void in_open(BrkCh *c, double len, float vel, const int *P)
 {
     Head n = {0};
     n.on = 1;
-    n.in = 1;
+    n.in = HEAD_LIVE;
     n.vel = vel;
     n.rel = 1.f;
     n.inc = 1.0;
     n.end = len < 32 ? 32 : len;
     n.att = 0.2f;
     head_env(&n, P);
-    if (c->h[0].on && c->h[0].in && !(n.env && n.env_a > 0.f)) {
+    if (c->h[0].on && c->h[0].in == HEAD_LIVE && !(n.env && n.env_a > 0.f)) {
         float from = in_env(&c->h[0]) * c->h[0].vel / (vel > 1e-6f ? vel : 1e-6f);
         if (from > n.att)
             n.att = from > 1.f ? 1.f : from;
-        if (c->h[1].on && c->h[1].in)
+        if (c->h[1].on && c->h[1].in == HEAD_LIVE)
             c->h[1].on = 0;
     }
     else {
@@ -605,6 +631,25 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
             out = sps * gate_steps[gate];
         in_open(c, out, vel, P);
         live.slice[v] = slice;
+        return;
+    }
+    if (im == IN_CHOP) { /* a 16th of the bar before, from the ring, as a slice of a loop at the tempo */
+        c->h[1] = c->h[0];
+        head_release(&c->h[1]);
+        Head *h = &c->h[0];
+        int k = ((slice % 16) + 16) % 16;
+        double clo = chop_bar0 + in_lat + k * (double)sps, clen = sps * P[B_LEN] / 100.0, crate = pow(2.0, semis / 12.0);
+        if (clen < 32)
+            clen = 32;
+        *h = (Head){.on = 1, .in = HEAD_RING, .slice = k, .vel = vel, .rel = 1.f};
+        if (rev)
+            h->pos = clo + clen - 1, h->inc = -crate, h->end = clo, h->att = 0.f;
+        else
+            h->pos = clo, h->inc = crate, h->end = clo + clen, h->att = 0.2f;
+        if (gate && (h->end - h->pos) / h->inc > sps * gate_steps[gate])
+            h->end = h->pos + sps * gate_steps[gate] * h->inc;
+        head_env(h, P);
+        live.slice[v] = k;
         return;
     }
     /* the old hit fades under the new one rather than clicking off */
@@ -676,7 +721,7 @@ static int brk_pick(int v, int step)
     int n = b ? b->nslices : 1;
     switch (P[B_MODE]) {
     case MODE_WALK: return P[B_SLICE] + (brk[v].walk++ % P[B_RANGE]);
-    case MODE_GRID: return b ? bank_slice_at(b, step) : 0;
+    case MODE_GRID: return song.in_mode[v] == IN_CHOP ? step % 16 : b ? bank_slice_at(b, step) : 0;
     case MODE_RAND: return P[B_SLICE] + (int)(frand() * P[B_RANGE]) % (P[B_RANGE] < n ? P[B_RANGE] : n);
     default: return P[B_SLICE];
     }
@@ -751,21 +796,28 @@ static void brk_ghost(int v, float vel)
     live.trig_count[v]++;
 }
 
-static float in_now; /* the live input this frame, mono (engine_input) */
-
-static inline float head_tick(Head *h)
+/* one sample of a head: a slice, an opening of the live input (lx, the channel's this frame, trimmed) or a slice
+ * of its ring (rg, trimmed by trim); its gain added to *g_out (DUCK dips the input by it) */
+static inline float head_tick(Head *h, float lx, const float *rg, float trim, float *g_out)
 {
     if (!h->on)
         return 0.f;
     const Bank *b = h->b;
     double remain = (h->end - h->pos) / h->inc; /* output samples left */
     float x;
-    if (h->in) {
+    if (h->in == HEAD_LIVE) {
         if (remain <= 0.0) {
             h->on = 0;
             return 0.f;
         }
-        x = in_now;
+        x = lx;
+    }
+    else if (h->in == HEAD_RING) {
+        if (remain <= 0.0) {
+            h->on = 0;
+            return 0.f;
+        }
+        x = ring_read(rg, h->pos) * trim;
     }
     else {
         if (remain <= 0.0 || h->pos < 0 || h->pos >= b->len) {
@@ -791,6 +843,7 @@ static inline float head_tick(Head *h)
         if (h->rel < 1e-3f)
             h->on = 0;
     }
+    *g_out += g;
     return x * g;
 }
 
@@ -1121,6 +1174,7 @@ static void pattern_load_now(int i)
     song.groove_ghost = song.slot_groove[i][1];
     song.swing = song.slot_feel[i][0];
     song.breath = song.slot_feel[i][1];
+    memcpy(song.in_mode, song.slot_in[i], sizeof song.in_mode);
     song_clamp();
     live.cur_slot = i;
 }
@@ -1309,6 +1363,7 @@ static void fire_step(void)
 {
     int s = next_step++;
     live.step = s;
+    chop_bar0 = (double)in_w - ((s % 16 + 16) % 16 + 16) * (double)sps; /* the bar before this one, in the ring */
     step_wpos = wpos;
     if (s % switch_steps(song.switch_div) == 0) {
         if (live.queued_song) {
@@ -1582,8 +1637,21 @@ static void flush_denormals(void)
 
 void engine_render(int16_t *out, int frames) { engine_render_mc(out, NULL, 0, frames); }
 
-static const float *eng_in; /* this block's live input, or NULL */
-void engine_input(const float *in) { eng_in = in; }
+static const float *eng_in[NBRK]; /* this block's live input for each break channel, or NULL */
+void engine_input(const float *in)
+{
+    for (int v = 0; v < NBRK; v++)
+        eng_in[v] = in;
+}
+void engine_input_mc(const float *const *in)
+{
+    for (int v = 0; v < NBRK; v++)
+        eng_in[v] = in ? in[v] : NULL;
+}
+#define CHAN_MAX 4096
+static float chan_out[NBRK][CHAN_MAX];
+static int chan_n;
+const float *engine_chan_out(int v) { return v >= 0 && v < NBRK && chan_n > 0 ? chan_out[v] : NULL; }
 
 void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
 {
@@ -1668,10 +1736,25 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             fx_begin(fx_cur);
     }
     float fx_ramp = 1.f / (0.004f * sr);
-    const float *in = eng_in; /* this block's only */
-    eng_in = NULL;
+    const float *in[NBRK]; /* this block's only */
+    float trim[NBRK], in_pk[NBRK] = {0};
+    for (int v = 0; v < NBRK; v++) {
+        in[v] = eng_in[v];
+        eng_in[v] = NULL;
+        trim[v] = db_to_lin((float)song.in_trim[v]);
+    }
+    chan_n = frames <= CHAN_MAX ? frames : 0;
 
     for (int n = 0; n < frames; n++) {
+        float lx[NBRK]; /* each break channel's input this frame, trimmed (into the ring untrimmed, before the
+                         * step: CHOP's bar starts at the frame the step does) */
+        for (int v = 0; v < NBRK; v++) {
+            float m = in[v] ? 0.5f * (in[v][2 * n] + in[v][2 * n + 1]) : 0.f;
+            ring[v][in_w & RING_M] = m;
+            lx[v] = m * trim[v];
+            if (fabsf(lx[v]) > in_pk[v])
+                in_pk[v] = fabsf(lx[v]);
+        }
         if (live.playing) {
             step_phase -= sync_rate;
             if (step_phase <= 0.0) {
@@ -1681,7 +1764,6 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             else if (defer_s >= 0 && (defer_cd -= sync_rate) <= 0.0)
                 play_step(defer_s, defer_fill);
         }
-        in_now = in ? 0.5f * (in[2 * n] + in[2 * n + 1]) : 0.f;
         float L = 0.f, R = 0.f, verb_in = 0.f;
         float *stem = stems ? stems + (size_t)n * STEM_W : NULL;
         if (stem)
@@ -1695,13 +1777,16 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 c->rat_vel += (1.f - c->rat_vel) * 0.35f;
                 brk_play(v, c->rat_slice, c->rat_rev, c->rat_semis, c->rat_vel);
             }
-            int thru = in && song.in_mode[v] == IN_THRU;
+            int im = song.in_mode[v], thru = in[v] && (im == IN_THRU || im == IN_DUCK);
             if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru) {
+                if (chan_n)
+                    chan_out[v][n] = 0.f;
                 continue;
             }
-            float x = head_tick(&c->h[0]) + head_tick(&c->h[1]);
-            if (thru)
-                x += in_now;
+            float hg = 0.f;
+            float x = head_tick(&c->h[0], lx[v], ring[v], trim[v], &hg) + head_tick(&c->h[1], lx[v], ring[v], trim[v], &hg);
+            if (thru) /* DUCK: the input dips under the slices, as deep as they are loud */
+                x += lx[v] * (im == IN_THRU ? 1.f : hg < 1.f ? 1.f - hg : 0.f);
             if (k->flt_on) {
                 float hp, lp = svf_tick(&c->flt, &k->flt, x, &hp);
                 x = k->hp ? hp : lp;
@@ -1720,6 +1805,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 x = floorf(x * k->q + 0.5f) * k->iq;
             if (k->comp_on)
                 x *= comp_gain(&c->comp, &k->comp, fabsf(x));
+            if (chan_n)
+                chan_out[v][n] = x;
             if (stem) {
                 stem[3 * v] = x * gain[v] * STEM_HEAD;
                 stem[3 * v + 1] = x * k->gL * STEM_PAIR;
@@ -1831,6 +1918,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         int li = (int)(L * 32767.f), ri = (int)(R * 32767.f);
         out[2 * n] = (int16_t)(li > 32767 ? 32767 : li < -32768 ? -32768 : li);
         out[2 * n + 1] = (int16_t)(ri > 32767 ? 32767 : ri < -32768 ? -32768 : ri);
+        in_w++;
     }
 
     for (int v = 0; v <= NV; v++) {
@@ -1844,6 +1932,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
     }
     live.gr[NV] = glue.gr_db;
     live.cutoff_norm = sweep_cut;
+    for (int v = 0; v < NBRK; v++)
+        live.in_meter[v] = in_pk[v];
 }
 
 /* ------------------------------------------------------------ song state */
@@ -2146,6 +2236,7 @@ void slot_save(int i)
     song.slot_groove[i][1] = song.groove_ghost;
     song.slot_feel[i][0] = song.swing;
     song.slot_feel[i][1] = song.breath;
+    memcpy(song.slot_in[i], song.in_mode, sizeof song.in_mode);
     live.cur_slot = i;
 }
 
@@ -2164,6 +2255,7 @@ void slot_clear(int i)
     *song_slot_used(&song, i) = 0;
     song.slot_groove[i][0] = song.slot_groove[i][1] = 0;
     song.slot_feel[i][0] = song.slot_feel[i][1] = 0;
+    memset(song.slot_in[i], 0, sizeof song.slot_in[i]);
     if (live.cur_slot == i)
         live.cur_slot = -1;
     if (live.queued_slot == i)
@@ -2418,8 +2510,12 @@ static int song_read(const char *path, Song *s)
     s->midi_clock_only = s->midi_clock_only != 0;
     s->half_time = s->half_time != 0;
     s->breath = (int8_t)clampi(s->breath, 0, 100);
-    for (int v = 0; v < NBRK; v++)
+    for (int v = 0; v < NBRK; v++) {
         s->in_mode[v] = (uint8_t)clampi(s->in_mode[v], 0, NINMODE - 1);
+        s->in_trim[v] = (int8_t)clampi(s->in_trim[v], IN_TRIM_MIN, IN_TRIM_MAX);
+        for (int i = 0; i < NSLOT; i++)
+            s->slot_in[i][v] = (uint8_t)clampi(s->slot_in[i][v], 0, NINMODE - 1);
+    }
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
         for (int v = 0; v < NV; v++)

@@ -132,18 +132,30 @@ typedef struct {
     /* v0.11: half time on when the song was saved (its bpm is still the full
      * tempo); a song switching in brings it back, older songs at full time */
     uint8_t half_time;
-    /* v0.12: the live input through a break channel (IN_*), each channel's own; 0 (OFF) in older songs */
+    /* v0.12: the live input through a break channel (IN_*), each channel's own; 0 (OFF) in older songs. Its
+     * trim in dB (IN_TRIM_MIN..IN_TRIM_MAX), and the IN kept with each slot as the groove is (a slot loading
+     * brings its IN back) */
     uint8_t in_mode[NBRK];
+    int8_t in_trim[NBRK];
+    uint8_t slot_in[NSLOT][NBRK];
 } Song;
+#define IN_TRIM_MIN -24
+#define IN_TRIM_MAX 12
 
-/* the live input (the sampler's, engine_input) through a break channel, in place of its slices, through its
+/* the live input (the channel's own, engine_input_mc) through a break channel, trimmed by its TRIM, through its
  * filter, bits, rate and comp, then its level, pan, send and own output as the slices would be:
  *   OFF    the channel plays its slices
  *   THRU   the input plays all the time (the channel's hits play nothing)
  *   GATED  the input opens on the channel's hits (HIT, ROLL and its ratchets, ALT, ghosts, fills, MIDI notes),
  *          each opening as long as the slice the hit would have played (its LENGTH, PITCH and FIT, cut by GATE)
- *          and shaped by ATTACK and RELEASE as a slice is; ALT's REV opens forwards, STOP closes it */
-enum { IN_OFF, IN_THRU, IN_GATED, NINMODE };
+ *          and shaped by ATTACK and RELEASE as a slice is; ALT's REV opens forwards, STOP closes it
+ *   CHOP   the channel's hits play the last bar of the input as 16 slices, one a 16th: SLICE, MODE and RANGE
+ *          pick which (GRID: the hit's own step, so a full HIT cell plays the bar before straight), with PITCH,
+ *          REV, ROLL, LENGTH, GATE, ATTACK and RELEASE as on a break (FIT: none, it is at the tempo). The input
+ *          is lined up by its latency (engine_set_input_latency), so a 16th holds what was played on it
+ *   DUCK   the slices play, and the input plays all the time, dipping under them (as deep as the hit is loud,
+ *          for as long and in the shape the slice has: LENGTH, GATE, ATTACK, RELEASE) */
+enum { IN_OFF, IN_THRU, IN_GATED, IN_CHOP, IN_DUCK, NINMODE };
 const char *in_mode_name(int m);
 
 /* the MIDI clock: AUTO sends it and follows one that comes in, SEND always
@@ -197,6 +209,7 @@ typedef struct {
     volatile float meter[NV + 1];
     volatile float gr[NV + 1];  /* compressor gain reduction in dB (bass slot unused, last = glue) */
     volatile float cutoff_norm;
+    volatile float in_meter[NBRK]; /* each break channel's input peak after its TRIM, the last block */
 } Live;
 
 extern Song song;
@@ -218,8 +231,15 @@ int nsweep(void);
 
 void engine_init(int sample_rate);
 /* the live input for the next engine_render / engine_render_mc: stereo floats, as many frames as it renders,
- * or NULL for none (silence). Taken by that one block only; the audio lock held */
+ * or NULL for none (silence). Taken by that one block only; the audio lock held. engine_input gives every break
+ * channel the same; engine_input_mc each its own (in[v], NULL for none; in NULL: none at all) */
 void engine_input(const float *in);
+void engine_input_mc(const float *const *in);
+/* how late the input comes in against the heard sound, in frames (the sampler's figure): CHOP lines it up */
+void engine_set_input_latency(int frames);
+/* break channel v in the last block rendered, after its own processing (filter, bits, rate, comp) and before
+ * its level, mute and solo: mono floats, as many as the block had (the sampler's SRC_CHAN). Audio thread */
+const float *engine_chan_out(int v);
 void engine_render(int16_t *out, int frames);
 /* engine_render, and each source on its own (a multichannel interface's outputs: src/route.h): stems, if not
  * NULL, gets STEM_W floats a frame, for each source v (breaks 0-3, the bass 4) at 3v its sound in mono, at 3v + 1

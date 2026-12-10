@@ -204,7 +204,11 @@ static void bio_latency(void)
         aclock_set_latency(lat);
     midi_set_latency((float)lat / rate);
     /* the input: the round trip (what was heard comes back in that much later), and a trim by ear */
-    sampler_set_latency(lat + env_int("CS_REC_OFFSET", 0) * rate / 1000);
+    int in_lat = lat + env_int("CS_REC_OFFSET", 0) * rate / 1000;
+    sampler_set_latency(in_lat);
+    lock();
+    engine_set_input_latency(in_lat); /* IN's CHOP lines its bar up the same way */
+    unlock();
     perf_log("AUDIO", "latency %.1f ms (%s): the clock out and the sampler's input lined up by it", ms,
              st.duplex ? "measured, DUPLEX" : "the buffers");
 }
