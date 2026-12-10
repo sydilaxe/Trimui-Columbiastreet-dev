@@ -17,8 +17,17 @@ export LD_LIBRARY_PATH="/usr/lib:$LD_LIBRARY_PATH"
 #   CS_BUFFER=256      the audio buffer, if you hear crackle (brickio: AUTO, kept for each interface in audio.txt)
 #   Audio mode and the newer USB audio driver are on by default (the log: "audio mode:", "driver:", and
 #   LATENCY / ISSUE / SUMMARY lines for the latency and any dropouts):
-#   CS_TUNE=0          no audio mode (full CPU speed, other interrupts off the audio cores; Wi-Fi stays on for the
-#                      Wi-Fi sync: CS_WIFI=0 turns it off too; all put back on exit)
+#   CS_TUNE=0          no audio mode (full CPU speed, other interrupts off the audio cores; all put back on exit)
+#   CS_WIFI=1          Wi-Fi (and the Wi-Fi sync) kept on with a USB audio interface too. By default it stays on with
+#                      the speaker and headphones and goes off while a USB interface is connected (once the update
+#                      check is done); CS_WIFI=0 has it off from the start. (Wi-Fi is only turned off in audio mode)
+#   Multichannel outputs (breaks 1-4 and the bass each on its own channel, the sampler's input pair): the audio
+#                      pop-up's COLUMBIA STREET'S OUTPUTS rows (hold MENU), kept in routing.txt. Off by default: the
+#                      mix on OUT CH, as before
+#   In audio.txt (the pop-up writes it; vendor:product as the log's "AUDIO" lines show it):
+#     clock@<vendor:product>=internal|adat   the clock of an interface that has more than one (the MCHStreamer
+#                      ADAT): its own, or its ADAT input's. The pop-up's CLOCK row; CLOCK ... NOT LOCKED on screen
+#                      when the ADAT side has no clock
 #   CS_DRIVER=builtin  the Brick's own 4.9 USB audio driver, not Linux 5.15's (snd-usb-audio-bk.ko). A run with the
 #                      newer one that doesn't end cleanly writes driver-off.txt and turns it off: delete that file
 #                      to try it again

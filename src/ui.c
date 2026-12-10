@@ -1009,7 +1009,10 @@ static void song_action(int b, int repeats)
         if ((b == BTN_X || b == BTN_Y || b == BTN_A) && !repeats) {
             song.sync_mode = wrap(song.sync_mode + (b == BTN_Y ? -1 : 1), NSYNCMODE);
             engine_set_rate(1.0);
-            say("WIFI SYNC  %s", sync_mode_names[song.sync_mode]);
+            if (wifi_sync_held() && song.sync_mode != SYNC_OFF)
+                say("WIFI SYNC  %s: OFF WITH USB AUDIO", sync_mode_names[song.sync_mode]);
+            else
+                say("WIFI SYNC  %s", sync_mode_names[song.sync_mode]);
         }
         return;
     }
@@ -1847,6 +1850,8 @@ static void draw_song(void)
             const SyncStatus *ss = sync_status();
             if (song.sync_mode == SYNC_OFF)
                 snprintf(val, sizeof val, "OFF");
+            else if (wifi_sync_held())
+                snprintf(val, sizeof val, "%s  OFF: USB AUDIO", sync_mode_names[song.sync_mode]);
             else if (ss->following)
                 snprintf(val, sizeof val, "%s  FOLLOWING %+.0fMS", sync_mode_names[song.sync_mode], ss->offset_ms);
             else if (ss->leading && ss->peers)

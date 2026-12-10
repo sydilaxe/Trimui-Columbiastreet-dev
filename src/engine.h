@@ -13,7 +13,7 @@
 /* the app offers any release newer than this. Release builds set it from the tag
  * (make VERSION=x.y.z, which CI does); this is the version of a plain build. */
 #ifndef CS_VERSION
-#define CS_VERSION "0.6.0"
+#define CS_VERSION "0.7.0"
 #endif
 
 #define NV 5    /* channels */
@@ -191,6 +191,14 @@ int nsweep(void);
 
 void engine_init(int sample_rate);
 void engine_render(int16_t *out, int frames);
+/* engine_render, and each source on its own (a multichannel interface's outputs: src/route.h): stems, if not
+ * NULL, gets STEM_W floats a frame, for each source v (breaks 0-3, the bass 4) at 3v its sound in mono, at 3v + 1
+ * and 3v + 2 panned to a pair (the centre as loud as the mono). A stem is the channel after its own processing,
+ * level, mute and solo, at the mix's headroom, before the bus (reverb, glue, sweep, punch-ins, drive, master).
+ * leave: bit v takes source v out of the mix (and its reverb send). engine_render(out, n) is
+ * engine_render_mc(out, NULL, 0, n), sample for sample */
+#define STEM_W (3 * NV)
+void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames);
 void engine_audition(int v);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */

@@ -28,8 +28,8 @@ BIO_CLOCK := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(B
              $(BIO)/blinkauto.c $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/aring.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO)/uapanel.c
 BIOH   := $(wildcard $(BIO)/*.h)
-SRC    := src/engine.c src/breaks.c src/ui.c src/gfx.c src/sampler.c
-HDR    := src/engine.h src/breaks.h src/ui.h src/gfx.h src/sampler.h src/font_data.h src/update.h $(BIOH)
+SRC    := src/engine.c src/breaks.c src/ui.c src/gfx.c src/sampler.c src/route.c
+HDR    := src/engine.h src/breaks.h src/ui.h src/gfx.h src/sampler.h src/route.h src/font_data.h src/update.h $(BIOH)
 NET    := src/net.c src/update.c # the self-updater, on the device and in build/cs_update
 PLAT   := src/midi.c src/leds.c src/main_trimui.c $(BIO_CLOCK) $(BIO_AUDIO)
 PLATH  := src/midi.h src/net.h src/leds.h
@@ -135,7 +135,8 @@ build/ColumbiaStreet-mustardos-%.muxapp: build/%/columbia $(APP)/VERSION $(APP)/
 	cp -r $(APP)/. "build/mux-$*/$(MUX_APP)/"
 	cp -r $(MUX)/. "build/mux-$*/$(MUX_APP)/"
 	rm -f "build/mux-$*/$(MUX_APP)/"*.sav* "build/mux-$*/$(MUX_APP)/log.txt" "build/mux-$*/$(MUX_APP)/leds_saved.txt" \
-		"build/mux-$*/$(MUX_APP)/sysinfo.txt" "build/mux-$*/$(MUX_APP)/breakset.txt" "build/mux-$*/$(MUX_APP)/audio.txt"
+		"build/mux-$*/$(MUX_APP)/sysinfo.txt" "build/mux-$*/$(MUX_APP)/breakset.txt" "build/mux-$*/$(MUX_APP)/audio.txt" \
+		"build/mux-$*/$(MUX_APP)/routing.txt"
 	rm -rf "build/mux-$*/$(MUX_APP)/rec"
 	cp build/$*/columbia "build/mux-$*/$(MUX_APP)/"
 	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/bk-usb-audio.sh "build/mux-$*/$(MUX_APP)/" # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script

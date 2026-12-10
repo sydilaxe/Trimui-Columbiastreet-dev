@@ -13,6 +13,21 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New: multichannel outputs (brickio 0.7.2)**
+- On an interface with more than two channels (the MCHStreamer ADAT, a MixPre-6 II), MULTICHANNEL in the audio
+  pop-up (hold MENU) puts each channel on an output of its own: 1-2 the mix, 3-6 breaks 1-4, 7 the bass, each mono
+  by default. Each can go to the mix only, a mono channel (3-8) or a pair (3-4, 5-6, 7-8) for a stereo break, and
+  stay in the mix too (the default) or leave it. The sampler records the pair chosen there. Off by default: the
+  sound is exactly as before; a source whose channel the interface hasn't stays in the mix.
+- The pop-up's CLOCK row chooses the MCHStreamer's clock (its own or its ADAT input's), and CLOCK ... NOT LOCKED
+  shows when that clock isn't there.
+- brickio 0.7.2: per-interface buffer defaults for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and the
+  newer USB audio driver fixed ("open: Invalid argument" on high-speed interfaces, and a kernel Oops).
+
+**Change: Wi-Fi sync off with a USB audio interface**
+- While a USB audio interface is connected the Wi-Fi sync is held off and, in audio mode, Wi-Fi is turned off once
+  the update check is done. With the speaker and headphones it stays on as before. `CS_WIFI=1` keeps it on.
+
 **Change: MustardOS only**
 - Columbia Street is now built only for MustardOS, on the Brick (and Brick Hammer) and the Brick Pro. The TrimUI OS
   zips are no longer released; a copy installed from one won't find its update, so install the `.muxapp` instead.
