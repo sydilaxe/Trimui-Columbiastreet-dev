@@ -23,5 +23,6 @@
 #include "sync.h"     /* HI5S, the Wi-Fi sync: tempo, bar phase, transport over UDP */
 #include "uapanel.h"  /* the audio pop-up every app shares: hold MENU; devices, buffer, latency, audio mode, driver */
 #include "namepop.h"  /* the name pop-up: a sample's name on an on-screen keyboard, and the folder it goes in */
+#include "samplefs.h" /* sample files: names, folders and listing, the same in every app */
 #include "tune.h"     /* the audio mode: full speed, interrupts off the audio cores, Wi-Fi off, put back at the end */
 #include "usbaudio.h" /* the audio devices: USB first, direct, real-time, the buffer, the watchdog */

@@ -15,6 +15,7 @@
 #include "link.h"
 #include "midi.h"
 #include "namepop.h"
+#include "samplefs.h"
 #include "sampler.h"
 #include "sync.h"
 #include "update.h"
@@ -722,11 +723,9 @@ static void name_open(void)
         say("DIRT'S BREAKS STAY: SAMPLE ONE TO NAME IT");
         return;
     }
-    /* its name now: the file's, up to its first '_' (or '.') */
-    const char *base = strrchr(path, '/');
-    base = base ? base + 1 : path;
+    /* its name now: the file's, up to its first '_' (or its extension): brickio's samplefs */
     char nm[64];
-    snprintf(nm, sizeof nm, "%.*s", (int)strcspn(base, "_."), base);
+    sfs_split(path, nm, sizeof nm, NULL, 0);
     /* the folders: every set but DIRT; the set it is in at first (a recording in rec/: + NEW FOLDER) */
     const char *fl[MAX_SETS];
     int nf = 0, at = -1;
