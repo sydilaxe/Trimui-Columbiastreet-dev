@@ -352,9 +352,11 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   restarting every two bars). LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
-- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb) and the master (LEVEL, GLUE
-  compressor, DRIVE, VERB time, TONE, and the L2 sweep time). A mutes, B solos; R2 + L1 / R1
+- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN) and the master
+  (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). A mutes, B solos; R2 + L1 / R1
   saves the mutes and solos as mute scene M1 / M2.
+  - **IN** plays the live input through that break channel instead of its slices: **OFF** (the
+    default), **THRU** or **GATED**. See [Live input through a channel](#live-input-through-a-channel).
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), X saves the
   pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
   TEMPO and the Wi-Fi SYNC mode (one row), the output row (OUTPUT, CLOCK ON, PPQN, PULSE), the GROOVE row and the last row,
@@ -576,6 +578,24 @@ is heard, using brickio's figure for the interface open: the buffers, then (DUPL
 own queues as measured once it has run three seconds (`log.txt`'s `AUDIO latency` line). So a
 Brick on a MixPre and another on a bluebox meet at their outputs, not just at their USB ports.
 `CS_SYNC_LATENCY=<frames>` overrides it, for an interface whose converters add more.
+
+### Live input through a channel
+
+A break channel's **IN** row on the MIX page turns it into an effect for the interface's input (the
+sampler's input: the pop-up's IN CH, or SAMPLER IN with MULTICHANNEL on), in time with the pattern, so the
+Brick doubles as an effects unit for a drum machine, a synth or another Brick:
+
+- **THRU**: the input plays all the time through the channel's FILTER, BITS, RATE and COMP, then its LEVEL,
+  PAN, SEND, mute, solo and its own output (MULTICHANNEL), as the slices would. Its hits play nothing.
+- **GATED**: the input opens only on the channel's hits (HIT and ROLL, the ratchets, ALT, ghost notes, the
+  fill and the remix, MIDI notes). Each opening is as long as the slice the hit would have played (its
+  LENGTH, PITCH and FIT), cut by GATE and shaped by ATTACK and RELEASE, so the input sounds chopped like a
+  slice. ALT's REV opens forwards (the input can't be reversed) and STOP closes it.
+
+The input is heard a buffer later than it comes in (the interface's round trip, a few milliseconds); the
+openings fall on the steps as the slices do. With no input (the speaker, or `CS_AUDIO_PATH=sdl`) the
+channel is silent; the screen says so when you turn it on. IN is kept in songs and `columbia.sav` (a song
+from before it has it OFF), not in the pattern slots.
 
 ## Sampling
 

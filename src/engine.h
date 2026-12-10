@@ -132,7 +132,19 @@ typedef struct {
     /* v0.11: half time on when the song was saved (its bpm is still the full
      * tempo); a song switching in brings it back, older songs at full time */
     uint8_t half_time;
+    /* v0.12: the live input through a break channel (IN_*), each channel's own; 0 (OFF) in older songs */
+    uint8_t in_mode[NBRK];
 } Song;
+
+/* the live input (the sampler's, engine_input) through a break channel, in place of its slices, through its
+ * filter, bits, rate and comp, then its level, pan, send and own output as the slices would be:
+ *   OFF    the channel plays its slices
+ *   THRU   the input plays all the time (the channel's hits play nothing)
+ *   GATED  the input opens on the channel's hits (HIT, ROLL and its ratchets, ALT, ghosts, fills, MIDI notes),
+ *          each opening as long as the slice the hit would have played (its LENGTH, PITCH and FIT, cut by GATE)
+ *          and shaped by ATTACK and RELEASE as a slice is; ALT's REV opens forwards, STOP closes it */
+enum { IN_OFF, IN_THRU, IN_GATED, NINMODE };
+const char *in_mode_name(int m);
 
 /* the MIDI clock: AUTO sends it and follows one that comes in, SEND always
  * sends it and ignores one coming in, FOLLOW only follows, OFF neither (notes
@@ -205,6 +217,9 @@ int clk_ppqn_value(int i); /* clk_ppqn index -> pulses per quarter note */
 int nsweep(void);
 
 void engine_init(int sample_rate);
+/* the live input for the next engine_render / engine_render_mc: stereo floats, as many frames as it renders,
+ * or NULL for none (silence). Taken by that one block only; the audio lock held */
+void engine_input(const float *in);
 void engine_render(int16_t *out, int frames);
 /* engine_render, and each source on its own (a multichannel interface's outputs: src/route.h): stems, if not
  * NULL, gets STEM_W floats a frame, for each source v (breaks 0-3, the bass 4) at 3v its sound in mono, at 3v + 1

@@ -88,10 +88,12 @@ static int upd_open, upd_asked; /* the update prompt is up; it has been shown th
 static int scene_on = -1;
 static uint8_t scene_was_mute[NV], scene_was_solo[NV];
 
-/* mix page rows: voices have LEVEL, PAN, SEND; the master column has more */
-enum { MX_LEVEL, MX_PAN, MX_SEND, NMXV };
+/* mix page rows: voices have LEVEL, PAN, SEND, and the break channels INPUT (the live input through the
+ * channel: OFF, THRU, GATE); the master column has more */
+enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, NMXV };
 enum { MM_LEVEL, MM_GLUE, MM_DRIVE, MM_VERB, MM_TONE, MM_SWEEP, NMXM };
-static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND"};
+static int mix_rows(int v) { return v == NV ? NMXM : v < NBRK ? NMXV : MX_INPUT; }
+static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND", "IN"};
 static const char *const mxm_names[NMXM] = {"LEVEL", "GLUE", "DRIVE", "VERB", "TONE", "L2"};
 
 /* song page stops: slots A..J (two rows of five), then TEMPO and SYNC */
@@ -804,20 +806,32 @@ static void mix_adjust(int dir, int repeats)
     case MX_LEVEL: song.vol[mix_v] = clampi(song.vol[mix_v] + st * dir, 0, 100); break;
     case MX_PAN: song.pan[mix_v] = clampi(song.pan[mix_v] + 5 * dir, -100, 100); break;
     case MX_SEND: song.send[mix_v] = clampi(song.send[mix_v] + st * dir, 0, 100); break;
+    case MX_INPUT:
+        if (repeats || mix_v >= NBRK)
+            break;
+        song.in_mode[mix_v] = (uint8_t)wrap(song.in_mode[mix_v] + dir, NINMODE);
+        if (song.in_mode[mix_v] != IN_OFF && !(ui_audio_input && ui_audio_input()))
+            say("%s INPUT %s: PLUG IN A USB INTERFACE", voice_names[mix_v], in_mode_name(song.in_mode[mix_v]));
+        else
+            say("%s INPUT %s", voice_names[mix_v],
+                song.in_mode[mix_v] == IN_THRU   ? "THRU: ALWAYS, THROUGH ITS FX"
+                : song.in_mode[mix_v] == IN_GATED ? "GATED: OPENS ON ITS HITS"
+                                                 : "OFF: ITS SLICES PLAY");
+        break;
     }
 }
 
 static void mix_action(int b, int repeats)
 {
-    int nrows = mix_v == NV ? NMXM : NMXV;
+    int nrows = mix_rows(mix_v);
     switch (b) {
     case BTN_UP: mix_r = wrap(mix_r - 1, nrows); break;
     case BTN_DOWN: mix_r = wrap(mix_r + 1, nrows); break;
     case BTN_LEFT:
     case BTN_RIGHT:
         mix_v = wrap(mix_v + (b == BTN_RIGHT ? 1 : -1), NV + 1);
-        if (mix_v < NV && mix_r >= NMXV)
-            mix_r = NMXV - 1;
+        if (mix_r >= mix_rows(mix_v))
+            mix_r = mix_rows(mix_v) - 1;
         break;
     case BTN_X: mix_adjust(+1, repeats); break;
     case BTN_Y: mix_adjust(-1, repeats); break;
@@ -1832,7 +1846,7 @@ static void draw_mix(void)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "MUTE", C_MUTE, FONT_SMALL);
         else if (solo)
             text_c(x + (cw - 6) / 2, fy + fh + 4, "SOLO", C_SOLO, FONT_SMALL);
-        int nrows = v < NV ? NMXV : NMXM;
+        int nrows = mix_rows(v);
         for (int r = 0; r < nrows; r++) {
             int y = BODY_Y + 226 + r * 26;
             int s = sel && r == mix_r;
@@ -1840,7 +1854,9 @@ static void draw_mix(void)
                 gfx_fill(x + 4, y, cw - 14, 24, C_BG);
             const char *nm = v < NV ? mxv_names[r] : mxm_names[r];
             char val[16];
-            if (v < NV) {
+            if (v < NV && r == MX_INPUT)
+                snprintf(val, sizeof val, "%s", in_mode_name(song.in_mode[v]));
+            else if (v < NV) {
                 int x2 = r == MX_LEVEL ? song.vol[v] : r == MX_PAN ? song.pan[v] : song.send[v];
                 if (r == MX_PAN && song.out_mode == OUT_MONO_CLOCK)
                     x2 = 0; /* mono + clock: every channel from the centre (the pan is kept) */

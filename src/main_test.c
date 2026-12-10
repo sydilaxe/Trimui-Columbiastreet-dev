@@ -571,6 +571,150 @@ static void test_routing(void)
     printf("route engine: the mix %.4f, every source out of it %.5f, their stems %.4f (want 1: %d)\n", rin, rout, rst, left);
 }
 
+/* the live input through break channel 1 (a steady 0.3 in, so open is plain to see on its stem): OFF hears none
+ * of it, THRU all of it, GATE opens on the channel's hits only, on the step, for the slice's length (LENGTH 50%:
+ * half a 16th), and nothing at all without an input */
+static void test_input(const char *out)
+{
+    engine_set_playing(0);
+    for (int i = 0; i < breaks_nsets(); i++) /* the tests before may have left an empty set in */
+        if (!strcmp(breaks_set_name(i), "DIRT") && breaks_set_current() != i)
+            switch_set_wait(i);
+    song_default();
+    solo_channel(0);
+    song.swing = 0, song.breath = 0, song.groove_lock = 0, song.groove_ghost = 0;
+    int amen = 0;
+    for (int i = 0; i < nbanks; i++)
+        if (!strcmp(banks[i].name, "AMEN"))
+            amen = i;
+    int *P = song.pat.param[0];
+    P[B_BANK] = amen, P[B_SLICE] = 0, P[B_MODE] = MODE_FIX, P[B_PITCH] = 0, P[B_FIT] = 1, P[B_LEN] = 50;
+    P[B_TONE] = 0, P[B_BITS] = 24, P[B_RATE] = 0, P[B_COMP] = 0;
+    song_clamp();
+    static float in[2 * 64], st[64 * STEM_W];
+    static int16_t pcm[2 * 64];
+    for (int i = 0; i < 2 * 64; i++)
+        in[i] = 0.3f;
+    int bar = (int)(RATE * 60.0 / song.bpm * 4.0); /* frames */
+    double sps = RATE * 15.0 / song.bpm;
+    /* frames open (stem above 1e-4) in a bar, and how far each opening starts from its step */
+    int open[3] = {0}, onset_err = 0, onsets = 0, nostep = 0;
+    float thru_lvl = 0.f;
+    for (int m = IN_OFF; m < NINMODE; m++) {
+        song.in_mode[0] = (uint8_t)m;
+        Cell *c = &song.pat.cell[0][ROW_HIT];
+        c->on = m != IN_THRU, c->steps = 16, c->hits = 4, c->rot = 0; /* steps 0, 4, 8, 12 */
+        engine_set_playing(1);
+        int was = 0;
+        for (int f = 0; f < bar; f += 64) {
+            engine_input(in);
+            engine_render_mc(pcm, st, 0, 64);
+            for (int i = 0; i < 64; i++) {
+                float x = st[(size_t)i * STEM_W];
+                int on = fabsf(x) > 1e-4f;
+                open[m] += on;
+                if (m == IN_THRU && f > bar / 2)
+                    thru_lvl = x;
+                if (m == IN_GATED && on && !was && f + i < bar - 64) {
+                    int s = (int)((f + i) / sps + 0.5);
+                    int e = abs(f + i - (int)(s * sps + 0.5));
+                    onsets++;
+                    if (e > onset_err)
+                        onset_err = e;
+                    if (s % 4)
+                        nostep++;
+                }
+                was = on;
+            }
+        }
+        engine_set_playing(0);
+        for (int k = 0; k < 20; k++) { /* the tails out before the next */
+            engine_render_mc(pcm, st, 0, 64);
+        }
+    }
+    /* GATE with no input: nothing */
+    engine_set_playing(1);
+    float none = 0.f;
+    for (int f = 0; f < bar; f += 64) {
+        engine_render_mc(pcm, st, 0, 64);
+        for (int i = 0; i < 64; i++)
+            none = fmaxf(none, fabsf(st[(size_t)i * STEM_W]));
+    }
+    engine_set_playing(0);
+    /* the MIX page's INPUT row, under BRK1's SEND: X steps it OFF, THRU, GATE */
+    song.in_mode[0] = IN_OFF;
+    ui_set_page(3); /* MIX */
+    int ui_ok = 1;
+    ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* from MASTER round to BRK1 */
+    int vol0 = song.vol[0], pan0 = song.pan[0], send0 = song.send[0];
+    for (int k = 0; k < 4 && song.in_mode[0] == IN_OFF; k++) { /* down the rows till X changes INPUT */
+        ui_button(BTN_X, 1), ui_button(BTN_X, 0);
+        if (song.in_mode[0] == IN_OFF)
+            song.vol[0] = vol0, song.pan[0] = pan0, song.send[0] = send0, ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0);
+    }
+    ui_ok &= song.in_mode[0] == IN_THRU;
+    ui_button(BTN_X, 1), ui_button(BTN_X, 0);
+    ui_ok &= song.in_mode[0] == IN_GATED;
+    ui_tick(10);
+    ui_draw(fb);
+    char path[512];
+    snprintf(path, sizeof path, "%s/mix_input.ppm", out);
+    write_ppm(path, fb);
+    ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* to BRK2, then on to the bass: no INPUT row there */
+    ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0);
+    ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0);
+    ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0);
+    int bsend = song.send[V_BASS];
+    ui_button(BTN_X, 1), ui_button(BTN_X, 0); /* the bass has no INPUT: its last row, SEND */
+    ui_ok &= song.send[V_BASS] > bsend && song.in_mode[1] == IN_OFF && song.in_mode[2] == IN_OFF && song.in_mode[3] == IN_OFF;
+    /* kept in the song file */
+    snprintf(path, sizeof path, "%s/input.sav", out);
+    int kept = song_save(path);
+    song.in_mode[0] = IN_OFF;
+    kept = kept && song_load(path) && song.in_mode[0] == IN_GATED;
+    song.in_mode[0] = IN_OFF;
+    /* GATED takes the slice's shaping: GATE 1/32 cuts a whole-16th opening to half, ATTACK 50 rises over its
+     * first half (a tenth of the way in quieter than the middle) */
+    P[B_LEN] = 100, P[B_GATE] = GATE_32;
+    song.in_mode[0] = IN_GATED;
+    static float one[8192];
+    int cut = 0, nshape = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1)
+            P[B_GATE] = GATE_OFF, P[B_ATK] = 50;
+        engine_set_playing(1);
+        int got = 0;
+        for (int f = 0; f < bar; f += 64) {
+            engine_input(in);
+            engine_render_mc(pcm, st, 0, 64);
+            for (int i = 0; i < 64; i++) {
+                float x = st[(size_t)i * STEM_W];
+                cut += pass == 0 && fabsf(x) > 1e-4f;
+                if (pass == 1 && f + i < (int)sps && f + i < 8192)
+                    one[got++] = x;
+            }
+        }
+        engine_set_playing(0);
+        for (int k = 0; k < 20; k++)
+            engine_render_mc(pcm, st, 0, 64);
+        nshape = got;
+    }
+    P[B_ATK] = 0;
+    double cut_frac = (double)cut / bar;
+    int rises = nshape > 100 && one[nshape / 10] > 0.f && one[nshape / 10] < 0.5f * one[nshape / 2];
+    song.in_mode[0] = IN_OFF;
+    double gate_frac = (double)open[IN_GATED] / bar;
+    /* the stem at the mix's headroom (0.7), full volume: 0.3 * 0.7 */
+    int ok = open[IN_OFF] > 0 && open[IN_THRU] >= bar - 64 && fabsf(thru_lvl - 0.21f) < 0.002f && onsets == 4 &&
+             nostep == 0 && onset_err <= 64 && gate_frac > 0.10 && gate_frac < 0.15 && none == 0.f && ui_ok && kept &&
+             cut_frac > 0.10 && cut_frac < 0.15 && rises;
+    printf("input: OFF plays its slices (%d frames sound, none of them the input), THRU open %.3f at %.4f (want 0.2100), "
+           "GATED %d openings on HIT steps only %d, %d frames off the step at most, open %.3f of the bar (want about "
+           "0.125), silent with no input %d, GATE 1/32 open %.3f (want about 0.125), ATTACK rises %d, the MIX page's INPUT row %d, kept in the song %d (want 1: %d)\n",
+           open[IN_OFF], (double)open[IN_THRU] / bar, thru_lvl, onsets, nostep == 0, onset_err, gate_frac, none == 0.f,
+           cut_frac, rises, ui_ok, kept, ok);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -3021,6 +3165,7 @@ int main(int argc, char **argv)
         engine_set_playing(0);
     }
     test_routing();
+    test_input(out);
     breaks_free();
     return 0;
 }
