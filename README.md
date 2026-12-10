@@ -209,7 +209,7 @@ Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with m
 
 | Row | Does |
 | --- | --- |
-| MULTICHANNEL | A one-press preset; left / right step through them: OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. MIX ONLY: 1-2 the mix, every source in it. STEMS + MIX: breaks 1-4 on 3-6 and the bass on 7, each in the mix too. STEMS ONLY: the same, out of the mix. CUSTOM when the rows below match none. A shows the rows below, or hides them again |
+| MULTICHANNEL | A one-press preset; left / right step through them: OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. MIX ONLY: 1-2 the mix, every source in it. STEMS + MIX: breaks 1-4 on 3-6 and the bass on 7, each in the mix too. STEMS ONLY: the same, out of the mix. The presets leave REVERB as its own row has it. CUSTOM when the rows below match none. A shows the rows below, or hides them again |
 | BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
 | REVERB | Where the reverb's return goes, as the rows above: MIX ONLY (the default), a mono channel (its two sides summed) or a pair. OUT 7-8 rebuilds the whole sound from the outputs (move the bass off 7 first) |
 | SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
