@@ -223,7 +223,9 @@ kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in
 
 One press for a fill into the next bar: R3 (the right stick's click) on the Brick Pro, L2 tapped on
 its own on the Brick. It starts on the next 16th, wherever in the bar you press it, and ends at
-the bar line by itself.
+the bar line by itself. The SONG page's FILL row sets how long it is (HALF, BAR or 2BARS) and its
+STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one); the
+steps under the header light yellow, blue or red for each.
 
 It's a drummer's fill rather than a roll: the pattern's own kick and snare (the channels playing
 them, BRK1 and BRK2 by default) leave the groove and play one of eight shapes, a different one each time and never the same twice
@@ -295,9 +297,15 @@ not now. The sequencer keeps playing, and the rest of the buttons wait until it 
 
 The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's keys.
 
-- **PATTERN**: a 5 × 3 grid of cells, one row per channel. The d-pad picks a cell. A turns it
+- **PATTERN**: a 5 × 4 grid of cells, one row per channel. The d-pad picks a cell. A turns it
   on or off, X / Y add or remove hits. Hold B and press up / down to change the length (1-32
   steps), or left / right to rotate. A tap of B rolls a random Euclidean rhythm.
+  - **PROB**: B + X / Y on a HIT, ROLL or ALT cell sets the chance its hits play, 100% down to 5% in
+    steps of 5 (shown in yellow in the cell's corner, the bars dimmed): a beat that changes a little
+    every bar.
+  - **ACC**, the fourth column: the accents, a Euclidean cell of its own (E(4,16) the first time A turns
+    it on). Its hits play at full level, the others softer by its **DEPTH** (B + X / Y, 40% to start),
+    the bass too. Off, everything plays at full level as before.
 - **CHOP**: one break channel at a time (left / right). The waveform shows the bank's slices,
   the ones this channel can pick, and the slice playing; the line under it the set and the
   break. Up / down picks a parameter, X / Y change it, A plays the slice, B mutes the channel.
@@ -366,7 +374,10 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB
     and 8:1, 2 ms attack), with make-up gain. The bar under it shows the gain reduction.
 - **BASS**: WAVE, ROOT, OCTAVE and a RIFF (a short note pattern; each hit plays the next note,
-  restarting every two bars). LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
+  restarting every two bars): one of the presets, or **USER**, your own. Up from the first row is
+  the riff's notes: left / right picks one, X / Y move it a semitone (below the lowest, two octaves
+  down, a rest: --), B + X / Y an octave, A plays it, R2 + Y takes it out; on **+** after them, A adds
+  one (up to eight). Editing a preset copies it into USER first, so you start from it. LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
 - **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN and TRIM) and the master
@@ -377,8 +388,19 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     is the level after the trim (red at full scale). See [Live input through a channel](#live-input-through-a-channel).
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), X saves the
   pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
-  TEMPO and the Wi-Fi SYNC mode (one row), the output row (OUTPUT, CLOCK ON, PPQN, PULSE), the GROOVE row and the last row,
+  CHAIN, the FILL row, TEMPO and the Wi-Fi SYNC mode (one row), the GROOVE row and the last row,
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
+  - **CHAIN** plays the slots as a song: each entry a slot for 1-16 bars, then the next, round
+    again. A on CHAIN turns it on or off. On an entry X / Y pick the slot, B + X / Y the bars, A
+    jumps to it at the next bar line, R2 + Y takes it out; A on **+** adds one. Loading a slot by
+    hand lets the chain go. It is saved with the song.
+  - **FILL** is how long the fill is: HALF (the bar's second half), BAR (as before) or 2BARS (a lead-in
+    bar, then the fill). **STYLE** is what it plays: DRUMMER (the kick and snare's fill, as before),
+    CHOPS (the other breaks cut up: reversed, an octave up or down, stuttered, then every 16th climbing
+    into the one) or DROP (the breaks drop out to the one, the bass plays on).
+  - **MIDI**: A opens the **MIDI pop-up**, the settings you set once for your gear: NOTES OUT (see
+    [USB](#usb-midi-clock-and-audio)) and the clock out (OUTPUT, CLOCK ON, PPQN, PULSE: see
+    [clock out](#clock-out-mono--clock)). Up / down picks one, X / Y change it, A or B closes it.
   - **GROOVE** is the groove kept with the pattern (see [the groove](#the-groove)): LOCK (B toward the
     breakbeats, C the clave), GHOSTS (> after the hits, < before, how many), SWING (50% straight to
     75%) and BREATH (the beat's dynamics and lean). X / Y change one, faster held; A turns it off.
@@ -536,7 +558,13 @@ on a hub.
 - **Both ways:** following a clock on AUTO, Columbia Street passes it on to its other MIDI ports and
   to the Bricks following it, timed to its own sound as heard (never back to the port it comes
   from): a chain of gear lines up with what each one plays. `CS_MIDI_RELAY=0` doesn't pass it on.
-- **MIDI notes:** channels 1-4 play breaks 1-4's slices (note 36, C1, is the first slice, each note
+- **MIDI notes out** (the MIDI pop-up's NOTES OUT, on the SONG page's MIDI; OFF by default): **CH 1-5**
+  sends each break's hits on channels 1-4 (the slice as the note, 36 the first) and the bass's notes on
+  5, held as long as they sound; **GM DRUMS** sends the breaks as a drum kit on channel 10 (kick 36,
+  snare 38, hats 42, by what the slice sounds like), the bass still on 5. Accents set the velocity.
+  The notes are timed to the sound as heard, like the clock, and every note is let go at STOP. OFF
+  sends none.
+- **MIDI notes in:** channels 1-4 play breaks 1-4's slices (note 36, C1, is the first slice, each note
   up the next), channel 5 plays the bass at the key's pitch, held while the key is down.
 - **Settings by MIDI CC:** the important channel, mixer, pattern and play settings each have a CC,
   on any channel: CC 2 chooses the channel, 14-26 its params, 27-31 its level, pan, send, mute and
@@ -702,7 +730,7 @@ should already line up; if one sounds early or late against another, `CS_SYNC_LA
 
 ## Clock out (mono + clock)
 
-As on HI5, the SONG page's **OUTPUT** switches between STEREO and **MONO+CLK**: the sound in mono
+As on HI5, **OUTPUT** (in the MIDI pop-up: A on the SONG page's MIDI) switches between STEREO and **MONO+CLK**: the sound in mono
 on one side of the headphone jack and clock pulses on the other, for a Pocket Operator, Volca or
 other gear with a sync input (split it with a stereo-to-two-mono cable). **CLOCK ON** picks the
 side (RIGHT by default), **PPQN** the pulses per quarter note (1, 2, 4, 8, 16, 24 or 32: 2 for
@@ -762,7 +790,9 @@ SHA-256) into `third_party/mbedtls/` (not committed) and links in statically.
 | --- | --- |
 | `src/engine.c` | Sequencer, slice playback, channel effects, bass voices, bus, save / load |
 | `src/breaks.c` | WAV loading, sets of breaks and switching them, onset slicing, bass pitch detection |
-| `src/ui.c` | Pages, input, drawing |
+| `src/ui.c` | What the pages share: the buttons, the header and footer, the groove, the fill, the mute scenes (`src/ui_int.h`) |
+| `src/ui_pattern.c`, `ui_chop.c`, `ui_bass.c`, `ui_mix.c`, `ui_song.c` | Each page: its buttons, its drawing and its footer |
+| `src/ui_midi.c` | The MIDI CCs and their chart |
 | `src/gfx.c`, `src/font_data.h` | Framebuffer drawing and the font |
 | `src/sampler.c` | The sampler: one for each break channel, records its input pair, the output or the link in time, cut and swapped in live |
 | `src/update.c`, `src/net.c` | Self-update: GitHub's latest release, the download and unzip; HTTPS |

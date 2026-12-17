@@ -68,5 +68,9 @@ void midi_reset(void);
  * while the clock goes out; 0 when not) */
 int midi_link_pos(uint8_t *out, int max, double heard, double bpm, int playing);
 int midi_link_step(uint64_t now_us, uint8_t *out, int max);
+/* the hits out as notes (song.notes_out, engine_take_note_out): the 3-byte messages due by heard (the
+ * position heard, in 16ths), in time order; the rest wait. A thread of midi_io_start's calls it every
+ * millisecond with the audio clock's position and sends them to every port; the tests by hand */
+int midi_notes_step(double heard, uint8_t *out, int max);
 /* the clock out, stepped by hand: returns the bytes it would send now */
 int midi_clock_step(uint64_t now_us, uint8_t *out, int max);

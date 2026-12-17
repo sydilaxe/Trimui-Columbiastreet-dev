@@ -8,11 +8,11 @@ they are plugged in. Everything below works from any page.
 
 | Function | Transmitted | Recognized | Remarks |
 |---|---|---|---|
-| Basic channel | none | 1-5 notes, 1-16 the rest | Notes: channels 1-4 play breaks 1-4, channel 5 the bass. CCs and clock are heard on any channel. |
+| Basic channel | 1-5, or 10 and 5 | 1-5 notes, 1-16 the rest | Notes: channels 1-4 play breaks 1-4, channel 5 the bass. CCs and clock are heard on any channel. Out (NOTES OUT in the SONG page's MIDI pop-up, OFF by default): CH 1-5 the same channels; GM DRUMS the breaks on 10, the bass on 5. |
 | Mode | none | Omni off for notes, omni on for the rest | |
-| Note number | none | 0-127 | Channels 1-4: note 36 (C1) plays the break's first slice, each note up the next, round again past the last. Channel 5: the bass at the key's pitch, held while the key is. |
-| Velocity: note on | none | yes | Channels 1-4: how loud the slice plays. |
-| Velocity: note off | none | no | |
+| Note number | 36-127 when NOTES OUT is on | 0-127 | Channels 1-4: note 36 (C1) plays the break's first slice, each note up the next, round again past the last. Channel 5: the bass at the key's pitch, held while the key is. Out: the same (CH 1-5), or on GM DRUMS kick 36, snare 38, hats 42 by what the slice sounds like; the bass held as long as it sounds. |
+| Velocity: note on | yes | yes | Channels 1-4: how loud the slice plays. Out: 127, an accent's depth softer off the accents. |
+| Velocity: note off | 64 | no | Out: every note is let go, at the latest at STOP. |
 | Aftertouch | none | no | |
 | Pitch bend | none | no | |
 | Control change | none | yes | The settings in the CC table below. |

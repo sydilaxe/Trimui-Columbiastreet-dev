@@ -8,16 +8,19 @@
 #include "engine.h"
 #include "ui.h"
 
+#include "../lib/brickio/aclock.h"
 #include "../lib/brickio/blinkauto.h"
 #include "../lib/brickio/link.h"
 #include "../lib/brickio/linkpos.h"
 #include "../lib/brickio/mclockio.h"
 #include "../lib/brickio/midi.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ------------------------------------------------------------ settings */
 
@@ -234,6 +237,72 @@ int midi_clock_step(uint64_t t, uint8_t *out, int max)
 
 int midi_link_step(uint64_t t, uint8_t *out, int max) { return mclock_link_step(t, out, max); }
 
+/* ------------------------------------------------------------ notes out
+ * The engine's hits as notes (song.notes_out), each sent as its position is heard (the audio clock), so they
+ * land with the sound as the clock out does; kept in time order until then. Ons and offs are 3-byte messages */
+#define NPEND 256
+static NoteOut pend[NPEND];
+static int npend;
+
+int midi_notes_step(double heard, uint8_t *out, int max)
+{
+    NoteOut ev;
+    while (engine_take_note_out(&ev)) {
+        if (npend == NPEND) { /* (nothing heard for a long while) the oldest goes */
+            memmove(pend, pend + 1, sizeof pend[0] * (NPEND - 1));
+            npend--;
+        }
+        int k = npend;
+        while (k > 0 && pend[k - 1].pos > ev.pos) /* after the ones at the same time: an off before the next on */
+            k--;
+        memmove(pend + k + 1, pend + k, sizeof pend[0] * (size_t)(npend - k));
+        pend[k] = ev;
+        npend++;
+    }
+    /* the position went back (a new start, a jump): what is waiting goes now */
+    int flush = npend && heard < pend[0].pos - 64.0;
+    int n = 0, k = 0;
+    for (; k < npend && (flush || pend[k].pos <= heard) && n + 3 <= max; k++) {
+        const NoteOut *e = &pend[k];
+        out[n++] = e->vel ? e->status : (uint8_t)(0x80 | (e->status & 15));
+        out[n++] = e->note & 127;
+        out[n++] = e->vel ? e->vel & 127 : 64;
+    }
+    memmove(pend, pend + k, sizeof pend[0] * (size_t)(npend - k));
+    npend -= k;
+    return n;
+}
+
+static volatile int notes_run;
+static pthread_t notes_th;
+
+static uint64_t mono_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000;
+}
+
+/* every millisecond, at real-time priority below the clock's: the notes heard by now go out */
+static void *notes_loop(void *arg)
+{
+    (void)arg;
+    struct sched_param sp = {.sched_priority = 38};
+    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp); /* refused: as other threads */
+    while (notes_run) {
+        double heard;
+        if (!aclock_position(mono_us(), &heard))
+            heard = 1e18; /* no sound running: at once */
+        uint8_t out[96];
+        int n = midi_notes_step(heard, out, sizeof out);
+        for (int i = 0; i + 3 <= n; i += 3)
+            midi_send(out + i, 3);
+        struct timespec d = {0, 1000000};
+        while (nanosleep(&d, &d) == -1 && errno == EINTR) {}
+    }
+    return NULL;
+}
+
 /* ------------------------------------------------------------- running */
 
 static int running, link_on, link_audio;
@@ -270,6 +339,9 @@ void midi_io_start(void)
     else
         link_audio = 0;
     mcio_start();
+    notes_run = 1;
+    if (pthread_create(&notes_th, NULL, notes_loop, NULL) != 0)
+        notes_run = 0;
     running = 1;
 }
 
@@ -278,6 +350,15 @@ void midi_io_stop(void)
     if (!running)
         return;
     running = 0;
+    if (notes_run) { /* the notes held out let go */
+        notes_run = 0;
+        pthread_join(notes_th, NULL);
+        uint8_t out[96];
+        int n;
+        while ((n = midi_notes_step(1e18, out, sizeof out)) > 0)
+            for (int i = 0; i + 3 <= n; i += 3)
+                midi_send(out + i, 3);
+    }
     mcio_stop(); /* STOP out if the clock was going */
     if (link_audio)
         bla_stop();

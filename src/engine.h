@@ -27,6 +27,11 @@
 #define NSLOT_V4 8 /* A..H, where they were saved up to v0.4; I and J come after */
 #define NSONG 16 /* song files 1..16 in songs/ */
 #define NFXSLOT 4
+#define NCHAIN 16  /* the chain: up to 16 slots played in turn, each for so many bars */
+#define RIFF_MAX 8 /* notes in the bass's own riff (USER) */
+#define RIFF_REST (-128) /* a rest in the USER riff: that hit plays no note */
+#define RIFF_LO (-24)
+#define RIFF_HI 24
 
 enum { ROW_HIT, ROW_ROLL, ROW_ALT };
 enum { TRIG_HIT = 1, TRIG_ROLL = 2, TRIG_ALT = 4 };
@@ -84,7 +89,27 @@ typedef struct {
     Cell cell[NV][NROW];
     int param[NV][NP];
     uint8_t mute[NV];
+    /* v0.13 (song files "CST3"), all 0 in older songs, which is off:
+     *   acc        each channel's ACC cell: hits on its steps play full, the others acc_depth % softer
+     *              (off, or no hits: every hit as before)
+     *   skip       the chance (in %) a hit of each cell is left out, 0 always plays (the PATTERN page's PROB
+     *              shows 100 - skip)
+     *   riff       the bass's own riff (RIFF USER): riff_n notes in semitones from the root, RIFF_LO..RIFF_HI,
+     *              or RIFF_REST; riff_n 0 plays the root */
+    Cell acc[NV];
+    uint8_t skip[NV][NROW];
+    uint8_t acc_depth[NV];
+    int8_t riff[RIFF_MAX];
+    uint8_t riff_n;
 } Pattern;
+#define ACC_DEPTH_DEF 40 /* the ACC cell's depth when it is first switched on */
+
+/* a pattern as saved in v0.12 (song files "CST2"): this layout up to acc */
+typedef struct {
+    Cell cell[NV][NROW];
+    int param[NV][NP];
+    uint8_t mute[NV];
+} PatternV12;
 
 /* a pattern as saved up to v0.11 (song files "CST1"), which song_load brings up to date */
 typedef struct {
@@ -138,6 +163,18 @@ typedef struct {
     uint8_t in_mode[NBRK];
     int8_t in_trim[NBRK];
     uint8_t slot_in[NSLOT][NBRK];
+    /* v0.13: the chain, the fill's length and style, and the MIDI notes out; 0 in older songs, which is
+     * none, the fill as before (to the bar line, the drummer's) and no notes out.
+     *   chain_on    the chain plays (while the sequencer does): chain_slot[k] for chain_bars[k] bars (1..16),
+     *               k = 0 .. chain_n - 1 and round again, each switching in at a bar line (live.chain_pos)
+     *   fill_len    FILL_* : how long the one-touch fill is
+     *   fill_style  FST_* : what it plays
+     *   notes_out   NOTES_*: the hits out as MIDI notes, the device's own setting (kept when a song loads,
+     *               as the MIDI clock's is) */
+    uint8_t chain_on, chain_n;
+    uint8_t chain_slot[NCHAIN], chain_bars[NCHAIN];
+    uint8_t fill_len, fill_style;
+    uint8_t notes_out;
 } Song;
 #define IN_TRIM_MIN -24
 #define IN_TRIM_MAX 12
@@ -162,6 +199,23 @@ const char *in_mode_name(int m);
  * sends it and ignores one coming in, FOLLOW only follows, OFF neither (notes
  * and CCs still come in). AUTO is 0, what older songs have */
 enum { MIDI_AUTO, MIDI_SEND, MIDI_FOLLOW, MIDI_OFF, NMIDIMODE };
+
+/* the one-touch fill's length (always ending on a bar line): to the bar line from the next 16th (as before),
+ * the second half of the bar, or the rest of this bar and the next; and its style: the drummer's fill on the
+ * kick and snare, CHOPS (the other break channels' hits cut up: reversed, an octave up, stuttered), or DROP
+ * (every break channel out until the bar line, the bass on: the beat slams back in on the one) */
+enum { FILL_BAR, FILL_HALF, FILL_2BARS, NFILL_LEN };
+enum { FST_DRUM, FST_CHOPS, FST_DROP, NFILL_STYLE };
+const char *fill_len_name(int i);
+const char *fill_style_name(int i);
+/* the hits out as MIDI notes (engine_take_note_out), to every MIDI port:
+ *   OFF     none (the default)
+ *   CH 1-5  as Columbia Street takes them in: channels 1-4 the break channels, note 36 + the slice played,
+ *           channel 5 the bass at its pitch, held for its LENGTH; so another Columbia Street plays the same
+ *   GM      the breaks as a General MIDI drum kit on channel 10 (by the slice's kind: kick 36, snare 38, the
+ *           rest a closed hat 42), the bass on channel 5 as above */
+enum { NOTES_OFF, NOTES_CH, NOTES_GM, NNOTES };
+const char *notes_out_name(int i);
 
 /* when a queued slot or song switches in */
 enum { SW_BEAT, SW_HALF, SW_BAR, SW_2BARS, SW_4BARS, NSWITCH };
@@ -194,11 +248,14 @@ typedef struct {
      * snare and its kick (the same one when no other plays a kick), and
      * which of the fill shapes it plays */
     int fill_from, fill_to, fill_snare, fill_kick, fill_shape;
+    int fill_style; /* FST_*: what this fill plays (song.fill_style when it was armed) */
     /* the one-touch remix, the same way: steps remix_from .. remix_to - 1,
      * remix_to 0 when there's none; the channel it plays on (its snare), the
      * step of its one roll (-1 none), its seed, and the flams and ghost
      * notes it has played so far */
     int remix_from, remix_to, remix_snare, remix_roll, remix_seed, remix_flams, remix_ghosts;
+    /* the chain: the entry playing (-1 until the next bar line starts it from the top), the bars it has left */
+    int chain_pos, chain_left;
     volatile uint32_t songs_loaded; /* counts the songs switched in */
     int cur_slot;          /* slot last loaded or saved, or -1 */
     volatile int step;
@@ -224,7 +281,8 @@ void param_format(int v, int p, char *buf, int n);
 void param_set(int v, int p, int x); /* clamps */
 const char *riff_name(int i);
 int riff_len(int i);
-int riff_note(int i, int k);
+int riff_note(int i, int k); /* RIFF_REST for a rest (the USER riff) */
+int riff_user(void);          /* the index of RIFF USER, after the presets */
 const char *sweep_rate_name(int i);
 int clk_ppqn_value(int i); /* clk_ppqn index -> pulses per quarter note */
 int nsweep(void);
@@ -255,6 +313,7 @@ void engine_render(int16_t *out, int frames);
 #define STEM_W (3 * NSTEM)
 void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames);
 void engine_audition(int v);
+void engine_audition_note(int note); /* the bass at a MIDI note, as engine_audition plays it */
 /* how a plain hit of slice on break channel v plays, for the CHOP page's picture:
  * the bank samples it runs over (after LENGTH and GATE), and its ATTACK and
  * RELEASE as fractions of that (0..1 together) */
@@ -262,6 +321,13 @@ double brk_shape(int v, int slice, float *atk, float *rel);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
+/* the hits as MIDI notes (song.notes_out): status, note, velocity (0 a note off), at pos, the engine's
+ * position in 16ths as engine_position has it (to be sent when that is heard). One reader; 0 when none */
+typedef struct {
+    double pos;
+    uint8_t status, note, vel;
+} NoteOut;
+int engine_take_note_out(NoteOut *ev);
 void engine_set_playing(int on);
 /* the one-touch fill, from the next 16th to the end of the bar (on its last
  * 16th, the whole next bar). A drummer's fill on the pattern's own kick and
@@ -275,6 +341,8 @@ int engine_fill(void);
  * short roll into the bar line, different each time. 1 armed, -1 called
  * off, 0 stopped. Under the lock. */
 int engine_remix(void);
+/* the chain from entry k at the next bar line (k -1: from the top), switching it on. Under the lock */
+void chain_jump(int k);
 /* fill shape i over the bar's 16ths (16 characters): K kick,
  * S snare, g ghost snare, f flammed snare, r a 32nd pair on the snare, . rest */
 const char *engine_fill_shape(int i);
@@ -306,8 +374,10 @@ void engine_banks_changed(void);
 void engine_bank_replaced(int i);
 int song_save(const char *path);
 int song_load(const char *path);
-/* a song saved up to v0.11 (n bytes) into s; the size it has now (for the tests) */
-size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s);
+/* a song saved by an older version (n bytes of it) into s in this layout, its patterns widened: from "CST1"
+ * (up to v0.11, PatternV11, from 1) or "CST2" (v0.12, PatternV12, from 2). The size it has in this layout,
+ * so the checks for still older versions work on it */
+size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from);
 
 void slot_save(int i);
 void slot_load(int i); /* now when stopped, at the next switch_div when playing */
