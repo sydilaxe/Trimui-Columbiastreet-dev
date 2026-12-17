@@ -170,11 +170,25 @@ typedef struct {
      *   fill_len    FILL_* : how long the one-touch fill is
      *   fill_style  FST_* : what it plays
      *   notes_out   NOTES_*: the hits out as MIDI notes, the device's own setting (kept when a song loads,
-     *               as the MIDI clock's is) */
+     *               as the MIDI clock's is)
+     *   remix_style RST_*: what the one-touch remix plays (v0.14; 0, FUNK, the remix as before, in older songs)
+     * v0.14: each style's settings, in the FILL and REMIX pop-ups; all 0 (in older songs too) play as before:
+     *   fill_shape      the drummer's (and the CHOPS fill's) shape: 0 AUTO (a different one each time), 1..NFILL_SHAPE
+     *   fill_no_climb   CHOPS: 1 leaves out the last beat's climb into the one
+     *   fill_drop_bass  DROP: 1 drops the bass out too
+     *   remix_flams     FUNK: the most flams, REMIX_FLAMS_DEF + this (0..REMIX_FLAMS_MAX)
+     *   remix_ghosts    FUNK: the most ghost notes, REMIX_GHOSTS_DEF + this (0..REMIX_GHOSTS_MAX)
+     *   remix_roll      FUNK: ROLL_* (AUTO: in a little over half of them)
+     *   remix_keep      CHOPS: the % of the hits left as they are (0: all cut up)
+     *   remix_half_bass HALF: 1 plays the bass in half time too */
     uint8_t chain_on, chain_n;
     uint8_t chain_slot[NCHAIN], chain_bars[NCHAIN];
     uint8_t fill_len, fill_style;
     uint8_t notes_out;
+    uint8_t remix_style;
+    uint8_t fill_shape, fill_no_climb, fill_drop_bass;
+    int8_t remix_flams, remix_ghosts;
+    uint8_t remix_roll, remix_keep, remix_half_bass;
 } Song;
 #define IN_TRIM_MIN -24
 #define IN_TRIM_MAX 12
@@ -208,6 +222,18 @@ enum { FILL_BAR, FILL_HALF, FILL_2BARS, NFILL_LEN };
 enum { FST_DRUM, FST_CHOPS, FST_DROP, NFILL_STYLE };
 const char *fill_len_name(int i);
 const char *fill_style_name(int i);
+/* the remix's styles: FUNK the snare channel played as a drummer's second pass (flams, ghosts, a roll; as
+ * before), CHOPS the breaks other than the kick and the snare cut up (reversed, an octave up or down, stuttered)
+ * on the pattern's own hits, HALF the breaks in half time (the bar's first half spread over it), the bass as set */
+enum { RST_FUNK, RST_CHOPS, RST_HALF, NREMIX_STYLE };
+enum { ROLL_AUTO, ROLL_ALWAYS, ROLL_NEVER, NROLL };
+#define NFILL_SHAPE 8
+#define REMIX_FLAMS_DEF 2
+#define REMIX_FLAMS_MAX 6
+#define REMIX_GHOSTS_DEF 3
+#define REMIX_GHOSTS_MAX 8
+#define REMIX_KEEP_MAX 90
+const char *remix_style_name(int i);
 /* the hits out as MIDI notes (engine_take_note_out), to every MIDI port:
  *   OFF     none (the default)
  *   CH 1-5  as Columbia Street takes them in: channels 1-4 the break channels, note 36 + the slice played,
@@ -249,6 +275,7 @@ typedef struct {
      * which of the fill shapes it plays */
     int fill_from, fill_to, fill_snare, fill_kick, fill_shape;
     int fill_style; /* FST_*: what this fill plays (song.fill_style when it was armed) */
+    int remix_style; /* RST_*: what this remix plays (song.remix_style when it was armed) */
     /* the one-touch remix, the same way: steps remix_from .. remix_to - 1,
      * remix_to 0 when there's none; the channel it plays on (its snare), the
      * step of its one roll (-1 none), its seed, and the flams and ghost

@@ -123,6 +123,8 @@ jobs:
           grep -q "^fill styles: .*(want 1: 1)" $r
           grep -q "^notes out: .*(want 1: 1)" $r
           grep -q "^riff: .*(want 1: 1)" $r
+          grep -q "^remix styles: .*(want 1: 1)" $r
+          grep -q "^fill and remix pop-ups: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r

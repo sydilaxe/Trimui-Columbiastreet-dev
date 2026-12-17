@@ -102,6 +102,8 @@ static const char *const fill_style_names[NFILL_STYLE] = {"DRUMMER", "CHOPS", "D
 static const char *const notes_out_names[NNOTES] = {"OFF", "CH 1-5", "GM DRUMS"};
 const char *fill_len_name(int i) { return fill_len_names[clampi(i, 0, NFILL_LEN - 1)]; }
 const char *fill_style_name(int i) { return fill_style_names[clampi(i, 0, NFILL_STYLE - 1)]; }
+static const char *const remix_style_names[NREMIX_STYLE] = {"FUNK", "CHOPS", "HALF"};
+const char *remix_style_name(int i) { return remix_style_names[clampi(i, 0, NREMIX_STYLE - 1)]; }
 const char *notes_out_name(int i) { return notes_out_names[clampi(i, 0, NNOTES - 1)]; }
 
 /* the L2 sweep: how long the filter takes to close */
@@ -1335,6 +1337,7 @@ static const char *const fill_shapes[] = {
     "Kg.gS..g" "g.SgS.Sr", /* a short 32nd pair at the very end */
 };
 #define NFILL ((int)(sizeof fill_shapes / sizeof fill_shapes[0]))
+_Static_assert(NFILL == NFILL_SHAPE, "the FILL pop-up's SHAPE counts the shapes");
 const char *engine_fill_shape(int i) { return fill_shapes[clampi(i, 0, NFILL - 1)]; }
 int engine_fill_shapes(void) { return NFILL; }
 
@@ -1441,7 +1444,7 @@ static int remix_play(int v, int s, int flags)
     }
     if (flags == TRIG_HIT) {
         float p = (i == 4 || i == 12) ? 0.45f : (i & 1) ? 0.1f : 0.22f;
-        if (live.remix_flams >= 2 || h >= p)
+        if (live.remix_flams >= REMIX_FLAMS_DEF + song.remix_flams || h >= p)
             return 0;
         /* a flam: a quiet grace note, the hit 25 ms after it */
         int slice = ((brk_pick(v, s) % b->nslices) + b->nslices) % b->nslices;
@@ -1456,7 +1459,7 @@ static int remix_play(int v, int s, int flags)
         live.trig_count[v]++;
         return 1;
     }
-    if (!flags && (i & 1) && live.remix_ghosts < 3 && (plain_hit(v, s - 1) || plain_hit(v, s + 1)) &&
+    if (!flags && (i & 1) && live.remix_ghosts < REMIX_GHOSTS_DEF + song.remix_ghosts && (plain_hit(v, s - 1) || plain_hit(v, s + 1)) &&
         s + 1 != live.remix_roll && h < 0.42f) {
         brk_ghost(v, 0.18f + 0.1f * h2);
         live.remix_ghosts++;
@@ -1566,14 +1569,14 @@ static void fire_step(void)
 
 /* the break channels the CHOPS fill cuts up: those not playing the kick or the snare, with hits to play
  * (or, with none such, every one with hits) */
-static unsigned chops_mask(void)
+static unsigned chops_mask(int snare, int kick)
 {
     unsigned m = 0, all = 0;
     for (int v = 0; v < NBRK; v++) {
         if (song.pat.mute[v] || !song.pat.cell[v][ROW_HIT].on || !chan_bank(v))
             continue;
         all |= 1u << v;
-        if (v != live.fill_snare && v != live.fill_kick)
+        if (v != snare && v != kick)
             m |= 1u << v;
     }
     return m ? m : all;
@@ -1582,22 +1585,23 @@ static unsigned chops_mask(void)
 /* a CHOPS fill's step s on break channel v (flags: the pattern's): each hit cut up, reversed, an octave up or
  * down, or stuttered in 16ths of a 16th, as fixed by the step and the fill; on the fill's last beat every 16th
  * plays, the slice it last played climbing into the bar line */
-static void chops_step(int v, int s, int flags)
+/* (the remix's CHOPS the same, its hits only: to 0, no climb, and seed its own) */
+static void chops_step(int v, int s, int flags, int to, unsigned seed)
 {
     BrkCh *c = &brk[v];
     const int *P = song.pat.param[v];
     const Bank *b = chan_bank(v);
     if (!b || b->nslices < 1)
         return;
-    int i = s & 15, last = s >= live.fill_to - 4;
+    int i = s & 15, last = to > 0 && s >= to - 4;
     if (!flags && !last)
         return;
-    float h = groove_hash(v, i, 0x243f6a88u ^ (unsigned)live.fill_shape * 0x85ebca6bu);
+    float h = groove_hash(v, i, 0x243f6a88u ^ seed);
     float semis = (float)P[B_PITCH], vel = 0.92f * step_gain;
     int slice = flags ? ((brk_pick(v, s) % b->nslices) + b->nslices) % b->nslices : live.slice[v], rev = 0, stut = 0;
     if (last && !flags) {
         static const float climb[4] = {0.f, 2.f, 5.f, 7.f};
-        semis += climb[clampi(s - (live.fill_to - 4), 0, 3)];
+        semis += climb[clampi(s - (to - 4), 0, 3)];
         vel *= 0.8f;
     }
     else if (h < 0.35f)
@@ -1626,7 +1630,10 @@ static void play_step(int s, int mode)
     out_ok = 1;
     step_gain = engine_step_gain(s);
     int style = filling ? live.fill_style : FST_DRUM;
-    unsigned chops = filling && style == FST_CHOPS ? chops_mask() : 0;
+    unsigned chops = filling && style == FST_CHOPS ? chops_mask(live.fill_snare, live.fill_kick) : 0;
+    /* the remix's CHOPS and HALF (FUNK plays on its snare channel, in remix_play) */
+    int rstyle = mode == STEP_REMIX ? live.remix_style : RST_FUNK;
+    unsigned rchops = rstyle == RST_CHOPS ? chops_mask(live.remix_snare, fill_channel(TAG_KICK, live.remix_snare)) : 0;
     if (filling && style == FST_DROP) {
         /* the breaks drop out to the bar line, the bass plays on */
         if (s == live.fill_from)
@@ -1636,6 +1643,8 @@ static void play_step(int s, int mode)
                 brk[v].rat_left = 0;
                 note_release(v, engine_position());
             }
+        if (s == live.fill_from && song.fill_drop_bass)
+            bass_rest();
         filling = 0;
     }
     else if (filling && style == FST_CHOPS)
@@ -1656,16 +1665,24 @@ static void play_step(int s, int mode)
         if (filling && v < NBRK &&
             (v == live.fill_snare || v == live.fill_kick || song.pat.param[v][B_MODE] == MODE_GRID))
             continue;
-        if (mode == STEP_FILL && style == FST_DROP && v < NBRK)
+        if (mode == STEP_FILL && style == FST_DROP && (v < NBRK || song.fill_drop_bass))
             continue;
-        int flags = groove_flags(v, s);
+        /* HALF: a break's step s plays the pattern's step half as far into the bar, the odd ones nothing */
+        int half = rstyle == RST_HALF && (v < NBRK || song.remix_half_bass);
+        int ps = half ? (s & ~15) + ((s & 15) >> 1) : s;
+        int flags = half && (s & 1) ? 0 : groove_flags(v, ps);
         if (flags)
             flags = chance(v, flags);
         if (chops >> v & 1) {
-            chops_step(v, s, flags);
+            chops_step(v, s, flags, song.fill_no_climb ? 0 : live.fill_to, (unsigned)live.fill_shape * 0x85ebca6bu);
             continue;
         }
-        if (mode == STEP_REMIX && v == live.remix_snare && remix_play(v, s, flags))
+        if ((rchops >> v & 1) && !(flags && song.remix_keep &&
+                                   groove_hash(v, s & 15, (unsigned)live.remix_seed ^ 0x5bd1e995u) * 100.f < song.remix_keep)) {
+            chops_step(v, s, flags, 0, (unsigned)live.remix_seed);
+            continue;
+        }
+        if (mode == STEP_REMIX && rstyle == RST_FUNK && v == live.remix_snare && remix_play(v, s, flags))
             continue;
         if (!flags) {
             float g = groove_ghost_now();
@@ -1677,7 +1694,7 @@ static void play_step(int s, int mode)
         if (v == V_BASS)
             bass_trigger(flags, s);
         else
-            brk_trigger(v, flags, s);
+            brk_trigger(v, flags, ps);
     }
     step_gain = 1.f;
     out_ok = 0;
@@ -1727,6 +1744,8 @@ int engine_fill(void)
     live.fill_style = clampi(song.fill_style, 0, NFILL_STYLE - 1);
     static unsigned fills;
     int shape = (int)(groove_hash(0, 0, 0x9b05688cu + ++fills * 0x632be5abu) * NFILL);
+    if (song.fill_shape) /* the one picked in the FILL pop-up, every time */
+        live.fill_shape = -1, shape = clampi(song.fill_shape - 1, 0, NFILL - 1);
     if (shape == live.fill_shape) /* never the same one twice running */
         shape = (shape + 1 + (int)(fills % (NFILL - 1))) % NFILL;
     if (shape == live.fill_shape)
@@ -1752,11 +1771,13 @@ int engine_remix(void)
     static unsigned remixes;
     live.remix_seed = (int)(0x2545f491u + ++remixes * 0x9e3779b9u);
     live.remix_flams = live.remix_ghosts = 0;
+    live.remix_style = clampi(song.remix_style, 0, NREMIX_STYLE - 1);
     int v = live.remix_snare = fill_channel(TAG_SNARE, -1);
     /* one roll in a little over half of them: on the last plain hit from
      * the bar's 13th 16th, else as a pickup on an empty last 16th */
     live.remix_roll = -1;
-    if (v >= 0 && groove_hash(v, 0, (unsigned)live.remix_seed ^ 0x1f83d9abu) < 0.55f) {
+    if (v >= 0 && song.remix_roll != ROLL_NEVER &&
+        (song.remix_roll == ROLL_ALWAYS || groove_hash(v, 0, (unsigned)live.remix_seed ^ 0x1f83d9abu) < 0.55f)) {
         int bar = live.remix_to - 16, lo = live.remix_from > bar + 12 ? live.remix_from : bar + 12;
         for (int s = live.remix_to - 1; s >= lo && live.remix_roll < 0; s--)
             if (plain_hit(v, s))
@@ -2820,6 +2841,15 @@ static int song_read(const char *path, Song *s)
     s->fill_len = (uint8_t)clampi(s->fill_len, 0, NFILL_LEN - 1);
     s->fill_style = (uint8_t)clampi(s->fill_style, 0, NFILL_STYLE - 1);
     s->notes_out = (uint8_t)clampi(s->notes_out, 0, NNOTES - 1);
+    s->remix_style = (uint8_t)clampi(s->remix_style, 0, NREMIX_STYLE - 1);
+    s->fill_shape = (uint8_t)clampi(s->fill_shape, 0, NFILL_SHAPE);
+    s->fill_no_climb = s->fill_no_climb != 0;
+    s->fill_drop_bass = s->fill_drop_bass != 0;
+    s->remix_flams = (int8_t)clampi(s->remix_flams, -REMIX_FLAMS_DEF, REMIX_FLAMS_MAX - REMIX_FLAMS_DEF);
+    s->remix_ghosts = (int8_t)clampi(s->remix_ghosts, -REMIX_GHOSTS_DEF, REMIX_GHOSTS_MAX - REMIX_GHOSTS_DEF);
+    s->remix_roll = (uint8_t)clampi(s->remix_roll, 0, NROLL - 1);
+    s->remix_keep = (uint8_t)clampi(s->remix_keep, 0, REMIX_KEEP_MAX);
+    s->remix_half_bass = s->remix_half_bass != 0;
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
         for (int v = 0; v < NV; v++)
