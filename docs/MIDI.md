@@ -44,12 +44,17 @@ spans the setting's whole range; an on / off setting is on from 64. The channel 
 chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order of its page, so their meaning depends on
 whether a break channel or the bass is chosen. The CC numbers are ones MIDI leaves free, in blocks: 14-31 the
 channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot, 117-118 the
-channel's live input (IN and its TRIM).
+channel's live input (IN and its TRIM). Then, as they came: 3, 9 and 119 the fill (a press plays it, its length and
+style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style).
+A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
+set in their pop-ups on the SONG page, not by CC.
 
 <!-- cc table -->
 | CC | Setting | Range |
 |---|---|---|
 | 2 | CHANNEL: the one the channel CCs act on | 0-25 BREAK 1, 26-50 BREAK 2, 51-76 BREAK 3, 77-101 BREAK 4, 102-127 BASS |
+| 3 | FILL: plays it, or calls it off | 64-127 after 0-63: a press (a button sending 127, then 0) |
+| 9 | FILL length | 0-42 HALF, 43-85 BAR, 86-127 2BARS |
 | 14 | Channel param 1 | breaks: BREAK (what is loaded); bass: WAVE (what is loaded) |
 | 15 | Channel param 2 | breaks: SLICE (what is loaded); bass: ROOT 0 to 11 |
 | 16 | Channel param 3 | breaks: MODE 0 to 3; bass: OCTAVE 0 to 3 |
@@ -68,6 +73,14 @@ channel's live input (IN and its TRIM).
 | 29 | Channel SEND (reverb) | 0 to 100 |
 | 30 | Channel MUTE | 0-63 off, 64-127 on |
 | 31 | Channel SOLO | 0-63 off, 64-127 on |
+| 75 | Channel ACC (the accent cell) | 0-63 off, 64-127 on |
+| 76 | Channel ACC DEPTH (how much softer off the accents) | 0 to 100 |
+| 77 | Channel HIT cell PROB (the chance its hits play) | 5% to 100% |
+| 78 | Channel ROLL cell PROB (the chance its hits play) | 5% to 100% |
+| 79 | Channel ALT cell PROB (the chance its hits play) | 5% to 100% |
+| 80 | CHAIN (on the SONG page) | 0-63 off, 64-127 on |
+| 81 | REMIX: plays it, or calls it off | 64-127 after 0-63: a press |
+| 82 | REMIX STYLE | 0-42 FUNK, 43-85 CHOPS, 86-127 HALF |
 | 85 | BPM | 40 to 250 |
 | 86 | MASTER | 0 to 100 |
 | 87 | GLUE | 0 to 100 |
@@ -91,4 +104,5 @@ channel's live input (IN and its TRIM).
 | 116 | Pattern SLOT | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |
 | 117 | Channel IN (live input; breaks only) | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |
 | 118 | Channel IN TRIM (breaks only) | -24 to 12 dB |
+| 119 | FILL STYLE | 0-42 DRUMMER, 43-85 CHOPS, 86-127 DROP |
 <!-- end cc table -->

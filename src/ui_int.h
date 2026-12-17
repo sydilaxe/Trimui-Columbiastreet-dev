@@ -51,6 +51,9 @@ static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? 
 static inline int is_dpad(int b) { return b <= BTN_RIGHT; }
 void adjust_param(int v, int p, int dir, int repeats); /* X / Y on a channel's param */
 void scene_toggle(int k);
+void chain_toggle(void); /* the SONG page's chain on or off, said on screen */
+void remix_toggle(void); /* the one-touch remix on or off, said on screen */
+void fill_toggle(void); /* the one-touch fill on or off, said on screen */
 void groove_say(const char *what);
 int groove_kept(void);
 void text_c(int cx, int y, const char *s, uint32_t c, int font);
@@ -68,9 +71,9 @@ void chop_action(int b, int repeats);
 void draw_chop(void);
 const char *chop_hint(void);
 void draw_name(void);
-/* (midipop_is_open in ui.h) */
-void midipop_button(int b);
-void draw_midipop(void);
+/* (songpop_is_open in ui.h) */
+void songpop_button(int b);
+void draw_songpop(void);
 void name_button(int b);
 extern int set_pick; /* the set the SET stop has picked */
 

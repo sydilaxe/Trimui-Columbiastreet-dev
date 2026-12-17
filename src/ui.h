@@ -86,5 +86,5 @@ int ui_song_open(int n);
 void ui_set_chop_row(int p); /* the CHOP page's stop: -1 SET, 0.. the params (test harness) */
 void ui_set_chop_channel(int v); /* the CHOP page's channel (the test harness) */
 int ui_scene_on(void);    /* the mute scene switched on (0 M1, 1 M2), or -1 */
-int midipop_is_open(void); /* the SONG page's MIDI pop-up (the notes out and the clock out) is up */
+int songpop_is_open(void); /* a SONG page pop-up (MIDI, or FILL & REMIX) is up */
 void ui_set_bass_row(int p); /* the BASS page's stop: -1 the riff's notes, 0.. the params (test harness) */

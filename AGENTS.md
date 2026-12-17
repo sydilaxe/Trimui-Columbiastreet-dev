@@ -99,8 +99,12 @@ keeps it). `song_upgrade(in, n, s, from)` widens CST1 and CST2 patterns, the new
 old songs with `write_old` (`write_v1` for CST1). With them off the engine is sample for sample as before (session.wav,
 fill.wav, remix.wav, jumpbeat.wav). The notes out go from the audio thread through a queue (`engine_take_note_out`) to
 `midi_notes_step` in `src/midi.c`, sent from a 1 ms thread when the sound is heard (`aclock_position`). Settings you set once
-for your gear live in pop-ups rather than on the pages (the SONG page's MIDI pop-up: the notes out and the clock out); keep
-the pages to what is played with.
+for your gear live in pop-ups rather than on the pages, and so do the deeper settings: the SONG page's pop-ups
+(`songpop_*` in `src/ui_song.c`): MIDI (the notes out and the clock out), FILL and REMIX (each its style, then that
+style's own settings, listed by `pop_list`). Keep the pages to what is played with. v0.14 added the remix's styles
+(`remix_style`, RST_FUNK as before, RST_CHOPS, RST_HALF) and each style's settings after it in `Song` (`fill_shape` ..
+`remix_half_bass`), every one 0 as before, so a CST3 song saved before them loads the same; `make test` checks them
+(`remix styles`, `fill and remix pop-ups`, which also checks the CCs 3, 9, 75-82 and 119).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make

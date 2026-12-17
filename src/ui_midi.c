@@ -10,21 +10,25 @@
  * MIDI leaves free, in blocks: 14-26 the channel's params (in the order of
  * its page), 27-31 its mixer strip, 85-90 the tempo and the bus, 102-113
  * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
- * its live input (IN, TRIM).
+ * its live input (IN, TRIM). Then the ones that came after: 3 the fill, 9 its length, 119 its style, 75-79 the
+ * channel's accents and chances, 80 the chain, 81 the remix, 82 its style.
  * A CC's 0-127 spans the setting's range; an on / off is on from 64. */
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
-       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM };
+       CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM, CCK_FILL, CCK_FILL_LEN,
+       CCK_FILL_STYLE, CCK_ACC, CCK_ACC_DEPTH, CCK_CHANCE, CCK_CHAIN, CCK_REMIX, CCK_REMIX_STYLE };
 typedef struct {
     unsigned char cc, kind, a, b; /* a, b: the param, or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
 static const CcMap cc_map[] = {
-    {2, CCK_CHANNEL, 0, 0},
+    {2, CCK_CHANNEL, 0, 0}, {3, CCK_FILL, 0, 0}, {9, CCK_FILL_LEN, 0, 0},
     {14, CCK_PARAM, 0, 0},  {15, CCK_PARAM, 1, 0},  {16, CCK_PARAM, 2, 0},  {17, CCK_PARAM, 3, 0},
     {18, CCK_PARAM, 4, 0},  {19, CCK_PARAM, 5, 0},  {20, CCK_PARAM, 6, 0},  {21, CCK_PARAM, 7, 0},
     {22, CCK_PARAM, 8, 0},  {23, CCK_PARAM, 9, 0},  {24, CCK_PARAM, 10, 0}, {25, CCK_PARAM, 11, 0},
     {26, CCK_PARAM, 12, 0},
     {27, CCK_LEVEL, 0, 0},  {28, CCK_PAN, 0, 0},    {29, CCK_SEND, 0, 0},   {30, CCK_MUTE, 0, 0},
     {31, CCK_SOLO, 0, 0},
+    {75, CCK_ACC, 0, 0},    {76, CCK_ACC_DEPTH, 0, 0}, {77, CCK_CHANCE, ROW_HIT, 0}, {78, CCK_CHANCE, ROW_ROLL, 0},
+    {79, CCK_CHANCE, ROW_ALT, 0}, {80, CCK_CHAIN, 0, 0}, {81, CCK_REMIX, 0, 0}, {82, CCK_REMIX_STYLE, 0, 0},
     {85, CCK_BPM, 0, 0},    {86, CCK_MASTER, 0, 0}, {87, CCK_GLUE, 0, 0},   {88, CCK_DRIVE, 0, 0},
     {89, CCK_VERB, 0, 0},   {90, CCK_VTONE, 0, 0},
     {102, CCK_CELL, ROW_HIT, 0},  {103, CCK_CELL, ROW_HIT, 1},  {104, CCK_CELL, ROW_HIT, 2},
@@ -32,10 +36,11 @@ static const CcMap cc_map[] = {
     {108, CCK_CELL, ROW_ROLL, 2}, {109, CCK_CELL, ROW_ROLL, 3}, {110, CCK_CELL, ROW_ALT, 0},
     {111, CCK_CELL, ROW_ALT, 1},  {112, CCK_CELL, ROW_ALT, 2},  {113, CCK_CELL, ROW_ALT, 3},
     {114, CCK_SCENE, 0, 0}, {115, CCK_SCENE, 1, 0}, {116, CCK_SLOT, 0, 0},
-    {117, CCK_INMODE, 0, 0}, {118, CCK_INTRIM, 0, 0},
+    {117, CCK_INMODE, 0, 0}, {118, CCK_INTRIM, 0, 0}, {119, CCK_FILL_STYLE, 0, 0},
 };
 #define NCC_MAP ((int)(sizeof cc_map / sizeof cc_map[0]))
 static int cc_v; /* the channel the channel CCs act on */
+static int fill_cc_on, remix_cc_on; /* the fill and remix CCs held at 64 or over: a press, so letting go plays nothing */
 
 static int cc_scale(int v, int lo, int hi) { return lo + ((hi - lo) * v + 63) / 127; }
 
@@ -101,6 +106,53 @@ int ui_midi_cc(int ch, int cc, int v)
         c->rot %= c->steps;
         break;
     }
+    case CCK_FILL: /* a press (64 or over after under) plays it, or calls it off */
+        if (on && !fill_cc_on)
+            fill_toggle();
+        fill_cc_on = on;
+        break;
+    case CCK_REMIX:
+        if (on && !remix_cc_on)
+            remix_toggle();
+        remix_cc_on = on;
+        break;
+    case CCK_REMIX_STYLE:
+        if (v * NREMIX_STYLE / 128 != song.remix_style) {
+            song.remix_style = (uint8_t)(v * NREMIX_STYLE / 128);
+            say("MIDI: REMIX STYLE %s", remix_style_name(song.remix_style));
+        }
+        break;
+    case CCK_FILL_LEN: {
+        static const uint8_t order[NFILL_LEN] = {FILL_HALF, FILL_BAR, FILL_2BARS}; /* shortest first */
+        int x = order[v * NFILL_LEN / 128];
+        if (x != song.fill_len) {
+            song.fill_len = (uint8_t)x;
+            say("MIDI: FILL %s", fill_len_name(song.fill_len));
+        }
+        break;
+    }
+    case CCK_FILL_STYLE:
+        if (v * NFILL_STYLE / 128 != song.fill_style) {
+            song.fill_style = (uint8_t)(v * NFILL_STYLE / 128);
+            say("MIDI: FILL STYLE %s", fill_style_name(song.fill_style));
+        }
+        break;
+    case CCK_ACC:
+        if (on != song.pat.acc[cc_v].on) {
+            song.pat.acc[cc_v].on = (uint8_t)on;
+            if (on && !song.pat.acc_depth[cc_v])
+                song.pat.acc_depth[cc_v] = ACC_DEPTH_DEF;
+            say("MIDI: %s ACCENTS %s", voice_names[cc_v], on ? "ON" : "OFF");
+        }
+        break;
+    case CCK_ACC_DEPTH: song.pat.acc_depth[cc_v] = (uint8_t)cc_scale(v, 0, 100); break;
+    case CCK_CHANCE: /* 5% to 100% in steps of 5, as B + X / Y sets it */
+        song.pat.skip[cc_v][m->a] = (uint8_t)(100 - 5 * cc_scale(v, 1, 20));
+        break;
+    case CCK_CHAIN:
+        if (on != song.chain_on)
+            chain_toggle();
+        break;
     case CCK_SCENE:
         if (on != (scene_on == m->a))
             scene_toggle(m->a);
@@ -125,7 +177,10 @@ void ui_midi_chart(FILE *f)
                                         "Channel PAN", "Channel SEND (reverb)", "Channel MUTE", "Channel SOLO",
                                         "BPM", "MASTER", "GLUE", "DRIVE", "VERB (reverb time)", "VERB TONE", "",
                                         "Scene", "Pattern SLOT", "Channel IN (live input; breaks only)",
-                                        "Channel IN TRIM (breaks only)"};
+                                        "Channel IN TRIM (breaks only)", "FILL: plays it, or calls it off",
+                                        "FILL length", "FILL STYLE", "Channel ACC (the accent cell)",
+                                        "Channel ACC DEPTH (how much softer off the accents)", "", "CHAIN (on the SONG page)",
+                                        "REMIX: plays it, or calls it off", "REMIX STYLE"};
     static const char *const rows[NROW] = {"HIT", "ROLL", "ALT"}, *const fields[4] = {"ON", "STEPS", "HITS", "ROTATE"};
     fprintf(f, "| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NCC_MAP; i++) {
@@ -167,6 +222,14 @@ void ui_midi_chart(FILE *f)
             break;
         case CCK_INTRIM: fprintf(f, "| %d | %s | %d to %d dB |\n", m->cc, names[m->kind], IN_TRIM_MIN, IN_TRIM_MAX); break;
         case CCK_SLOT: fprintf(f, "| %d | %s | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |\n", m->cc, names[m->kind]); break;
+        case CCK_FILL: fprintf(f, "| %d | %s | 64-127 after 0-63: a press (a button sending 127, then 0) |\n", m->cc, names[m->kind]); break;
+        case CCK_FILL_LEN: fprintf(f, "| %d | %s | 0-42 HALF, 43-85 BAR, 86-127 2BARS |\n", m->cc, names[m->kind]); break;
+        case CCK_FILL_STYLE: fprintf(f, "| %d | %s | 0-42 DRUMMER, 43-85 CHOPS, 86-127 DROP |\n", m->cc, names[m->kind]); break;
+        case CCK_REMIX: fprintf(f, "| %d | %s | 64-127 after 0-63: a press |\n", m->cc, names[m->kind]); break;
+        case CCK_REMIX_STYLE: fprintf(f, "| %d | %s | 0-42 FUNK, 43-85 CHOPS, 86-127 HALF |\n", m->cc, names[m->kind]); break;
+        case CCK_ACC:
+        case CCK_CHAIN: fprintf(f, "| %d | %s | 0-63 off, 64-127 on |\n", m->cc, names[m->kind]); break;
+        case CCK_CHANCE: fprintf(f, "| %d | Channel %s cell PROB (the chance its hits play) | 5%% to 100%% |\n", m->cc, rows[m->a]); break;
         default: fprintf(f, "| %d | %s | 0 to 100 |\n", m->cc, names[m->kind]); break;
         }
     }

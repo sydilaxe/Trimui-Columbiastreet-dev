@@ -223,9 +223,9 @@ kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in
 
 One press for a fill into the next bar: R3 (the right stick's click) on the Brick Pro, L2 tapped on
 its own on the Brick. It starts on the next 16th, wherever in the bar you press it, and ends at
-the bar line by itself. The SONG page's FILL row sets how long it is (HALF, BAR or 2BARS) and its
-STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one); the
-steps under the header light yellow, blue or red for each.
+the bar line by itself. Its pop-up (A on the SONG page's FILL) sets how long it is (HALF, BAR or 2BARS)
+and its STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one), and
+each style's own settings; the steps under the header light yellow, blue or red for each.
 
 It's a drummer's fill rather than a roll: the pattern's own kick and snare (the channels playing
 them, BRK1 and BRK2 by default) leave the groove and play one of eight shapes, a different one each time and never the same twice
@@ -251,7 +251,12 @@ way a drummer would on a second pass. It stays tasteful: at most two flams, like
 backbeat; up to three quiet ghost notes on the e and the a next to its hits; and in a little over
 half of them one short roll, on its last hit near the end of the bar or as a pickup into the one.
 It's different each time, changes nothing in the pattern and plays only while the sequencer runs.
-The remix and the fill never play together: arming one calls the other off.
+The remix and the fill never play together: arming one calls the other off. On the Brick, which has
+no L3, MIDI CC 81 plays it (see [docs/MIDI.md](docs/MIDI.md)).
+
+That is its FUNK style. Its pop-up (A on the SONG page's REMIX) picks another: **CHOPS**, the breaks
+other than the kick and the snare cut up on their own hits (reversed, an octave up or down, stuttered),
+or **HALF**, the breaks in half time (the bar's first half spread over it), the bass as set.
 
 ### Mute scenes
 
@@ -394,10 +399,19 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     again. A on CHAIN turns it on or off. On an entry X / Y pick the slot, B + X / Y the bars, A
     jumps to it at the next bar line, R2 + Y takes it out; A on **+** adds one. Loading a slot by
     hand lets the chain go. It is saved with the song.
-  - **FILL** is how long the fill is: HALF (the bar's second half), BAR (as before) or 2BARS (a lead-in
-    bar, then the fill). **STYLE** is what it plays: DRUMMER (the kick and snare's fill, as before),
-    CHOPS (the other breaks cut up: reversed, an octave up or down, stuttered, then every 16th climbing
-    into the one) or DROP (the breaks drop out to the one, the bass plays on).
+  - **FILL** and **REMIX** show how they are set; A on either opens its pop-up: up / down picks a
+    setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
+    all of them as before until changed:
+    - The fill: **LENGTH**, HALF (the bar's second half), BAR (as before) or 2BARS (a lead-in bar, then
+      the fill). **STYLE**: DRUMMER (the kick and snare's fill, as before), CHOPS (the other breaks cut
+      up: reversed, an octave up or down, stuttered, then every 16th climbing into the one) or DROP (the
+      breaks drop out to the one). DRUMMER and CHOPS: **SHAPE**, AUTO (a different one each time) or
+      one of the eight, every time. CHOPS: **CLIMB** into the one, ON or OFF. DROP: the **BASS** plays
+      on or drops too.
+    - The remix: **STYLE** FUNK, CHOPS or HALF (see [the remix](#the-remix)). FUNK: the most
+      **FLAMS** (0-6, 2 as before) and **GHOSTS** (0-8, 3), and a **ROLL** AUTO (in a little over half),
+      ALWAYS or NEVER. CHOPS: how many hits are **CUT UP**, 100% down to 10%. HALF: the **BASS** as set
+      or in half time too.
   - **MIDI**: A opens the **MIDI pop-up**, the settings you set once for your gear: NOTES OUT (see
     [USB](#usb-midi-clock-and-audio)) and the clock out (OUTPUT, CLOCK ON, PPQN, PULSE: see
     [clock out](#clock-out-mono--clock)). Up / down picks one, X / Y change it, A or B closes it.
@@ -569,7 +583,9 @@ on a hub.
 - **Settings by MIDI CC:** the important channel, mixer, pattern and play settings each have a CC,
   on any channel: CC 2 chooses the channel, 14-26 its params, 27-31 its level, pan, send, mute and
   solo, 85-90 the tempo and bus, 102-113 its HIT, ROLL and ALT cells, 114-116 the scenes and the
-  pattern slot. [docs/MIDI.md](docs/MIDI.md) is the full MIDI implementation chart.
+  pattern slot; 3 plays the fill (9 and 119 its length and style), 81 the remix (82 its style), 75-79
+  the channel's accents and chances, 80 the chain. [docs/MIDI.md](docs/MIDI.md) is the full MIDI
+  implementation chart.
 - **Audio:** a USB sound card or DAC takes the output while it is plugged in, and the speaker and
   headphones take it back when it is unplugged. One interface both ways (a MixPre, a bluebox) also
   gives the sampler its input (see [Audio](#audio)).

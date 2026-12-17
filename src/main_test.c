@@ -2944,6 +2944,154 @@ int main(int argc, char **argv)
                armed_ok, others, extra, over, n, flams, most_flams, ghosts, most_ghosts, rolls, off, fill_wins,
                remix_wins, stop_clears, stopped, r2_groove, ok);
     }
+    /* ---- the remix's and the fill's styles and their settings (the SONG page's REMIX and FILL pop-ups): the
+     * second bar played plain, or remixed or filled from its first 16th; each setting at 0 plays as before
+     * (remix.wav, fill.wav) */
+    {
+        static float b2[64], mono[2][16 * 2048];
+        uint32_t cnt[8][NV];
+        int nmono[2] = {0, 0};
+        /* k: 0 plain, 1 FUNK (no flams, ghosts or roll), 2 CHOPS, 3 CHOPS keeping 90%, 4 HALF, 5 HALF and the bass,
+         * 6 fill DROP with the bass, 7 fill CHOPS without the climb (against the fill CHOPS with it: 8 is k 7's
+         * pair, run as k 1 of the second loop) */
+        double diff[8] = {0};
+        for (int k = 0; k < 8; k++) {
+            song_default();
+            engine_init(RATE);
+            switch (k) {
+            case 1: song.remix_flams = -REMIX_FLAMS_DEF, song.remix_ghosts = -REMIX_GHOSTS_DEF, song.remix_roll = ROLL_NEVER; break;
+            case 2: song.remix_style = RST_CHOPS; break;
+            case 3: song.remix_style = RST_CHOPS, song.remix_keep = 90; break;
+            case 4: song.remix_style = RST_HALF; break;
+            case 5: song.remix_style = RST_HALF, song.remix_half_bass = 1; break;
+            case 6: song.fill_style = FST_DROP, song.fill_drop_bass = 1; break;
+            case 7: song.fill_style = FST_CHOPS, song.fill_no_climb = 1; break;
+            }
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 15)
+                render_mono(b2, 64);
+            if (k >= 6)
+                ui_fill();
+            else if (k)
+                ui_l3();
+            int n = 0;
+            while (live.step < 16) { /* counted after the bar's first 16th, so nothing step 15 rang on into it counts */
+                render_mono(b2, 64);
+                for (int i = 0; i < 64 && n < 16 * 2048; i++)
+                    if (k == 0 || k == 2 || k == 3)
+                        mono[k == 0 ? 0 : 1][n++] = b2[i];
+                    else
+                        n++;
+            }
+            for (int v = 0; v < NV; v++)
+                cnt[k][v] = live.trig_count[v];
+            while (live.step < 31) { /* to the bar line, the next bar's one not counted */
+                render_mono(b2, 64);
+                for (int i = 0; i < 64 && n < 16 * 2048; i++)
+                    if (k == 0 || k == 2 || k == 3)
+                        mono[k == 0 ? 0 : 1][n++] = b2[i];
+                    else
+                        n++;
+            }
+            if (k == 0)
+                nmono[0] = n;
+            if (k == 2 || k == 3) {
+                double d = 0;
+                for (int i = 0; i < n && i < nmono[0]; i++)
+                    d += fabs(mono[1][i] - mono[0][i]);
+                diff[k] = d;
+            }
+            for (int v = 0; v < NV; v++)
+                cnt[k][v] = live.trig_count[v] - cnt[k][v];
+            engine_set_playing(0);
+        }
+        /* the fill CHOPS with its climb, to set against k 7 */
+        uint32_t climb[NV];
+        {
+            song_default();
+            engine_init(RATE);
+            song.fill_style = FST_CHOPS;
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 15)
+                render_mono(b2, 64);
+            ui_fill();
+            while (live.step < 16)
+                render_mono(b2, 64);
+            for (int v = 0; v < NV; v++)
+                climb[v] = live.trig_count[v];
+            while (live.step < 31)
+                render_mono(b2, 64);
+            for (int v = 0; v < NV; v++)
+                climb[v] = live.trig_count[v] - climb[v];
+            engine_set_playing(0);
+        }
+        int brk_plain = 0, brk_half = 0, brk_climb = 0, brk_noclimb = 0;
+        for (int v = 0; v < NBRK; v++)
+            brk_plain += (int)cnt[0][v], brk_half += (int)cnt[4][v], brk_climb += (int)climb[v], brk_noclimb += (int)cnt[7][v];
+        /* FUNK with none of each, many remixes: none played; with a roll ALWAYS and up to 6 flams, a roll in each */
+        int most_flams = 0, most_ghosts = 0, rolls0 = 0, rolls1 = 0, nr = 12;
+        for (int pass = 0; pass < 2; pass++) {
+            song_default();
+            engine_init(RATE);
+            if (pass)
+                song.remix_roll = ROLL_ALWAYS, song.remix_flams = REMIX_FLAMS_MAX - REMIX_FLAMS_DEF;
+            else
+                song.remix_flams = -REMIX_FLAMS_DEF, song.remix_ghosts = -REMIX_GHOSTS_DEF, song.remix_roll = ROLL_NEVER;
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 1)
+                render_mono(b2, 64);
+            for (int k = 0; k < nr; k++) {
+                ui_l3();
+                if (pass)
+                    rolls1 += live.remix_roll >= 0;
+                else
+                    rolls0 += live.remix_roll >= 0;
+                int stop = live.remix_to;
+                while (live.step < stop + 1)
+                    render_mono(b2, 64);
+                if (!pass) {
+                    most_flams = live.remix_flams > most_flams ? live.remix_flams : most_flams;
+                    most_ghosts = live.remix_ghosts > most_ghosts ? live.remix_ghosts : most_ghosts;
+                }
+            }
+            engine_set_playing(0);
+        }
+        /* the fill's SHAPE 3, every time */
+        song_default();
+        engine_init(RATE);
+        song.fill_shape = 3;
+        engine_set_playing(0);
+        engine_set_playing(1);
+        live.step = 0;
+        int shape3 = 1;
+        for (int k = 0; k < 4; k++) {
+            while (live.step < 16 * k + 1)
+                render_mono(b2, 64);
+            ui_fill();
+            shape3 &= live.fill_shape == 2;
+            while (live.step < 16 * k + 16)
+                render_mono(b2, 64);
+        }
+        engine_set_playing(0);
+        int funk_ok = most_flams == 0 && most_ghosts == 0 && rolls0 == 0 && rolls1 == nr;
+        int chops_ok = cnt[2][0] == cnt[0][0] && cnt[2][1] == cnt[0][1] && diff[2] > 0 && diff[3] < diff[2];
+        int half_ok = brk_half < brk_plain && cnt[4][V_BASS] == cnt[0][V_BASS] && cnt[5][V_BASS] < cnt[0][V_BASS];
+        int drop_ok = cnt[6][V_BASS] == 0 && cnt[0][V_BASS] > 0;
+        int climb_ok = brk_noclimb < brk_climb;
+        printf("remix styles: FUNK none of each: flams %d ghosts %d rolls %d, a roll ALWAYS %d of %d; CHOPS the kick and "
+               "snare as the pattern, the rest cut up %d, keeping 90%% nearer the pattern %d; HALF breaks %d hits of %d, "
+               "the bass as set %d, in half time too %d; the fill: SHAPE 3 each time %d, DROP the bass too %d, CHOPS "
+               "without the climb %d hits of %d (want 1: %d)\n",
+               most_flams, most_ghosts, rolls0, rolls1, nr, diff[2] > 0, diff[3] < diff[2], brk_half, brk_plain,
+               cnt[4][V_BASS] == cnt[0][V_BASS], cnt[5][V_BASS] < cnt[0][V_BASS], shape3, drop_ok, brk_noclimb, brk_climb,
+               funk_ok && chops_ok && half_ok && shape3 && drop_ok && climb_ok);
+    }
     /* ---- the groove's feel on the SONG page's GROOVE row: SWING delays the
      * 16ths between the 8ths (75%: half a 16th) and leaves the rest on the
      * grid; BREATH softens all but the beats, swells into the fourth bar and
@@ -3148,7 +3296,7 @@ int main(int argc, char **argv)
         /* A on MIDI: the MIDI pop-up, the notes out and the clock out; X there turns the notes on, down and X the
          * clock out; B closes it */
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
-        int opened = midipop_is_open();
+        int opened = songpop_is_open();
         ui_button(BTN_X, 1), ui_button(BTN_X, 0);
         int notes = song.notes_out == NOTES_CH;
         ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0);
@@ -3158,7 +3306,7 @@ int main(int argc, char **argv)
         snprintf(mp, sizeof mp, "%s/midipop.ppm", out);
         write_ppm(mp, fb);
         ui_button(BTN_B, 1), ui_button(BTN_B, 0);
-        int popup = opened && notes && clk && !midipop_is_open();
+        int popup = opened && notes && clk && !songpop_is_open();
         song.notes_out = NOTES_OFF;
         song.out_mode = 0;
         song.midi_mode = MIDI_AUTO;
@@ -3167,6 +3315,82 @@ int main(int argc, char **argv)
                "the MIDI pop-up (notes out, clock out) %d (want 1: %d)\n",
                got[0][0], got[0][1], got[1][0], got[1][1], got[2][0], got[2][1], got[3][0], got[3][1], page, popup,
                ok && page && popup);
+    }
+    /* ---- the SONG page's FILL and REMIX pop-ups (A on the FILL row's two), each its style's own settings, from
+     * where the midi modes test left the page (the last row, MIDI); and the CCs for the fill, the remix, the
+     * chain, the accents and the chances */
+    {
+        static float b2[64];
+#define PRESS(b) (ui_button(b, 1), ui_button(b, 0))
+        song_default();
+        engine_init(RATE);
+        ui_set_page(PAGE_SONG);
+        PRESS(BTN_UP), PRESS(BTN_UP), PRESS(BTN_UP); /* the FILL row */
+        PRESS(BTN_A);
+        int fill_open = songpop_is_open();
+        PRESS(BTN_DOWN), PRESS(BTN_X); /* STYLE: CHOPS, and with it its SHAPE and CLIMB */
+        PRESS(BTN_DOWN), PRESS(BTN_X); /* SHAPE 1 */
+        PRESS(BTN_DOWN), PRESS(BTN_X); /* CLIMB OFF */
+        int fill_set = song.fill_style == FST_CHOPS && song.fill_shape == 1 && song.fill_no_climb == 1;
+        char pp[700];
+        ui_draw(fb);
+        snprintf(pp, sizeof pp, "%s/fillpop.ppm", out);
+        write_ppm(pp, fb);
+        PRESS(BTN_B);
+        int fill_closed = !songpop_is_open();
+        PRESS(BTN_RIGHT), PRESS(BTN_A); /* REMIX */
+        int remix_open = songpop_is_open();
+        PRESS(BTN_X);                   /* STYLE: CHOPS, and its CUT UP */
+        PRESS(BTN_DOWN), PRESS(BTN_Y); /* 90% of the hits cut up */
+        int remix_set = song.remix_style == RST_CHOPS && song.remix_keep == 10 && song.fill_style == FST_CHOPS;
+        PRESS(BTN_X), PRESS(BTN_UP), PRESS(BTN_X), PRESS(BTN_X); /* back to 100%, then FUNK: FLAMS .. ROLL */
+        PRESS(BTN_DOWN), PRESS(BTN_X);                            /* up to 3 flams */
+        remix_set &= song.remix_style == RST_FUNK && song.remix_keep == 0 && song.remix_flams == 1;
+        ui_draw(fb);
+        snprintf(pp, sizeof pp, "%s/remixpop.ppm", out);
+        write_ppm(pp, fb);
+        PRESS(BTN_A);
+        int remix_closed = !songpop_is_open();
+        PRESS(BTN_LEFT), PRESS(BTN_DOWN), PRESS(BTN_DOWN), PRESS(BTN_DOWN); /* back to the last row */
+        int pops = fill_open && fill_set && fill_closed && remix_open && remix_set && remix_closed;
+        /* the CCs */
+        song_default();
+        engine_init(RATE);
+        engine_set_playing(1);
+        live.step = 0;
+        while (live.step < 2)
+            render_mono(b2, 64);
+        ui_midi_cc(0, 3, 127);
+        int fill_cc = live.fill_to > 0;
+        ui_midi_cc(0, 3, 127); /* still held: nothing */
+        fill_cc &= live.fill_to > 0;
+        ui_midi_cc(0, 3, 0), ui_midi_cc(0, 3, 127); /* pressed again: off */
+        fill_cc &= live.fill_to == 0;
+        ui_midi_cc(0, 9, 127), ui_midi_cc(0, 119, 64);
+        fill_cc &= song.fill_len == FILL_2BARS && song.fill_style == FST_CHOPS;
+        ui_midi_cc(0, 82, 127), ui_midi_cc(0, 81, 127);
+        int remix_cc = song.remix_style == RST_HALF && live.remix_to > 0 && live.remix_style == RST_HALF;
+        ui_midi_cc(0, 2, 30); /* BREAK 2 */
+        ui_midi_cc(0, 75, 127), ui_midi_cc(0, 76, 0), ui_midi_cc(0, 77, 0), ui_midi_cc(0, 79, 127);
+        int acc_cc = song.pat.acc[1].on && song.pat.acc_depth[1] == 0 && song.pat.skip[1][ROW_HIT] == 95 &&
+                     song.pat.skip[1][ROW_ALT] == 0;
+        ui_midi_cc(0, 80, 127);
+        int chain_cc = !song.chain_on; /* none to play */
+        song.chain_n = 1, song.chain_slot[0] = 0, song.chain_bars[0] = 1;
+        ui_midi_cc(0, 80, 127);
+        chain_cc &= song.chain_on;
+        ui_midi_cc(0, 80, 0);
+        chain_cc &= !song.chain_on;
+        engine_set_playing(0);
+        ui_midi_cc(0, 2, 0);
+        song_default();
+        ui_set_page(PAGE_PATTERN);
+#undef PRESS
+        printf("fill and remix pop-ups: FILL opens %d, its style and settings %d, closes %d; REMIX opens %d, its style "
+               "and settings %d, closes %d; CCs: the fill %d, the remix %d, accents and chances %d, the chain %d "
+               "(want 1: %d)\n",
+               fill_open, fill_set, fill_closed, remix_open, remix_set, remix_closed, fill_cc, remix_cc, acc_cc, chain_cc,
+               pops && fill_cc && remix_cc && acc_cc && chain_cc);
     }
     /* ---- the Brick clock link and MIDI clock-only (midi.c, link.c) */
     {

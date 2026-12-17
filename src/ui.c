@@ -53,7 +53,7 @@ static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
-int ui_modal(void) { return upd_open || np_is_open() || midipop_is_open(); }
+int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open(); }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
@@ -186,7 +186,7 @@ static void groove_edit(int ms)
 }
 
 /* the one-touch fill (R3 on the Brick Pro, a tap of L2 on the Brick) */
-static void fill_toggle(void)
+void fill_toggle(void)
 {
     int r = engine_fill();
     static const char *const what[NFILL_STYLE] = {"FILL", "FILL: CHOPS", "FILL: DROP"};
@@ -419,11 +419,16 @@ void ui_l3(void)
         groove_clear(); /* R2 + L3 */
         changed = 1;
     }
-    else {
-        int r = engine_remix();
-        say(r > 0 ? "REMIX" : r < 0 ? "NO REMIX" : "THE REMIX PLAYS WHILE PLAYING");
-    }
+    else
+        remix_toggle();
     ui_unlock();
+}
+
+void remix_toggle(void)
+{
+    int r = engine_remix();
+    static const char *const what[NREMIX_STYLE] = {"REMIX", "REMIX: CHOPS", "REMIX: HALF"};
+    say("%s", r > 0 ? what[clampi(live.remix_style, 0, NREMIX_STYLE - 1)] : r < 0 ? "NO REMIX" : "THE REMIX PLAYS WHILE PLAYING");
 }
 
 void adjust_param(int v, int p, int dir, int repeats)
@@ -622,9 +627,9 @@ void ui_button(int b, int down)
         if (b == BTN_B)
             b_used = 1;
     }
-    else if (midipop_is_open()) {
+    else if (songpop_is_open()) {
         if (down)
-            midipop_button(b);
+            songpop_button(b);
         if (b == BTN_B)
             b_used = 1;
     }
@@ -930,7 +935,7 @@ void ui_draw(uint32_t *fb)
     draw_fx_overlay();
     draw_update();
     draw_name();
-    draw_midipop();
+    draw_songpop();
     draw_toast();
 }
 
