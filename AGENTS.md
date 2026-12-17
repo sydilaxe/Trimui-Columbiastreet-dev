@@ -86,10 +86,21 @@ set first and the song after it (`song_open` in `src/ui_song.c`), and start-up o
 set. Sets are new on the TrimUI, like the mute scenes.
 
 The break channels' ATTACK, RELEASE and GATE (`B_ATK`, `B_REL`, `B_GATE`, new on the TrimUI) widened
-`Pattern` from v0.12 (`NP` 16, was `NP_V11` 13), so song files are `"CST2"`: `song_read` widens a `"CST1"`
-song's patterns (`song_upgrade_v1`, the new params 0, which is off) and the older-version checks then work
+`Pattern` from v0.12 (`NP` 16, was `NP_V11` 13), so song files were `"CST2"`: `song_read` widens a `"CST1"`
+song's patterns (`song_upgrade`, the new params 0, which is off) and the older-version checks then work
 on the size it has in this layout; the tests write old songs with `write_v1`. All three at 0 keep the
 engine sample for sample as before (`head_env` only runs when one is set).
+
+v0.13 (`"CST3"`, new on the TrimUI) added to `Pattern` the accent cells and their depth (`acc`, `acc_depth`), each
+cell's chance (`skip`, the % skipped) and the bass's own riff (`riff`, `riff_n`, played as RIFF USER, `RIFF_REST` a rest),
+and to `Song` after `slot_in` the chain (`chain_on`, `chain_n`, `chain_slot`, `chain_bars`), the fill's length and style
+(`fill_len`, `fill_style`) and the MIDI notes out (`notes_out`, the device's, like the clock-out settings: a song switching in
+keeps it). `song_upgrade(in, n, s, from)` widens CST1 and CST2 patterns, the new fields 0, which is off; the tests write
+old songs with `write_old` (`write_v1` for CST1). With them off the engine is sample for sample as before (session.wav,
+fill.wav, remix.wav, jumpbeat.wav). The notes out go from the audio thread through a queue (`engine_take_note_out`) to
+`midi_notes_step` in `src/midi.c`, sent from a 1 ms thread when the sound is heard (`aclock_position`). Settings you set once
+for your gear live in pop-ups rather than on the pages (the SONG page's MIDI pop-up: the notes out and the clock out); keep
+the pages to what is played with.
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make

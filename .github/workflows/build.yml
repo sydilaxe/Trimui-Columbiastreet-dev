@@ -118,6 +118,11 @@ jobs:
           grep -q "^name pop-up: .*(want 1: 1)" $r
           grep -q "^song sets: .*(want 1: 1)" $r
           grep -q "^save errors: .*(want 1: 1)" $r
+          # the chain, the fill's length and styles, accents and chances, the notes out, the bass's own riff
+          grep -q "^chain: .*(want 1: 1)" $r
+          grep -q "^fill styles: .*(want 1: 1)" $r
+          grep -q "^notes out: .*(want 1: 1)" $r
+          grep -q "^riff: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r

@@ -45,7 +45,7 @@ extern int scene_on; /* the mute scene on (0, 1) or -1 */
 extern int b_used;   /* B was a modifier this press: letting go of it rolls no rhythm on PATTERN */
 
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a message on screen for a moment */
-int ui_modal(void); /* the update prompt or the name pop-up is up: the buttons are theirs */
+int ui_modal(void); /* the update prompt, the name pop-up or the MIDI pop-up is up: the buttons are theirs */
 static inline int wrap(int x, int n) { return (x % n + n) % n; }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
 static inline int is_dpad(int b) { return b <= BTN_RIGHT; }
@@ -68,6 +68,9 @@ void chop_action(int b, int repeats);
 void draw_chop(void);
 const char *chop_hint(void);
 void draw_name(void);
+/* (midipop_is_open in ui.h) */
+void midipop_button(int b);
+void draw_midipop(void);
 void name_button(int b);
 extern int set_pick; /* the set the SET stop has picked */
 

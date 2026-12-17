@@ -1,4 +1,4 @@
-/* PATTERN: a 5 x 3 grid of Euclidean cells, a row per channel */
+/* PATTERN: a 5 x 4 grid of Euclidean cells, a row per channel: HIT, ROLL and ALT, and ACC (the accents) */
 #include <math.h>
 #include <stdio.h>
 
@@ -6,13 +6,36 @@
 #include "gfx.h"
 #include "ui_int.h"
 
-static const char *const row_names[NROW] = {"HIT", "ROLL", "ALT"};
+#define NCOL (NROW + 1) /* the three rows, then ACC */
+#define COL_ACC NROW
+static const char *const row_names[NCOL] = {"HIT", "ROLL", "ALT", "ACC"};
 static int pat_v, pat_r;
+
+static Cell *cell_at(int v, int r) { return r == COL_ACC ? &song.pat.acc[v] : &song.pat.cell[v][r]; }
+
+/* B + X / Y: a cell's chance (PROB, in 5s), or the ACC cell's depth (how much softer the hits off it play) */
+static void chance_adjust(int dir)
+{
+    if (pat_r == COL_ACC) {
+        uint8_t *d = &song.pat.acc_depth[pat_v];
+        *d = (uint8_t)clampi(*d + 5 * dir, 0, 100);
+        say(*d ? "%s ACC  THE HITS OFF IT %d%% SOFTER" : "%s ACC  NO DEPTH: EVERY HIT FULL", voice_names[pat_v], *d);
+        return;
+    }
+    uint8_t *k = &song.pat.skip[pat_v][pat_r];
+    *k = (uint8_t)clampi(*k - 5 * dir, 0, 95); /* X: likelier */
+    say("%s %s  PROB %d%%", voice_names[pat_v], row_names[pat_r], 100 - *k);
+}
 
 void pattern_action(int b, int repeats)
 {
     (void)repeats;
-    Cell *c = &song.pat.cell[pat_v][pat_r];
+    Cell *c = cell_at(pat_v, pat_r);
+    if (held[BTN_B] && (b == BTN_X || b == BTN_Y)) {
+        b_used = 1;
+        chance_adjust(b == BTN_X ? 1 : -1);
+        return;
+    }
     /* B held is a modifier: up / down for the length, left / right rotate */
     if (held[BTN_B] && is_dpad(b)) {
         b_used = 1;
@@ -31,9 +54,19 @@ void pattern_action(int b, int repeats)
     switch (b) {
     case BTN_UP: pat_v = wrap(pat_v - 1, NV); break;
     case BTN_DOWN: pat_v = wrap(pat_v + 1, NV); break;
-    case BTN_LEFT: pat_r = wrap(pat_r - 1, NROW); break;
-    case BTN_RIGHT: pat_r = wrap(pat_r + 1, NROW); break;
-    case BTN_A: c->on = !c->on; break;
+    case BTN_LEFT: pat_r = wrap(pat_r - 1, NCOL); break;
+    case BTN_RIGHT: pat_r = wrap(pat_r + 1, NCOL); break;
+    case BTN_A:
+        c->on = !c->on;
+        if (pat_r == COL_ACC && c->on) { /* the first time: on the beats, 40% softer off them */
+            if (!c->hits)
+                c->hits = 4, c->steps = 16, c->rot = 0;
+            if (!song.pat.acc_depth[pat_v])
+                song.pat.acc_depth[pat_v] = ACC_DEPTH_DEF;
+            say("%s ACC ON  E(%d,%d), THE HITS OFF IT %d%% SOFTER", voice_names[pat_v], c->hits, c->steps,
+                song.pat.acc_depth[pat_v]);
+        }
+        break;
     case BTN_X:
     case BTN_Y:
         c->hits = (uint8_t)clampi(c->hits + (b == BTN_X ? 1 : -1), 0, c->steps);
@@ -46,8 +79,14 @@ void pattern_b_released(void)
 {
     if (b_used)
         return;
-    Cell *c = &song.pat.cell[pat_v][pat_r];
+    Cell *c = cell_at(pat_v, pat_r);
+    int was = c->on;
     euclid_permute(c);
+    if (pat_r == COL_ACC) { /* an ACC cell rolled stays as it was, on or off */
+        c->on = (uint8_t)was;
+        if (!song.pat.acc_depth[pat_v])
+            song.pat.acc_depth[pat_v] = ACC_DEPTH_DEF;
+    }
     say("%s %s  E(%d,%d) >%d", voice_names[pat_v], row_names[pat_r], c->hits, c->steps, c->rot);
 }
 
@@ -55,17 +94,24 @@ void pattern_b_released(void)
 
 static void draw_cell(int x, int y, int w, int h, int v, int r, int sel)
 {
-    const Cell *c = &song.pat.cell[v][r];
-    uint32_t col = vcol[v];
+    const Cell *c = cell_at(v, r);
+    int acc = r == COL_ACC;
+    uint32_t col = acc ? gfx_mix(vcol[v], 0xffffff, 0.5f) : vcol[v];
     int on = c->on;
     gfx_fill(x, y, w, h, sel ? C_PANEL2 : C_PANEL);
     gfx_rect(x, y, w, h, sel ? 2 : 1, sel ? C_TEXT : C_LINE);
     char s[24];
     snprintf(s, sizeof s, "%s %d/%d", row_names[r], c->hits, c->steps);
-    gfx_text(x + 6, y + 3, s, on ? C_TEXT : C_DIM, FONT_SMALL);
+    gfx_text(x + 5, y + 3, s, on ? C_TEXT : C_DIM, FONT_SMALL);
+    /* top right: a chance under 100% (or ACC's depth), else the rotation */
+    int k = acc ? song.pat.acc_depth[v] : song.pat.skip[v][r];
+    if (acc ? on && k : k) {
+        snprintf(s, sizeof s, acc ? "-%d" : "%d%%", acc ? k : 100 - k);
+        text_r(x + w - 4, y + h - 24, s, C_SOLO, FONT_SMALL);
+    }
     if (c->rot) {
         snprintf(s, sizeof s, ">%d", c->rot);
-        text_r(x + w - 6, y + 3, s, C_DIM, FONT_SMALL);
+        text_r(x + w - 4, y + 3, s, C_DIM, FONT_SMALL);
     }
     int n = c->steps;
     int sx = x + 6, sw = w - 12, sy = y + 30, sh = h - 38;
@@ -73,7 +119,8 @@ static void draw_cell(int x, int y, int w, int h, int v, int r, int sel)
     for (int i = 0; i < n; i++) {
         int x0 = sx + sw * i / n, x1 = sx + sw * (i + 1) / n - 1;
         int hit = euclid_hit(c, i);
-        uint32_t fc = hit ? (on ? col : C_LINE + 0x101010) : C_PANEL2;
+        uint32_t fc = hit ? (on ? (k && !acc ? gfx_mix(C_PANEL2, col, 0.35f + 0.0065f * (100 - k)) : col) : C_LINE + 0x101010)
+                          : C_PANEL2;
         if (i == cur)
             fc = hit && on ? 0xffffff : C_DIM;
         gfx_fill(x0, sy + (hit ? 0 : sh / 3), x1 - x0, hit ? sh : sh / 3, fc);
@@ -115,10 +162,14 @@ void draw_pattern(void)
         float m = meter_disp[v];
         gfx_fill(16, y + rh - 14, 92, 4, C_PANEL2);
         gfx_fill(16, y + rh - 14, (int)(92 * fminf(1.f, m)), 4, col);
-        for (int r = 0; r < NROW; r++)
-            draw_cell(122 + r * 173, y + 2, 168, rh - 6, v, r, v == pat_v && r == pat_r);
+        for (int r = 0; r < NCOL; r++)
+            draw_cell(122 + r * 129, y + 2, 125, rh - 6, v, r, v == pat_v && r == pat_r);
     }
 }
 
 
-const char *pattern_hint(void) { return "A:ON  X/Y:HITS  B+^v:STEPS  B+<>:ROT  B:EUCLID"; }
+const char *pattern_hint(void)
+{
+    return pat_r == COL_ACC ? "A:ON  X/Y:HITS  B+X/Y:DEPTH  B+^v:STEPS  B+<>:ROT"
+                            : "A:ON  X/Y:HITS  B+X/Y:PROB  B+^v:STEPS  B+<>:ROT";
+}

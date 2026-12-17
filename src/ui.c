@@ -53,7 +53,7 @@ static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
-int ui_modal(void) { return upd_open || np_is_open(); }
+int ui_modal(void) { return upd_open || np_is_open() || midipop_is_open(); }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
@@ -189,7 +189,8 @@ static void groove_edit(int ms)
 static void fill_toggle(void)
 {
     int r = engine_fill();
-    say(r > 0 ? "FILL" : r < 0 ? "NO FILL" : "THE FILL PLAYS WHILE PLAYING");
+    static const char *const what[NFILL_STYLE] = {"FILL", "FILL: CHOPS", "FILL: DROP"};
+    say("%s", r > 0 ? what[clampi(live.fill_style, 0, NFILL_STYLE - 1)] : r < 0 ? "NO FILL" : "THE FILL PLAYS WHILE PLAYING");
 }
 
 void ui_fill(void)
@@ -621,6 +622,12 @@ void ui_button(int b, int down)
         if (b == BTN_B)
             b_used = 1;
     }
+    else if (midipop_is_open()) {
+        if (down)
+            midipop_button(b);
+        if (b == BTN_B)
+            b_used = 1;
+    }
     else if (upd_open) {
         if (down)
             update_action(b);
@@ -794,7 +801,7 @@ static void draw_header(void)
     for (int i = 0; i < 16; i++) {
         uint32_t c = i % 4 == 0 ? C_LINE + 0x141414 : C_LINE;
         if (live.fill_to > 0 && bar + i >= live.fill_from && bar + i < live.fill_to)
-            c = C_SOLO; /* where the fill plays */
+            c = live.fill_style == FST_DROP ? C_MUTE : live.fill_style == FST_CHOPS ? 0x46b4ff : C_SOLO; /* where the fill plays */
         else if (live.remix_to > 0 && bar + i >= live.remix_from && bar + i < live.remix_to)
             c = C_PLAY; /* where the remix plays */
         if (i == cur && live.playing)
@@ -923,6 +930,7 @@ void ui_draw(uint32_t *fb)
     draw_fx_overlay();
     draw_update();
     draw_name();
+    draw_midipop();
     draw_toast();
 }
 

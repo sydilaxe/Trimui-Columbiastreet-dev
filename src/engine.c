@@ -1767,16 +1767,22 @@ int engine_remix(void)
     return 1;
 }
 
+void engine_audition_note(int note)
+{
+    sps = sr * 15.f / song.bpm;
+    bass.soft = 0.f;
+    bass_note(clampi(note, 12, 127), 0, 0);
+    if (song.pat.param[V_BASS][S_LEN] >= 17)
+        bass.gate_left = (long)(4 * sps);
+    live.trig_count[V_BASS]++;
+}
+
 void engine_audition(int v)
 {
     sps = sr * 15.f / song.bpm;
     if (v == V_BASS) {
         const int *P = song.pat.param[V_BASS];
-        bass.soft = 0.f;
-        bass_note(12 * (P[S_OCT] + 1) + P[S_ROOT], 0, 0);
-        if (P[S_LEN] >= 17)
-            bass.gate_left = (long)(4 * sps);
-        live.trig_count[v]++;
+        engine_audition_note(12 * (P[S_OCT] + 1) + P[S_ROOT]);
         return;
     }
     const int *P = song.pat.param[v];

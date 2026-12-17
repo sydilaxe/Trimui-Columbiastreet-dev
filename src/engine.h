@@ -313,6 +313,7 @@ void engine_render(int16_t *out, int frames);
 #define STEM_W (3 * NSTEM)
 void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames);
 void engine_audition(int v);
+void engine_audition_note(int note); /* the bass at a MIDI note, as engine_audition plays it */
 /* how a plain hit of slice on break channel v plays, for the CHOP page's picture:
  * the bank samples it runs over (after LENGTH and GATE), and its ATTACK and
  * RELEASE as fractions of that (0..1 together) */

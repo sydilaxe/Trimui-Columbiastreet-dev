@@ -20,12 +20,11 @@ int song_pending = -1; /* the song waiting for its set to load */
  * fields, left / right picks one) */
 #define SG_COLS 5
 #define SG_CHAIN NSLOT       /* CHAIN (on / off), then its entries, then + */
-#define SG_FILL (NSLOT + 1)  /* FILL (its length), STYLE, NOTES (the MIDI notes out) */
+#define SG_FILL (NSLOT + 1)  /* FILL (its length), STYLE */
 #define SG_TEMPO (NSLOT + 2) /* TEMPO, SYNC */
-#define SG_OUT (NSLOT + 3)   /* OUTPUT, CLOCK ON, PPQN, PULSE */
-#define SG_GRV (NSLOT + 4)   /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
-#define SG_PLAY (NSLOT + 5)  /* SWITCH ON, SONG, MIDI, START */
-#define SG_N (NSLOT + 6)
+#define SG_GRV (NSLOT + 3)   /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
+#define SG_PLAY (NSLOT + 4)  /* SWITCH ON, SONG, MIDI (its A: the MIDI pop-up), START */
+#define SG_N (NSLOT + 5)
 static int ts_f, grv_f;
 static int play_f;
 static int chain_f; /* 0 CHAIN, 1 .. song.chain_n its entries, chain_n + 1 the + after them */
@@ -38,7 +37,10 @@ static int fill_f;
 static const char *song_dir = "songs";
 static int song_no, song_cur_no = -1, song_confirm = -1;
 static uint32_t songs_there;
-static int out_f;
+/* the MIDI pop-up (A on MIDI): the deeper settings, the notes out and the clock out on the left channel */
+static void field(int x, int y, int w, int sel, uint32_t selc, const char *name, const char *val, uint32_t valc);
+enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
+static int mp_open, mp_f;
 
 /* ------------------------------------------------------- song files */
 
@@ -157,8 +159,12 @@ static void play_action(int b, int repeats)
         }
         return;
     }
-    if (play_f == 2) { /* MIDI: which way the clock goes over USB */
-        if ((b == BTN_X || b == BTN_Y || b == BTN_A) && !repeats) {
+    if (play_f == 2) { /* MIDI: which way the clock goes over USB; A the MIDI pop-up */
+        if (b == BTN_A && !repeats) {
+            mp_open = 1;
+            return;
+        }
+        if ((b == BTN_X || b == BTN_Y) && !repeats) {
             song.midi_mode = (uint8_t)wrap(song.midi_mode + (b == BTN_Y ? -1 : 1), NMIDIMODE);
             static const char *const what[NMIDIMODE] = {"SENDS CLOCK, FOLLOWS ONE COMING IN", "SENDS CLOCK ALWAYS",
                                                         "FOLLOWS CLOCK ONLY", "NO CLOCK"};
@@ -309,17 +315,87 @@ static void fill_action(int b, int repeats)
                         : song.fill_len == FILL_2BARS ? "TO THE END OF THE NEXT BAR"
                                                       : "TO THE BAR LINE");
     }
-    else if (fill_f == 1) {
+    else {
         song.fill_style = (uint8_t)wrap(song.fill_style + d, NFILL_STYLE);
         static const char *const what[NFILL_STYLE] = {"THE DRUMMER'S, ON THE KICK AND SNARE",
                                                      "THE OTHER BREAKS CUT UP", "THE BREAKS DROP OUT TO THE ONE"};
         say("FILL STYLE %s: %s", fill_style_name(song.fill_style), what[song.fill_style]);
     }
-    else {
+}
+
+int midipop_is_open(void) { return mp_open; }
+
+/* the MIDI pop-up's buttons: up / down a setting, X / Y (or left / right) change it, A or B closes it */
+void midipop_button(int b)
+{
+    if (b == BTN_A || b == BTN_B || b == BTN_MENU) {
+        mp_open = 0;
+        return;
+    }
+    if (b == BTN_UP || b == BTN_DOWN) {
+        mp_f = wrap(mp_f + (b == BTN_DOWN ? 1 : -1), MP_N);
+        return;
+    }
+    if (b != BTN_X && b != BTN_Y && b != BTN_LEFT && b != BTN_RIGHT)
+        return;
+    int d = b == BTN_Y || b == BTN_LEFT ? -1 : 1;
+    changed = 1;
+    switch (mp_f) {
+    case MP_NOTES: {
         song.notes_out = (uint8_t)wrap(song.notes_out + d, NNOTES);
         static const char *const what[NNOTES] = {"NO NOTES OUT", "BREAKS ON CH 1-4, BASS ON 5",
                                                  "BREAKS AS A DRUM KIT ON CH 10, BASS ON 5"};
-        say("MIDI NOTES OUT %s: %s", notes_out_name(song.notes_out), what[song.notes_out]);
+        say("NOTES OUT %s: %s", notes_out_name(song.notes_out), what[song.notes_out]);
+        break;
+    }
+    case MP_OUTPUT:
+        song.out_mode = !song.out_mode;
+        say("%s", song.out_mode == OUT_MONO_CLOCK ? "MONO AUDIO + CLOCK OUT" : "STEREO OUT");
+        break;
+    case MP_SIDE:
+        song.clk_side = !song.clk_side;
+        say("CLOCK ON THE %s", song.clk_side ? "LEFT" : "RIGHT");
+        break;
+    case MP_PPQN: {
+        song.clk_ppqn = clampi(song.clk_ppqn + d, 0, NPPQN - 1);
+        int q = clk_ppqn_value(song.clk_ppqn);
+        say("%d PPQN%s", q, q == 2 ? "  POCKET OPERATOR / VOLCA" : q == 24 ? "  DIN SYNC" : "");
+        break;
+    }
+    case MP_PULSE: song.clk_width = clampi(song.clk_width + d, 1, 20); break;
+    }
+}
+
+void draw_midipop(void)
+{
+    if (!mp_open)
+        return;
+    int w = 420, h = 52 + MP_N * ROW_STEP, x = (SCREEN_W - w) / 2, y = 70;
+    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
+    gfx_fill(x, y, w, h, C_PANEL);
+    gfx_rect(x, y, w, h, 2, C_ACCENT);
+    gfx_text(x + 14, y + 12, "MIDI AND CLOCK OUT", C_TEXT, FONT_SMALL);
+    int clk = song.out_mode == OUT_MONO_CLOCK;
+    static const char *const nm[MP_N] = {"NOTES OUT", "OUTPUT", "CLOCK ON", "PPQN", "PULSE"};
+    for (int k = 0; k < MP_N; k++) {
+        char val[24];
+        uint32_t vc = C_TEXT;
+        switch (k) {
+        case MP_NOTES:
+            snprintf(val, sizeof val, "%s", notes_out_name(song.notes_out));
+            vc = song.notes_out ? (midi_ports() ? C_PLAY : C_TEXT) : C_DIM;
+            break;
+        case MP_OUTPUT:
+            snprintf(val, sizeof val, "%s", clk ? "MONO+CLOCK" : "STEREO");
+            vc = clk ? C_ACCENT : C_TEXT;
+            break;
+        case MP_SIDE: snprintf(val, sizeof val, "%s", song.clk_side ? "LEFT" : "RIGHT"); break;
+        case MP_PPQN: snprintf(val, sizeof val, "%d", clk_ppqn_value(song.clk_ppqn)); break;
+        default: snprintf(val, sizeof val, "%dMS", song.clk_width); break;
+        }
+        if (k > MP_OUTPUT && !clk)
+            vc = C_DIM; /* the clock's settings, unused with stereo out */
+        field(x + 12, y + 40 + k * ROW_STEP, w - 24, mp_f == k, C_ACCENT, nm[k], val, vc);
     }
 }
 
@@ -344,14 +420,12 @@ void song_action(int b, int repeats)
             song_cur = (song_cur / SG_COLS) * SG_COLS + wrap(song_cur % SG_COLS + d, SG_COLS);
         else if (song_cur == SG_TEMPO)
             ts_f = wrap(ts_f + d, 2);
-        else if (song_cur == SG_OUT)
-            out_f = wrap(out_f + d, 4);
         else if (song_cur == SG_GRV)
             grv_f = wrap(grv_f + d, 4);
         else if (song_cur == SG_PLAY)
             play_f = wrap(play_f + d, 4);
         else if (song_cur == SG_FILL)
-            fill_f = wrap(fill_f + d, 3);
+            fill_f = wrap(fill_f + d, 2);
         else if (song_cur == SG_CHAIN)
             chain_f = wrap(chain_f + d, chain_fields());
         song_confirm = -1;
@@ -389,27 +463,6 @@ void song_action(int b, int repeats)
             else
                 say("WIFI SYNC  %s", sync_mode_names[song.sync_mode]);
         }
-        return;
-    }
-    if (song_cur == SG_OUT) {
-        if (b != BTN_X && b != BTN_Y && b != BTN_A)
-            return;
-        int d = b == BTN_Y ? -1 : 1;
-        if (out_f == 0 && !repeats) {
-            song.out_mode = !song.out_mode;
-            say("%s", song.out_mode == OUT_MONO_CLOCK ? "MONO AUDIO + CLOCK OUT" : "STEREO OUT");
-        }
-        else if (out_f == 1 && !repeats) {
-            song.clk_side = !song.clk_side;
-            say("CLOCK ON THE %s", song.clk_side ? "LEFT" : "RIGHT");
-        }
-        else if (out_f == 2 && b != BTN_A) {
-            song.clk_ppqn = clampi(song.clk_ppqn + d, 0, NPPQN - 1);
-            int q = clk_ppqn_value(song.clk_ppqn);
-            say("%d PPQN%s", q, q == 2 ? "  POCKET OPERATOR / VOLCA" : q == 24 ? "  DIN SYNC" : "");
-        }
-        else if (out_f == 3 && b != BTN_A)
-            song.clk_width = clampi(song.clk_width + d, 1, 20);
         return;
     }
     int i = song_cur;
@@ -526,15 +579,13 @@ void draw_song(void)
     int y = BODY_Y + 138;
     draw_chain(y);
     y += ROW_STEP;
-    /* the fill and the notes out */
+    /* the fill */
     {
         int row = song_cur == SG_FILL;
-        static const char *const nm[3] = {"FILL", "STYLE", "NOTES"};
-        const char *val[3] = {fill_len_name(song.fill_len), fill_style_name(song.fill_style), notes_out_name(song.notes_out)};
-        for (int k = 0; k < 3; k++) {
-            uint32_t vc = k == 2 ? (song.notes_out ? (midi_ports() ? C_PLAY : C_TEXT) : C_DIM) : C_TEXT;
-            field(8 + k * 209, y, 205, row && fill_f == k, C_SOLO, nm[k], val[k], vc);
-        }
+        static const char *const nm[2] = {"FILL", "STYLE"};
+        const char *val[2] = {fill_len_name(song.fill_len), fill_style_name(song.fill_style)};
+        for (int k = 0; k < 2; k++)
+            field(8 + k * 316, y, 308, row && fill_f == k, C_SOLO, nm[k], val[k], C_TEXT);
     }
     y += ROW_STEP;
     /* TEMPO and SYNC in one row */
@@ -556,26 +607,6 @@ void draw_song(void)
                 snprintf(val, sizeof val, "%s  ALONE", sync_mode_names[song.sync_mode]);
         }
         field(8 + k * 316, y, 308, song_cur == SG_TEMPO && ts_f == k, C_ACCENT, k ? "SYNC" : "TEMPO", val, C_TEXT);
-    }
-    y += ROW_STEP;
-    /* the output: four settings in one row */
-    {
-        int row = song_cur == SG_OUT, clk = song.out_mode == OUT_MONO_CLOCK;
-        static const char *const nm[4] = {"OUTPUT", "CLOCK ON", "PPQN", "PULSE"};
-        for (int k = 0; k < 4; k++) {
-            int on = k == 0 || clk;
-            char val[24];
-            if (k == 0)
-                snprintf(val, sizeof val, "%s", clk ? "MONO+CLK" : "STEREO");
-            else if (k == 1)
-                snprintf(val, sizeof val, "%s", song.clk_side ? "LEFT" : "RIGHT");
-            else if (k == 2)
-                snprintf(val, sizeof val, "%d", clk_ppqn_value(song.clk_ppqn));
-            else
-                snprintf(val, sizeof val, "%dMS", song.clk_width);
-            field(8 + k * 157, y, 150, row && out_f == k, C_ACCENT, nm[k], val,
-                  on ? (k == 0 && clk ? C_ACCENT : C_TEXT) : C_DIM);
-        }
     }
     y += ROW_STEP;
     /* the groove kept with the pattern */
@@ -651,18 +682,18 @@ void slot_load_say(int i)
 int song_repeatable(int b)
 {
     (void)b;
-    return (song_cur == SG_TEMPO && ts_f == 0) || (song_cur == SG_OUT && out_f >= 2) || (song_cur == SG_GRV && grv_f != 2) ||
+    return (song_cur == SG_TEMPO && ts_f == 0) || (song_cur == SG_GRV && grv_f != 2) ||
            (song_cur == SG_PLAY && play_f == 1) || (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n);
 }
 
 const char *song_hint(void)
 {
+    if (mp_open)
+        return "^v:SETTING  X/Y:CHANGE  A/B:CLOSE";
     if (song_cur < NSLOT)
         return "A:LOAD  X:SAVE  R2+Y:CLEAR  HOLD MENU:AUDIO";
     if (song_cur == SG_TEMPO)
         return ts_f == 0 ? "<>:SETTING  X/Y:TEMPO  R2+X:TAP" : "<>:SETTING  X/Y:SYNC MODE";
-    if (song_cur == SG_OUT)
-        return "<>:SETTING  X/Y:+/-";
     if (song_cur == SG_GRV)
         return "<>:SETTING  X/Y:+/-  A:OFF";
     if (song_cur == SG_FILL)
@@ -675,6 +706,6 @@ const char *song_hint(void)
         return "X/Y:SLOT  B+X/Y:BARS  A:PLAY FROM HERE  R2+Y:REMOVE";
     }
     static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B:SAVE",
-                                        "<>:SETTING  X/Y:MIDI CLOCK", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};
+                                        "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};
     return play[play_f];
 }
