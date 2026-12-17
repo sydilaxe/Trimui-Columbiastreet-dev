@@ -762,7 +762,9 @@ SHA-256) into `third_party/mbedtls/` (not committed) and links in statically.
 | --- | --- |
 | `src/engine.c` | Sequencer, slice playback, channel effects, bass voices, bus, save / load |
 | `src/breaks.c` | WAV loading, sets of breaks and switching them, onset slicing, bass pitch detection |
-| `src/ui.c` | Pages, input, drawing |
+| `src/ui.c` | What the pages share: the buttons, the header and footer, the groove, the fill, the mute scenes (`src/ui_int.h`) |
+| `src/ui_pattern.c`, `ui_chop.c`, `ui_bass.c`, `ui_mix.c`, `ui_song.c` | Each page: its buttons, its drawing and its footer |
+| `src/ui_midi.c` | The MIDI CCs and their chart |
 | `src/gfx.c`, `src/font_data.h` | Framebuffer drawing and the font |
 | `src/sampler.c` | The sampler: one for each break channel, records its input pair, the output or the link in time, cut and swapped in live |
 | `src/update.c`, `src/net.c` | Self-update: GitHub's latest release, the download and unzip; HTTPS |

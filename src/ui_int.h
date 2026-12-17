@@ -1,0 +1,89 @@
+/* What the UI's files share (src/ui*.c), not for the rest of the program: ui.h is.
+ *
+ *   ui.c          the state every page shares, the buttons, the tick, the header and footer, the
+ *                 groove, the fill, half time, the mute scenes, the update prompt, the pages' drawing
+ *   ui_pattern.c  PATTERN
+ *   ui_chop.c     CHOP: the SAMPLE, CHOP and SET stops, the name pop-up, the params
+ *   ui_bass.c     BASS, and its riff editor
+ *   ui_mix.c      MIX
+ *   ui_song.c     SONG: the slots, the chain, the song files, the settings rows
+ *   ui_midi.c     the MIDI CCs and their chart
+ *
+ * Each page has its <page>_action (a button pressed, or repeating while held), draw_<page> and
+ * <page>_hint (the footer's keys). */
+#pragma once
+#include <stdint.h>
+
+#include "engine.h"
+#include "ui.h"
+
+#define C_BG 0x0b0c10
+#define C_PANEL 0x15171e
+#define C_PANEL2 0x20232d
+#define C_LINE 0x323644
+#define C_TEXT 0xeceef4
+#define C_DIM 0x6d7286
+#define C_ACCENT 0xff5a2a /* brick orange */
+#define C_PLAY 0x3cdc78
+#define C_MUTE 0xff3c50
+#define C_SOLO 0xffd23c
+#define C_GROOVE 0x7ad87a
+
+#define HEADER_H 44
+#define BODY_Y 58
+#define FOOTER_Y 452
+
+extern const uint32_t vcol[NV]; /* each channel's colour */
+
+/* ui.c: what every page sees */
+extern int page;
+extern int held[BTN_COUNT]; /* the buttons down now */
+extern int changed;         /* something to save (ui_take_changed) */
+extern uint32_t now_ms;
+extern float meter_disp[NV + 1], flash[NV];
+extern int scene_on; /* the mute scene on (0, 1) or -1 */
+extern int b_used;   /* B was a modifier this press: letting go of it rolls no rhythm on PATTERN */
+
+void say(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a message on screen for a moment */
+int ui_modal(void); /* the update prompt or the name pop-up is up: the buttons are theirs */
+static inline int wrap(int x, int n) { return (x % n + n) % n; }
+static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
+static inline int is_dpad(int b) { return b <= BTN_RIGHT; }
+void adjust_param(int v, int p, int dir, int repeats); /* X / Y on a channel's param */
+void scene_toggle(int k);
+void groove_say(const char *what);
+int groove_kept(void);
+void text_c(int cx, int y, const char *s, uint32_t c, int font);
+void text_r(int rx, int y, const char *s, uint32_t c, int font);
+/* order: the params in the order they're laid out, or NULL for 0..n-1 */
+void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh);
+
+/* the pages */
+void pattern_action(int b, int repeats);
+void pattern_b_released(void);
+void draw_pattern(void);
+const char *pattern_hint(void);
+
+void chop_action(int b, int repeats);
+void draw_chop(void);
+const char *chop_hint(void);
+void draw_name(void);
+void name_button(int b);
+extern int set_pick; /* the set the SET stop has picked */
+
+void bass_action(int b, int repeats);
+void draw_bass(void);
+const char *bass_hint(void);
+
+void mix_action(int b, int repeats);
+void draw_mix(void);
+const char *mix_hint(void);
+
+void song_action(int b, int repeats);
+void draw_song(void);
+const char *song_hint(void);
+int song_repeatable(int b); /* X / Y repeat while held on the SONG page's stop */
+void songs_scan(void);
+void song_set_poll(void);    /* a set of breaks loaded: in, and the song waiting for it */
+extern int song_pending;     /* the song waiting for its set to load, or -1 */
+void slot_load_say(int i);   /* slot i in (at the next SWITCH while playing), and say so */

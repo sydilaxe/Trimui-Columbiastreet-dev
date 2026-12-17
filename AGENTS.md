@@ -63,7 +63,7 @@ and has room (its own 32: `MAX_SET_BANKS`; `MAX_BANKS` keeps four more for REC1-
 break of the set's (S01, S02..., `breaks_set_add_name`), written into its folder as `Snn_<bars>BAR.wav`; the
 SET stop's + NEW SET makes an empty one (`breaks_new_set`: `breaks/SAMPLESn` with a `.sampleset` mark, listed and
 loaded while empty, with a silent EMPTY bank the first recording replaces). The CHOP stop's A opens brickio's name
-pop-up (`namepop`, drawn and fed by `src/ui.c`, `modal()` while it is up): the channel's break, a recording in `rec/`
+pop-up (`namepop`, drawn and fed by `src/ui_chop.c`, `ui_modal()` while it is up): the channel's break, a recording in `rec/`
 or a break of a user set (not DIRT), renamed and moved into a set folder or a new one (`breaks_bank_file`,
 `breaks_bank_move`, keeping what followed the old name's first `_`); `make test` checks it (`name pop-up`).
 
@@ -82,7 +82,7 @@ synthesised. They come in sets, one loaded at a time: each folder in `breaks/` i
 pre-chopped break. The CHOP page's SET stop (up from BREAK) loads another on a thread and swaps it
 in under the audio lock (`engine_banks_changed`); the pick is kept in `breakset.txt`. A song saves
 its set's name (`Song.break_set`, after the v0.6 fields); opening one with another set loads that
-set first and the song after it (`song_open` in `src/ui.c`), and start-up opens `columbia.sav`'s
+set first and the song after it (`song_open` in `src/ui_song.c`), and start-up opens `columbia.sav`'s
 set. Sets are new on the TrimUI, like the mute scenes.
 
 The break channels' ATTACK, RELEASE and GATE (`B_ATK`, `B_REL`, `B_GATE`, new on the TrimUI) widened
@@ -92,7 +92,7 @@ on the size it has in this layout; the tests write old songs with `write_v1`. Al
 engine sample for sample as before (`head_env` only runs when one is set).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
-table for the sticks) and the footer hints in `src/ui.c`. When you change the engine, run `make
+table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).
 
 The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through
