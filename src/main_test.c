@@ -396,6 +396,8 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
  * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
  * field at cut (an offset in this layout) begins, as that version ended; the
  * bank names follow as they were. 1 if written */
+static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12) */
+static size_t old_pat(void) { return old_from == 1 ? sizeof(PatternV11) : sizeof(PatternV12); }
 static size_t v1_off(size_t at)
 {
     size_t k = 0, pn = sizeof(Pattern);
@@ -407,11 +409,18 @@ static size_t v1_off(size_t at)
     for (int i = 0; i < NSLOT - NSLOT_V4; i++)
         if (at >= offsetof(Song, slot_more) + (i + 1) * pn)
             k++;
-    return at - k * (pn - sizeof(PatternV11));
+    return at - k * (pn - old_pat());
 }
 
 static void v1_pat(unsigned char *o, const Pattern *p)
 {
+    if (old_from == 2) { /* v0.12: this layout up to the ACC cells */
+        PatternV12 t;
+        memset(&t, 0, sizeof t);
+        memcpy(&t, p, offsetof(Pattern, acc));
+        memcpy(o, &t, sizeof t);
+        return;
+    }
     PatternV11 t;
     memset(&t, 0, sizeof t);
     memcpy(t.cell, p->cell, sizeof t.cell);
@@ -421,8 +430,9 @@ static void v1_pat(unsigned char *o, const Pattern *p)
     memcpy(o, &t, sizeof t);
 }
 
-static int write_v1(const char *src, const char *dst, size_t cut)
+static int write_old(const char *src, const char *dst, size_t cut, int from)
 {
+    old_from = from;
     static unsigned char in[sizeof(Song) + 4096], o[sizeof(Song)];
     FILE *f = fopen(src, "rb");
     if (!f)
@@ -447,7 +457,7 @@ static int write_v1(const char *src, const char *dst, size_t cut)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {0x31545343u, (uint32_t)v1_off(cut)}; /* "CST1" */
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : 0x32545343u, (uint32_t)v1_off(cut)}; /* "CST1", "CST2" */
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
     if (!f)
@@ -455,6 +465,8 @@ static int write_v1(const char *src, const char *dst, size_t cut)
     int ok = fwrite(o, hdr[1], 1, f) == 1 && fwrite(in + sizeof(Song), got - sizeof(Song), 1, f) == 1;
     return fclose(f) == 0 && ok;
 }
+/* as a v0.11 or older build saved it */
+static int write_v1(const char *src, const char *dst, size_t cut) { return write_old(src, dst, cut, 1); }
 
 static int stress_stop;
 static RouteBox stress_box;
@@ -1514,13 +1526,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x32545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x33545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST2 %d, read back %d (want 1: %d)\n",
+               "saved as CST3 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -2301,6 +2313,76 @@ int main(int argc, char **argv)
         printf("slots: %d, I and J saved and loaded %d, v0.4 save %d; switch on the beat %d, 1/2 bar %d, bar %d, "
                "2 bars %d, 4 bars %d (want 1: %d)\n",
                NSLOT, ij, v4ok, at[0], at[1], at[2], at[3], at[4], NSLOT == 10 && ij && v4ok && want_at);
+    }
+    /* ---- the chain: A for a bar, C for two, B for one, round again, each in at its bar line; A on an entry
+     * jumps to it at the next bar; a slot loaded by hand lets the chain go; kept in the song */
+    {
+        song_default();
+        engine_init(RATE);
+        for (int i = 0; i < 3; i++) {
+            song.pat.param[0][B_PITCH] = i + 1;
+            slot_save(i);
+        }
+        song.pat.param[0][B_PITCH] = 0;
+        song.chain_n = 3;
+        song.chain_slot[0] = 0, song.chain_bars[0] = 1;
+        song.chain_slot[1] = 2, song.chain_bars[1] = 2;
+        song.chain_slot[2] = 1, song.chain_bars[2] = 1;
+        song.chain_on = 1;
+        engine_set_playing(1);
+        static float b2[64];
+        int seen[6] = {-1, -1, -1, -1, -1, -1}, at[6] = {0}, ns = 0, last = -2;
+        for (int n = 0; n < 400000 && live.step < 80; n++) {
+            render_mono(b2, 64);
+            int p = song.pat.param[0][B_PITCH];
+            if (p != last && ns < 6)
+                seen[ns] = p, at[ns] = live.step, ns++, last = p;
+        }
+        int order = ns >= 4 && seen[0] == 1 && at[0] == 0 && seen[1] == 3 && at[1] == 16 && seen[2] == 2 &&
+                    at[2] == 48 && seen[3] == 1 && at[3] == 64;
+        /* A on the third entry: B at the next bar line */
+        ui_lock();
+        chain_jump(2);
+        ui_unlock();
+        int from = live.step, jumped = -1;
+        for (int n = 0; n < 400000 && jumped < 0; n++) {
+            render_mono(b2, 64);
+            if (live.chain_pos == 2)
+                jumped = live.step;
+        }
+        int jump_ok = jumped == ((from >> 4) + 1) * 16 && song.pat.param[0][B_PITCH] == 2;
+        /* by hand, from the SONG page: slot A lets the chain go */
+        ui_set_page(PAGE_SONG);
+        int was = live.cur_slot;
+        ui_midi_cc(0, 116, 0); /* the pattern slot CC: A */
+        int let_go = !song.chain_on && live.chain_pos == -1 && was != 0;
+        ui_lock();
+        chain_jump(1);
+        ui_unlock();
+        for (int n = 0; n < 400000 && live.chain_pos != 1; n++)
+            render_mono(b2, 64);
+        for (int n = 0; n < 2000; n++)
+            render_mono(b2, 64);
+        {
+            char path[700];
+            ui_draw(fb);
+            snprintf(path, sizeof path, "%s/chain.ppm", out);
+            write_ppm(path, fb);
+        }
+        engine_set_playing(0);
+        char cp[600];
+        snprintf(cp, sizeof cp, "%s/chain.sav", out);
+        song.chain_on = 1;
+        song_save(cp);
+        song_default();
+        int kept = song_load(cp) && song.chain_on && song.chain_n == 3 && song.chain_slot[1] == 2 && song.chain_bars[1] == 2;
+        write_old(cp, cp, offsetof(Song, chain_on), 2); /* as v0.12 saved it: no chain */
+        song_default();
+        int old = song_load(cp) && !song.chain_on && !song.chain_n && *song_slot_used(&song, 2) &&
+                  song_slot(&song, 2)->param[0][B_PITCH] == 3;
+        printf("chain: A at %d, C at %d, B at %d, A again at %d %d; a jump to entry 3 at the bar line %d; a slot by hand lets it "
+               "go %d; kept %d; a v0.12 song loads without one %d (want 1: %d)\n",
+               at[0], at[1], at[2], at[3], order, jump_ok, let_go, kept, old, order && jump_ok && let_go && kept && old);
     }
     /* ---- song files from the SONG page: B saves the set (B twice over one
      * already there), A loads it, now when stopped and on the next SWITCH ON

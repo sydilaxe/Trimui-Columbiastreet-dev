@@ -10,17 +10,18 @@
 #include "aclock.h"
 #include "breaks.h"
 
-/* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE: older builds
- * then refuse a newer song rather than misread it. A "CST1" song loads,
- * brought up to the new layout (song_upgrade_v1) */
-#define SONG_MAGIC 0x32545343u    /* "CST2" */
+/* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, and "CST3" from v0.13, when they grew the ACC
+ * cells, the chances and the bass's own riff: older builds then refuse a newer song rather than misread it. A
+ * "CST1" or "CST2" song loads, brought up to the new layout (song_upgrade) */
+#define SONG_MAGIC 0x33545343u    /* "CST3" */
+#define SONG_MAGIC_V2 0x32545343u /* "CST2": v0.12 */
 #define SONG_MAGIC_V1 0x31545343u /* "CST1": up to v0.11 */
 /* a v0.1 save: the same song without the output settings at the end */
 #define SONG_SIZE_V1 offsetof(Song, out_mode)
 #define SONG_SIZE_V2 offsetof(Song, scene_mute) /* up to v0.3: no mute scenes */
 
 Song song;
-Live live = {.fx = -1, .queued_slot = -1, .cur_slot = -1};
+Live live = {.fx = -1, .queued_slot = -1, .cur_slot = -1, .chain_pos = -1};
 
 const char *const voice_names[NV] = {"BRK1", "BRK2", "BRK3", "BRK4", "BASS"};
 
@@ -78,9 +79,30 @@ static const Riff riffs[] = {
     {"ROLLER", 8, {0, 0, 12, 0, 10, 0, 7, 5}},
 };
 #define NRIFF ((int)(sizeof riffs / sizeof riffs[0]))
-const char *riff_name(int i) { return riffs[clampi(i, 0, NRIFF - 1)].name; }
-int riff_len(int i) { return riffs[clampi(i, 0, NRIFF - 1)].n; }
-int riff_note(int i, int k) { const Riff *r = &riffs[clampi(i, 0, NRIFF - 1)]; return r->note[k % r->n]; }
+/* after the presets, RIFF USER: the pattern's own (song.pat.riff, edited on the BASS page) */
+#define RIFF_USER NRIFF
+const char *riff_name(int i) { return i >= RIFF_USER ? "USER" : riffs[clampi(i, 0, NRIFF - 1)].name; }
+int riff_len(int i)
+{
+    if (i >= RIFF_USER)
+        return song.pat.riff_n ? clampi(song.pat.riff_n, 1, RIFF_MAX) : 1;
+    return riffs[clampi(i, 0, NRIFF - 1)].n;
+}
+int riff_note(int i, int k)
+{
+    if (i >= RIFF_USER)
+        return song.pat.riff_n ? song.pat.riff[k % riff_len(i)] : 0;
+    const Riff *r = &riffs[clampi(i, 0, NRIFF - 1)];
+    return r->note[k % r->n];
+}
+int riff_user(void) { return RIFF_USER; }
+
+static const char *const fill_len_names[NFILL_LEN] = {"BAR", "1/2 BAR", "2 BARS"};
+static const char *const fill_style_names[NFILL_STYLE] = {"DRUMMER", "CHOPS", "DROP"};
+static const char *const notes_out_names[NNOTES] = {"OFF", "CH 1-5", "GM DRUMS"};
+const char *fill_len_name(int i) { return fill_len_names[clampi(i, 0, NFILL_LEN - 1)]; }
+const char *fill_style_name(int i) { return fill_style_names[clampi(i, 0, NFILL_STYLE - 1)]; }
+const char *notes_out_name(int i) { return notes_out_names[clampi(i, 0, NNOTES - 1)]; }
 
 /* the L2 sweep: how long the filter takes to close */
 static const char *const sweep_names[] = {"1/4", "1/2", "1BAR", "2BAR"};
@@ -104,7 +126,7 @@ int param_max(int v, int p)
         if (p == S_WAVE)
             return NWAVE_SYNTH + nbass - 1;
         if (p == S_RIFF)
-            return NRIFF - 1;
+            return RIFF_USER;
         return bass_defs[p].max;
     }
     if (p == B_BANK)
@@ -604,6 +626,80 @@ static void in_open(BrkCh *c, double len, float vel, const int *P)
     c->h[0] = n;
 }
 
+/* ------------------------------------------------- the hits as MIDI notes
+ * (song.notes_out). The audio thread queues each hit the sequencer plays (its pattern, ghosts, rolls, fills,
+ * the remix: not MIDI notes coming in, nor an audition) with the engine's position, and the note off when the
+ * channel's note lets go: a break's after a 16th or at its next hit, the bass's after its LENGTH or at its next
+ * note. midi.c sends them as that position is heard. One writer (the audio thread), one reader */
+#define NOTEOQ 512
+static NoteOut noteoq[NOTEOQ];
+static volatile unsigned noteo_w, noteo_r;
+static int out_ok; /* the hit playing now is the sequencer's: it goes out as a note */
+static struct {
+    int note;     /* the note channel v holds out, or -1 */
+    uint8_t status;
+    double off;   /* when it lets go */
+} out_held[NV] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+
+static void note_push(double pos, int status, int note, int vel)
+{
+    if (noteo_w - noteo_r >= NOTEOQ)
+        return; /* nobody is taking them */
+    noteoq[noteo_w % NOTEOQ] = (NoteOut){pos, (uint8_t)status, (uint8_t)clampi(note, 0, 127), (uint8_t)clampi(vel, 0, 127)};
+    __sync_synchronize();
+    noteo_w++;
+}
+
+int engine_take_note_out(NoteOut *ev)
+{
+    if (noteo_r == noteo_w)
+        return 0;
+    __sync_synchronize();
+    *ev = noteoq[noteo_r % NOTEOQ];
+    __sync_synchronize();
+    noteo_r++;
+    return 1;
+}
+
+/* channel v's note lets go at pos (if it holds one) */
+static void note_release(int v, double pos)
+{
+    if (out_held[v].note < 0)
+        return;
+    note_push(pos, out_held[v].status, out_held[v].note, 0);
+    out_held[v].note = -1;
+}
+
+/* the notes due to let go by pos (each block's end), or all of them (stopping) */
+static void notes_release_due(double pos, int all)
+{
+    for (int v = 0; v < NV; v++)
+        if (out_held[v].note >= 0 && (all || out_held[v].off <= pos))
+            note_release(v, all && out_held[v].off > pos ? pos : out_held[v].off);
+}
+
+/* a hit out as a note: channel v (V_BASS: note is its pitch; a break: the slice), for len 16ths */
+static void note_out(int v, int note, float vel, double len)
+{
+    if (!out_ok || song.notes_out == NOTES_OFF || song.notes_out >= NNOTES || !live.playing)
+        return;
+    double now = engine_position();
+    note_release(v, now);
+    int status = 0x90 | v;
+    if (v < NBRK) {
+        const Bank *b = chan_bank(v);
+        if (song.notes_out == NOTES_GM) {
+            int t = b && note < b->nslices ? b->tag[note] : 0;
+            status = 0x99, note = t & TAG_KICK ? 36 : t & TAG_SNARE ? 38 : 42;
+        }
+        else
+            note = 36 + note % 92; /* as engine_note takes them in, 36 (C1) the first slice */
+    }
+    int v127 = (int)lroundf(vel * 127.f);
+    note_push(now, status, note, v127 < 1 ? 1 : v127);
+    out_held[v].note = note, out_held[v].status = (uint8_t)status, out_held[v].off = now + len;
+}
+
 static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int grid)
 {
     BrkCh *c = &brk[v];
@@ -611,6 +707,7 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
     if (!b || b->nslices < 1)
         return;
     slice = ((slice % b->nslices) + b->nslices) % b->nslices;
+    note_out(v, slice, vel, 1.0);
     const int *P = song.pat.param[v];
     int im = song.in_mode[v];
     if (im == IN_THRU) { /* the input plays all the time; the hit plays nothing */
@@ -729,6 +826,32 @@ static int brk_pick(int v, int step)
 
 static float step_gain = 1.f; /* BREATH's dynamics for the step playing (engine_step_gain) */
 
+/* the ACC cell: 1 on its steps, 1 - depth off them; 1 everywhere while it is off or has no hits */
+static float acc_gain(int v, int step)
+{
+    const Cell *a = &song.pat.acc[v];
+    int d = song.pat.acc_depth[v];
+    if (!a->on || a->hits < 1 || d <= 0)
+        return 1.f;
+    return euclid_hit(a, step) ? 1.f : 1.f - clampi(d, 0, 100) / 100.f;
+}
+
+/* each cell's chance (PROB): a hit left out skip % of the time, from a generator of its own so the
+ * others' (RAND, ALT's RAND) run as before */
+static uint32_t prng = 0x6a09e667u;
+static int chance(int v, int flags)
+{
+    for (int r = 0; r < NROW; r++) {
+        int k = song.pat.skip[v][r];
+        if (!(flags >> r & 1) || k <= 0)
+            continue;
+        prng ^= prng << 13, prng ^= prng >> 17, prng ^= prng << 5;
+        if ((int)(prng % 100u) < k)
+            flags &= ~(1 << r);
+    }
+    return flags;
+}
+
 static void brk_trigger(int v, int flags, int step)
 {
     BrkCh *c = &brk[v];
@@ -761,7 +884,7 @@ static void brk_trigger(int v, int flags, int step)
     if (grid && flags == TRIG_HIT && c->h[0].on && c->h[0].rel >= 1.f && c->h[0].b == b && c->h[0].inc > 0 &&
         (c->h[0].slice == slice || !bank_slice_exact(b, step)))
         return;
-    float vel = (flags & TRIG_ROLL ? 0.7f : 1.f) * step_gain;
+    float vel = (flags & TRIG_ROLL ? 0.7f : 1.f) * step_gain * acc_gain(v, step);
     brk_play_ex(v, slice, rev, semis, vel, grid);
     c->rat_left = 0;
     if (flags & TRIG_ROLL) {
@@ -863,6 +986,7 @@ typedef struct {
     int riff_pos;
     int rat_left, rat_cd, rat_int;
     int rat_note;
+    float soft; /* how much softer the note plays: an unaccented hit (ACC), 0 otherwise */
 } BassV;
 
 static BassV bass;
@@ -897,14 +1021,31 @@ static void bass_note(int note, int legato_ok, int slide)
     bass.gate = 1;
     bass.gate_left = P[S_LEN] >= 17 ? -1 : (long)(P[S_LEN] * sps);
     live.note = note;
+    note_out(V_BASS, note, 1.f - bass.soft, P[S_LEN] >= 17 ? 1e9 : P[S_LEN]);
+}
+
+static float acc_gain(int v, int step);
+
+/* the bass's note out stops: a rest */
+static void bass_rest(void)
+{
+    bass.gate = 0;
+    bass.rat_left = 0;
+    note_release(V_BASS, live.playing ? engine_position() : 0.0);
+    live.trig_count[V_BASS]++;
 }
 
 static void bass_trigger(int flags, int step)
 {
     const int *P = song.pat.param[V_BASS];
-    (void)step;
-    int note = 12 * (P[S_OCT] + 1) + P[S_ROOT] + riff_note(P[S_RIFF], bass.riff_pos);
+    int off = riff_note(P[S_RIFF], bass.riff_pos);
     bass.riff_pos++;
+    if (off == RIFF_REST) { /* a rest in the USER riff */
+        bass_rest();
+        return;
+    }
+    int note = 12 * (P[S_OCT] + 1) + P[S_ROOT] + off;
+    bass.soft = 1.f - acc_gain(V_BASS, step);
     int slide = 0;
     if (flags & TRIG_ALT) {
         switch (P[S_ALT]) {
@@ -912,11 +1053,7 @@ static void bass_trigger(int flags, int step)
         case BALT_FIFTH: note += 7; break;
         case BALT_OCTDN: note -= 12; break;
         case BALT_SLIDE: slide = 1; break;
-        case BALT_REST:
-            bass.gate = 0;
-            bass.rat_left = 0;
-            live.trig_count[V_BASS]++;
-            return;
+        case BALT_REST: bass_rest(); return;
         }
     }
     if (note < 12)
@@ -1034,7 +1171,7 @@ static inline float bass_tick(const BassK *k)
     }
     x = svf_tick(&bass.flt, &k->flt, x, NULL);
     x = softclip(x * k->drive) * k->drive_norm;
-    return x * bass.env * 0.5f;
+    return x * bass.env * 0.5f * (1.f - bass.soft);
 }
 
 /* ---------------------------------------------------------------- reverb */
@@ -1251,10 +1388,11 @@ static void brk_fill_hit(int v, int tag, float vel, int flam, int pair)
     live.trig_count[v]++;
 }
 
-/* step s of a fill: its shape's hit, if any, on the snare or kick channel */
+/* step s of a fill: its shape's hit, if any, on the snare or kick channel. A two-bar fill plays the lead-in
+ * (beats 1 and 2) through its first bar, the shape whole in its second */
 static void fill_step(int s)
 {
-    int i = s & 15;
+    int i = s < live.fill_to - 16 ? s & 7 : s & 15;
     char ch = fill_shapes[clampi(live.fill_shape, 0, NFILL - 1)][i];
     int sv = live.fill_snare, kv = live.fill_kick >= 0 ? live.fill_kick : live.fill_snare;
     float h = groove_hash(sv, s & 15, 0x3c6ef372u ^ (unsigned)live.fill_shape); /* a drummer's unevenness */
@@ -1359,6 +1497,34 @@ float engine_step_gain(int s)
     return g * (1.f - 0.12f * b * (3 - bar) / 3.f);
 }
 
+/* ------- the chain: slots played in turn, each for its bars, switching in at a bar line */
+static int chain_next = -1; /* the entry chain_jump asked for, or -1 */
+
+void chain_jump(int k)
+{
+    song.chain_on = 1;
+    chain_next = k >= 0 && k < song.chain_n ? k : -1;
+    live.chain_pos = -1; /* from the next bar line */
+    live.queued_slot = -1;
+}
+
+static void chain_bar(void)
+{
+    int n = clampi(song.chain_n, 0, NCHAIN);
+    if (!n)
+        return;
+    if (chain_next < 0 && live.chain_pos >= 0 && live.chain_pos < n && --live.chain_left > 0)
+        return;
+    int k = chain_next >= 0 ? chain_next : live.chain_pos < 0 || live.chain_pos >= n ? 0 : (live.chain_pos + 1) % n;
+    chain_next = -1;
+    live.chain_pos = k;
+    live.chain_left = clampi(song.chain_bars[k], 1, 16);
+    int sl = song.chain_slot[k];
+    if (sl < NSLOT && *song_slot_used(&song, sl))
+        pattern_load_now(sl); /* an empty slot: the pattern plays on */
+    live.queued_slot = -1;
+}
+
 static void fire_step(void)
 {
     int s = next_step++;
@@ -1370,11 +1536,13 @@ static void fire_step(void)
             song_switch_in(live.queued_song);
             live.queued_song = NULL;
         }
-        else if (live.queued_slot >= 0) {
+        else if (live.queued_slot >= 0 && !song.chain_on) {
             pattern_load_now(live.queued_slot);
             live.queued_slot = -1;
         }
     }
+    if (song.chain_on && (s & 15) == 0)
+        chain_bar();
     if (s % 32 == 0)
         bass.riff_pos = 0;
     int mode = live.fill_to > 0 && s >= live.fill_from && s < live.fill_to       ? STEP_FILL
@@ -1396,11 +1564,82 @@ static void fire_step(void)
     play_step(s, mode);
 }
 
+/* the break channels the CHOPS fill cuts up: those not playing the kick or the snare, with hits to play
+ * (or, with none such, every one with hits) */
+static unsigned chops_mask(void)
+{
+    unsigned m = 0, all = 0;
+    for (int v = 0; v < NBRK; v++) {
+        if (song.pat.mute[v] || !song.pat.cell[v][ROW_HIT].on || !chan_bank(v))
+            continue;
+        all |= 1u << v;
+        if (v != live.fill_snare && v != live.fill_kick)
+            m |= 1u << v;
+    }
+    return m ? m : all;
+}
+
+/* a CHOPS fill's step s on break channel v (flags: the pattern's): each hit cut up, reversed, an octave up or
+ * down, or stuttered in 16ths of a 16th, as fixed by the step and the fill; on the fill's last beat every 16th
+ * plays, the slice it last played climbing into the bar line */
+static void chops_step(int v, int s, int flags)
+{
+    BrkCh *c = &brk[v];
+    const int *P = song.pat.param[v];
+    const Bank *b = chan_bank(v);
+    if (!b || b->nslices < 1)
+        return;
+    int i = s & 15, last = s >= live.fill_to - 4;
+    if (!flags && !last)
+        return;
+    float h = groove_hash(v, i, 0x243f6a88u ^ (unsigned)live.fill_shape * 0x85ebca6bu);
+    float semis = (float)P[B_PITCH], vel = 0.92f * step_gain;
+    int slice = flags ? ((brk_pick(v, s) % b->nslices) + b->nslices) % b->nslices : live.slice[v], rev = 0, stut = 0;
+    if (last && !flags) {
+        static const float climb[4] = {0.f, 2.f, 5.f, 7.f};
+        semis += climb[clampi(s - (live.fill_to - 4), 0, 3)];
+        vel *= 0.8f;
+    }
+    else if (h < 0.35f)
+        rev = 1;
+    else if (h < 0.6f)
+        semis += 12.f;
+    else if (h < 0.75f)
+        semis -= 12.f;
+    else
+        stut = 1;
+    brk_play(v, slice, rev, semis, vel);
+    c->rat_left = 0;
+    if (stut) {
+        c->rat_left = 3;
+        c->rat_int = (int)(sps / 4) < 32 ? 32 : (int)(sps / 4);
+        c->rat_cd = c->rat_int;
+        c->rat_slice = slice, c->rat_rev = 0, c->rat_semis = semis, c->rat_vel = vel * 0.8f;
+    }
+    live.trig_count[v]++;
+}
+
 static void play_step(int s, int mode)
 {
     int filling = mode == STEP_FILL;
     defer_s = -1;
+    out_ok = 1;
     step_gain = engine_step_gain(s);
+    int style = filling ? live.fill_style : FST_DRUM;
+    unsigned chops = filling && style == FST_CHOPS ? chops_mask() : 0;
+    if (filling && style == FST_DROP) {
+        /* the breaks drop out to the bar line, the bass plays on */
+        if (s == live.fill_from)
+            for (int v = 0; v < NBRK; v++) {
+                head_release(&brk[v].h[0]);
+                head_release(&brk[v].h[1]);
+                brk[v].rat_left = 0;
+                note_release(v, engine_position());
+            }
+        filling = 0;
+    }
+    else if (filling && style == FST_CHOPS)
+        filling = 0; /* the kick and snare play on as the pattern has them */
     if (filling) {
         /* the drummer leaves the groove: the kick and snare channels play the
          * fill, and a break running in GRID stops to make room for it */
@@ -1417,7 +1656,15 @@ static void play_step(int s, int mode)
         if (filling && v < NBRK &&
             (v == live.fill_snare || v == live.fill_kick || song.pat.param[v][B_MODE] == MODE_GRID))
             continue;
+        if (mode == STEP_FILL && style == FST_DROP && v < NBRK)
+            continue;
         int flags = groove_flags(v, s);
+        if (flags)
+            flags = chance(v, flags);
+        if (chops >> v & 1) {
+            chops_step(v, s, flags);
+            continue;
+        }
         if (mode == STEP_REMIX && v == live.remix_snare && remix_play(v, s, flags))
             continue;
         if (!flags) {
@@ -1433,6 +1680,7 @@ static void play_step(int s, int mode)
             brk_trigger(v, flags, s);
     }
     step_gain = 1.f;
+    out_ok = 0;
 }
 
 void engine_set_playing(int on)
@@ -1441,9 +1689,12 @@ void engine_set_playing(int on)
         step_phase = 0.0;
         next_step = 0;
         bass.riff_pos = 0;
+        live.chain_pos = -1; /* the chain from the top (or the entry asked for) */
         for (int v = 0; v < NBRK; v++)
             brk[v].walk = 0;
     }
+    if (!on && live.playing)
+        notes_release_due(engine_position(), 1); /* the notes out let go */
     if (!on) {
         live.fill_to = 0;
         live.remix_to = 0;
@@ -1465,9 +1716,15 @@ int engine_fill(void)
         live.fill_to = 0;
         return -1;
     }
-    /* from the next 16th to the bar line: on the bar's last 16th, the next bar whole */
+    /* from the next 16th to the bar line: on the bar's last 16th, the next bar whole. 1/2 BAR: the bar's second
+     * half (waiting for it, pressed early); 2 BARS: on through the next bar */
     live.remix_to = 0;
     live.fill_from = next_step, live.fill_to = (next_step & ~15) + 16;
+    if (song.fill_len == FILL_HALF && live.fill_from < live.fill_to - 8)
+        live.fill_from = live.fill_to - 8;
+    else if (song.fill_len == FILL_2BARS)
+        live.fill_to += 16;
+    live.fill_style = clampi(song.fill_style, 0, NFILL_STYLE - 1);
     static unsigned fills;
     int shape = (int)(groove_hash(0, 0, 0x9b05688cu + ++fills * 0x632be5abu) * NFILL);
     if (shape == live.fill_shape) /* never the same one twice running */
@@ -1515,6 +1772,7 @@ void engine_audition(int v)
     sps = sr * 15.f / song.bpm;
     if (v == V_BASS) {
         const int *P = song.pat.param[V_BASS];
+        bass.soft = 0.f;
         bass_note(12 * (P[S_OCT] + 1) + P[S_ROOT], 0, 0);
         if (P[S_LEN] >= 17)
             bass.gate_left = (long)(4 * sps);
@@ -1555,6 +1813,7 @@ static void notes_play(void)
         int v = (int)(m >> 16), note = (int)(m >> 8 & 127), vel = (int)(m & 127);
         if (v == V_BASS) {
             if (vel > 0) {
+                bass.soft = 0.f;
                 bass_note(note, 1, 0);
                 bass.gate_left = -1; /* held until the key is let go */
                 bass_key = note;
@@ -1777,7 +2036,9 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 c->rat_left--;
                 c->rat_cd = c->rat_int;
                 c->rat_vel += (1.f - c->rat_vel) * 0.35f;
+                out_ok = live.playing;
                 brk_play(v, c->rat_slice, c->rat_rev, c->rat_semis, c->rat_vel);
+                out_ok = 0;
             }
             int im = song.in_mode[v], thru = in[v] && (im == IN_THRU || im == IN_DUCK);
             if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru) {
@@ -1828,7 +2089,9 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         if (bass.rat_left > 0 && --bass.rat_cd <= 0) {
             bass.rat_left--;
             bass.rat_cd = bass.rat_int;
+            out_ok = live.playing;
             bass_note(bass.rat_note, 0, 0);
+            out_ok = 0;
             if (song.pat.param[V_BASS][S_LEN] < 17)
                 bass.gate_left = bass.rat_int * 3 / 4;
         }
@@ -1947,6 +2210,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
     live.cutoff_norm = sweep_cut;
     for (int v = 0; v < NBRK; v++)
         live.in_meter[v] = in_pk[v];
+    if (live.playing)
+        notes_release_due(engine_position(), 0); /* the notes out whose time is up */
 }
 
 /* ------------------------------------------------------------ song state */
@@ -1983,6 +2248,7 @@ static void defaults_for(Pattern *p)
             p->param[v][q] = param_def(v, q)->def;
         for (int r = 0; r < NROW; r++)
             cell(&p->cell[v][r], 0, r == ROW_HIT ? 4 : 1, 16, 0);
+        cell(&p->acc[v], 0, 4, 16, 0); /* off: the beats, once switched on */
     }
 }
 
@@ -2094,13 +2360,20 @@ void song_clamp(void)
             /* the bank first, so the slice range follows it */
             p->param[v][q] = clampi(x, param_min(v, q), param_max(v, q));
         }
-        for (int r = 0; r < NROW; r++) {
-            Cell *c = &p->cell[v][r];
+        for (int r = 0; r <= NROW; r++) {
+            Cell *c = r < NROW ? &p->cell[v][r] : &p->acc[v];
             c->steps = (uint8_t)clampi(c->steps, 1, MAX_STEPS);
             c->hits = (uint8_t)clampi(c->hits, 0, c->steps);
             c->rot = (uint8_t)(c->rot % c->steps);
+            if (r < NROW)
+                p->skip[v][r] = (uint8_t)clampi(p->skip[v][r], 0, 99);
         }
+        p->acc_depth[v] = (uint8_t)clampi(p->acc_depth[v], 0, 100);
     }
+    p->riff_n = (uint8_t)clampi(p->riff_n, 0, RIFF_MAX);
+    for (int k = 0; k < RIFF_MAX; k++)
+        if (p->riff[k] != RIFF_REST)
+            p->riff[k] = (int8_t)clampi(p->riff[k], RIFF_LO, RIFF_HI);
 }
 
 void engine_banks_changed(void)
@@ -2391,11 +2664,12 @@ int song_save(const char *path)
     return song_write(path, &song);
 }
 
-/* a "CST1" song (n bytes of it, as saved up to v0.11, whose patterns had NP_V11
- * params a channel) into s in this layout, the new params off (0). Returns the
- * size the song has in this layout, so the checks for older versions still work */
-size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s)
+/* a "CST1" song (n bytes of it, as saved up to v0.11, whose patterns had NP_V11 params a channel; from 1) or a
+ * "CST2" one (v0.12, its patterns without the ACC cells, the chances and the riff; from 2) into s in this layout,
+ * what is new off (0). Returns the size the song has in this layout, so the checks for older versions still work */
+size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
+    const size_t old_pat = from == 1 ? sizeof(PatternV11) : sizeof(PatternV12);
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
     size_t ends[1 + NSLOT];  /* where each old pattern ended */
@@ -2410,7 +2684,7 @@ size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s)
     } while (0)
 #define UP_PAT(dst)                                                    \
     do {                                                               \
-        if (o + sizeof(PatternV11) <= n) {                             \
+        if (o + old_pat <= n && from == 1) {                           \
             PatternV11 t_;                                             \
             memcpy(&t_, in + o, sizeof t_);                            \
             memcpy((dst)->cell, t_.cell, sizeof t_.cell);              \
@@ -2418,7 +2692,9 @@ size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s)
                 memcpy((dst)->param[v_], t_.param[v_], sizeof t_.param[v_]); \
             memcpy((dst)->mute, t_.mute, sizeof t_.mute);              \
         }                                                              \
-        o += sizeof(PatternV11), w += sizeof(Pattern);                 \
+        else if (o + old_pat <= n)                                     \
+            memcpy((dst), in + o, offsetof(Pattern, acc));             \
+        o += old_pat, w += sizeof(Pattern);                            \
         ends[np++] = o;                                                \
     } while (0)
     UP_COPY(offsetof(Song, pat));
@@ -2435,7 +2711,7 @@ size_t song_upgrade_v1(const unsigned char *in, size_t n, Song *s)
     size_t grown = n;
     for (int i = 0; i < np; i++)
         if (ends[i] <= n)
-            grown += sizeof(Pattern) - sizeof(PatternV11);
+            grown += sizeof(Pattern) - old_pat;
     s->magic = SONG_MAGIC;
     return grown;
 }
@@ -2453,14 +2729,14 @@ static int song_read(const char *path, Song *s)
     memset(s, 0, sizeof *s);
     memset(nm, 0, sizeof nm);
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
-    if (ok && hdr[0] == SONG_MAGIC_V1) {
-        /* up to v0.11: read as it was saved, then each pattern widened */
+    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2)) {
+        /* up to v0.12: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
         uint32_t at = hdr[1];
         if (ok)
-            hdr[1] = (uint32_t)song_upgrade_v1(raw, hdr[1], s);
+            hdr[1] = (uint32_t)song_upgrade(raw, hdr[1], s, hdr[0] == SONG_MAGIC_V1 ? 1 : 2);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {
@@ -2529,6 +2805,15 @@ static int song_read(const char *path, Song *s)
         for (int i = 0; i < NSLOT; i++)
             s->slot_in[i][v] = (uint8_t)clampi(s->slot_in[i][v], 0, NINMODE - 1);
     }
+    s->chain_on = s->chain_on != 0;
+    s->chain_n = (uint8_t)clampi(s->chain_n, 0, NCHAIN);
+    for (int k = 0; k < NCHAIN; k++) {
+        s->chain_slot[k] = (uint8_t)clampi(s->chain_slot[k], 0, NSLOT - 1);
+        s->chain_bars[k] = (uint8_t)clampi(s->chain_bars[k], 1, 16);
+    }
+    s->fill_len = (uint8_t)clampi(s->fill_len, 0, NFILL_LEN - 1);
+    s->fill_style = (uint8_t)clampi(s->fill_style, 0, NFILL_STYLE - 1);
+    s->notes_out = (uint8_t)clampi(s->notes_out, 0, NNOTES - 1);
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
         for (int v = 0; v < NV; v++)
@@ -2556,12 +2841,14 @@ static void song_switch_in(const Song *in)
 {
     int sync_mode = song.sync_mode, out_mode = song.out_mode, clk_side = song.clk_side;
     int clk_ppqn = song.clk_ppqn, clk_width = song.clk_width, midi_mode = song.midi_mode;
-    int clock_only = song.midi_clock_only;
+    int clock_only = song.midi_clock_only, notes_out = song.notes_out;
     song = *in;
     song.sync_mode = sync_mode, song.out_mode = out_mode, song.clk_side = clk_side;
     song.clk_ppqn = clk_ppqn, song.clk_width = clk_width, song.midi_mode = (uint8_t)midi_mode;
     song.midi_clock_only = (uint8_t)clock_only;
+    song.notes_out = (uint8_t)notes_out;
     song_clamp();
+    live.chain_pos = -1, chain_next = -1;
     for (int k = 0; k < NSCENE; k++)
         if (!song.scene_used[k])
             scene_default(k);
@@ -2612,4 +2899,5 @@ void engine_init(int sample_rate)
     live.queued_slot = -1;
     live.queued_song = NULL;
     live.cur_slot = -1;
+    live.chain_pos = -1;
 }
