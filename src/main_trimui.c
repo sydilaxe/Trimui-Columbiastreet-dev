@@ -1330,6 +1330,9 @@ int main(int argc, char **argv)
         int mch, mcc, mv;
         while (midi_take_cc(&mch, &mcc, &mv))
             ui_midi_cc(mch, mcc, mv);
+        int mnote;
+        while (midi_take_note(&mnote))
+            ui_midi_note(mnote);
         midi_tick();
         char rmsg[64];
         if (sampler_poll(lock, unlock, rmsg, sizeof rmsg))

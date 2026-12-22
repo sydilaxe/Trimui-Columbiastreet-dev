@@ -55,8 +55,6 @@ static int quit;
 int changed;
 float meter_disp[NV + 1], flash[NV];
 static uint32_t seen_trig[NV], songs_seen;
-static Pattern undo_pat;
-static int have_undo;
 static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
@@ -197,7 +195,8 @@ static void groove_edit(int ms)
 void fill_toggle(void)
 {
     int r = engine_fill();
-    static const char *const what[NFILL_STYLE] = {"FILL", "FILL: CHOPS", "FILL: DROP"};
+    static const char *const what[NFILL_STYLE] = {"FILL", "FILL: CHOPS", "FILL: DROP", "FILL: ROLL-UP",
+                                                                  "FILL: TAPE"};
     say("%s", r > 0 ? what[clampi(live.fill_style, 0, NFILL_STYLE - 1)] : r < 0 ? "NO FILL" : "THE FILL PLAYS WHILE PLAYING");
 }
 
@@ -435,7 +434,8 @@ void ui_l3(void)
 void remix_toggle(void)
 {
     int r = engine_remix();
-    static const char *const what[NREMIX_STYLE] = {"REMIX", "REMIX: CHOPS", "REMIX: HALF"};
+    static const char *const what[NREMIX_STYLE] = {"REMIX", "REMIX: CHOPS", "REMIX: HALF", "REMIX: DUB",
+                                                                    "REMIX: SWAP", "REMIX: REVERSE"};
     say("%s", r > 0 ? what[clampi(live.remix_style, 0, NREMIX_STYLE - 1)] : r < 0 ? "NO REMIX" : "THE REMIX PLAYS WHILE PLAYING");
 }
 
@@ -456,12 +456,19 @@ void adjust_param(int v, int p, int dir, int repeats)
  * stay as they are (the mixer lives outside the pattern and is untouched) */
 static void keep_mutes(Pattern *p, const uint8_t *mute) { memcpy(p->mute, mute, sizeof p->mute); }
 
+void mutate(void)
+{
+    char what[160];
+    if (pattern_mutate((unsigned)(now_ms * 2246822519u) ^ (unsigned)rand(), what, sizeof what))
+        say("MUTATE: %s", what);
+    else
+        say("NOTHING TO MUTATE: ALL MUTED");
+}
+
 static void generate(void)
 {
     uint8_t mute[NV];
     memcpy(mute, song.pat.mute, sizeof mute);
-    undo_pat = song.pat;
-    have_undo = 1;
     pattern_generate(&song.pat, (unsigned)(now_ms * 2654435761u) ^ (unsigned)rand());
     keep_mutes(&song.pat, mute);
     song_clamp();
@@ -541,18 +548,21 @@ static void action(int b, int repeats)
     switch (b) {
     case BTN_L1: page = wrap(page - 1, PAGE_COUNT); return;
     case BTN_R1: page = wrap(page + 1, PAGE_COUNT); return;
-    case BTN_START: engine_set_playing(!live.playing); return;
+    case BTN_START:
+        if (held[BTN_R2])
+            undo_step(1);
+        else
+            engine_set_playing(!live.playing);
+        return;
     case BTN_MENU: quit = 1; return;
     case BTN_SELECT:
-        if (held[BTN_R2]) {
-            if (have_undo) {
-                Pattern t = song.pat;
-                song.pat = undo_pat;
-                undo_pat = t;
-                keep_mutes(&song.pat, t.mute);
-                song_clamp();
-                say("UNDONE");
-            }
+        if (held[BTN_R2])
+            undo_step(0);
+        else if (held[BTN_L2]) /* L2 + SELECT: a few small changes */
+            mutate();
+        else if (held[BTN_B]) { /* B + SELECT: paste the channel copied */
+            b_used = 1;
+            chan_paste_here();
         }
         else
             generate();
@@ -611,6 +621,7 @@ void ui_button(int b, int down)
     PnAction pa;
     pn_button(&pad, b, down, (unsigned)now_ms, &pa); /* F1 / F2 are past padnav's buttons: it lets them be */
     ui_lock();
+    undo_begin();
     if (l2_sticks) {
         /* L2 tapped alone plays the fill */
         if (b == BTN_L2) {
@@ -632,6 +643,8 @@ void ui_button(int b, int down)
     }
     else if (b == BTN_L2)
         live.filter_held = down;
+    else if (b == BTN_SELECT && down && held[BTN_L2])
+        live.filter_held = 0; /* L2 + SELECT is mutate, not the sweep: it opens again */
     if (b == BTN_R2) /* R2 + the Brick Pro's left stick edits the kept groove rather than playing */
         left_stick_apply();
     if (down && is_dpad(b) && !ui_modal())
@@ -678,6 +691,7 @@ void ui_button(int b, int down)
     }
     else if (down)
         action(b, 0);
+    undo_end(0);
     update_fx();
     ui_unlock();
 }
@@ -688,6 +702,7 @@ void ui_tick(int ms)
     now_ms += ms;
     song_set_poll();
     ui_lock();
+    bounce_poll();
     groove_edit(ms);
     if (live.songs_loaded != songs_seen) {
         /* a song switched in: its mutes and solos replace any scene's, and
@@ -710,7 +725,9 @@ void ui_tick(int ms)
             if (!held[b] || !repeatable(b) || ui_modal())
                 continue;
             ui_lock();
+            undo_begin();
             action(b, r[i].repeat);
+            undo_end(r[i].repeat);
             update_fx();
             ui_unlock();
         }
@@ -818,9 +835,9 @@ static void draw_header(void)
     for (int i = 0; i < 16; i++) {
         uint32_t c = i % 4 == 0 ? C_LINE + 0x141414 : C_LINE;
         if (live.fill_to > 0 && bar + i >= live.fill_from && bar + i < live.fill_to)
-            c = live.fill_style == FST_DROP ? C_MUTE : live.fill_style == FST_CHOPS ? 0x46b4ff : C_SOLO; /* where the fill plays */
+            c = fill_style_rgb(live.fill_style); /* where the fill plays, in its style's colour */
         else if (live.remix_to > 0 && bar + i >= live.remix_from && bar + i < live.remix_to)
-            c = C_PLAY; /* where the remix plays */
+            c = remix_style_rgb(live.remix_style); /* where the remix plays */
         if (i == cur && live.playing)
             c = C_ACCENT;
         gfx_fill(i * 40 + 1, HEADER_H + 3, 38, 5, c);

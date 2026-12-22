@@ -125,6 +125,14 @@ jobs:
           grep -q "^riff: .*(want 1: 1)" $r
           grep -q "^remix styles: .*(want 1: 1)" $r
           grep -q "^fill and remix pop-ups: .*(want 1: 1)" $r
+          # undo / redo, the chain's endings, the new styles, mutate, a riff from MIDI keys, copy / paste, the bounce
+          grep -q "^undo: .*(want 1: 1)" $r
+          grep -q "^chain endings: .*(want 1: 1)" $r
+          grep -q "^more styles: .*(want 1: 1)" $r
+          grep -q "^mutate: .*(want 1: 1)" $r
+          grep -q "^riff from keys: .*(want 1: 1)" $r
+          grep -q "^copy and paste: .*(want 1: 1)" $r
+          grep -q "^bounce: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r
@@ -135,7 +143,7 @@ jobs:
           grep -q "^default scenes: F1 the bass alone 1, F2 the breaks alone 1" $r
           # the mute scenes (F1 / F2, R2 + L1 / R1) and the LEDs (into a stand-in for the driver)
           grep -q "^scenes: saved 1, empty does nothing 1, on 1, off 1, R2+L1 1, swap 1, back 1, kept 1" $r
-          grep -q "^leds: driven 1, F1 lit, F2 dark, bar orange 1, level in the loudest channel's colour 1 (.*), restored 1" $r
+          grep -q "^leds: driven 1, F1 lit, F2 dark, bar orange 1, level in the loudest channel's colour 1 (.*), restored 1; a fill in its style's colour 1, a remix in its 1" $r
           grep -q "^leds frame: .*each ring its stick: 1; given back .*: 1$" $r
           grep -q "^clock out: 2 PPQN at 120 BPM on the right -> 16 pulses in 4 s, mean gap 250.00 ms, width 5.00 ms, other values 0" $r
           grep -q "^clock out: 24 PPQN at 120 BPM on the right -> 192 pulses in 4 s, mean gap 20.83 ms, width 5.00 ms, other values 0" $r

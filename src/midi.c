@@ -148,12 +148,33 @@ int midi_take_cc(int *ch, int *cc, int *v)
     return 1;
 }
 
+/* the bass's note-ons (channel 5), for the main thread too: the riff editor takes them (ui_midi_note) */
+#define NOTEQ 64
+static volatile uint8_t noteq[NOTEQ];
+static volatile unsigned noteq_w, noteq_r;
+
+int midi_take_note(int *note)
+{
+    if (noteq_r == noteq_w)
+        return 0;
+    __sync_synchronize();
+    *note = noteq[noteq_r % NOTEQ];
+    __sync_synchronize();
+    noteq_r++;
+    return 1;
+}
+
 static void message(void)
 {
     /* notes: channels 1-4 the breaks' slices, 5 the bass (a note on at
      * velocity 0 is a note off) */
     if ((status & 0xf0) == 0x90 || (status & 0xf0) == 0x80)
         engine_note(status & 15, data[0], (status & 0xf0) == 0x90 ? data[1] : 0);
+    if ((status & 0xff) == 0x94 && data[1] && noteq_w - noteq_r < NOTEQ) {
+        noteq[noteq_w % NOTEQ] = data[0] & 127;
+        __sync_synchronize();
+        noteq_w++;
+    }
     if ((status & 0xf0) == 0xb0 && ccq_w - ccq_r < CCQ) {
         ccq[ccq_w % CCQ] = (uint32_t)(status & 15) << 16 | (uint32_t)(data[0] & 127) << 8 | (uint32_t)(data[1] & 127);
         __sync_synchronize();

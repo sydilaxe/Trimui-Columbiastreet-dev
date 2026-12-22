@@ -180,7 +180,16 @@ typedef struct {
      *   remix_ghosts    FUNK: the most ghost notes, REMIX_GHOSTS_DEF + this (0..REMIX_GHOSTS_MAX)
      *   remix_roll      FUNK: ROLL_* (AUTO: in a little over half of them)
      *   remix_keep      CHOPS: the % of the hits left as they are (0: all cut up)
-     *   remix_half_bass HALF: 1 plays the bass in half time too */
+     *   remix_half_bass HALF: 1 plays the bass in half time too
+     * v0.15: how each chain entry ends (CHAIN_END_*: nothing as before, the fill or the remix into the next), and
+     * the new styles' settings, 0 the default:
+     *   fill_roll_rate  ROLL-UP: 0 16ths then 32nds on the last beat, 1 32nds, 2 16ths
+     *   fill_roll_kick  ROLL-UP: 1 the kick drops out too
+     *   fill_tape       TAPE: the tape winds down over 0 a beat, 1 two beats, 2 the bar
+     *   remix_echoes    DUB: the echoes after each snare, 2 + this (1..4)
+     *   remix_space     DUB: how much of the snare goes to the reverb, 60% + 20% * this (20%..100%)
+     *   remix_swap      SWAP: 0 the kick and snare trade, 1 every break plays the next one's rhythm
+     *   remix_rev       REVERSE: 0 every hit, 1 the off-beats, 2 the snare's */
     uint8_t chain_on, chain_n;
     uint8_t chain_slot[NCHAIN], chain_bars[NCHAIN];
     uint8_t fill_len, fill_style;
@@ -189,6 +198,10 @@ typedef struct {
     uint8_t fill_shape, fill_no_climb, fill_drop_bass;
     int8_t remix_flams, remix_ghosts;
     uint8_t remix_roll, remix_keep, remix_half_bass;
+    uint8_t chain_end[NCHAIN];
+    uint8_t fill_roll_rate, fill_roll_kick, fill_tape;
+    int8_t remix_echoes, remix_space;
+    uint8_t remix_swap, remix_rev;
 } Song;
 #define IN_TRIM_MIN -24
 #define IN_TRIM_MAX 12
@@ -219,14 +232,15 @@ enum { MIDI_AUTO, MIDI_SEND, MIDI_FOLLOW, MIDI_OFF, NMIDIMODE };
  * kick and snare, CHOPS (the other break channels' hits cut up: reversed, an octave up, stuttered), or DROP
  * (every break channel out until the bar line, the bass on: the beat slams back in on the one) */
 enum { FILL_BAR, FILL_HALF, FILL_2BARS, NFILL_LEN };
-enum { FST_DRUM, FST_CHOPS, FST_DROP, NFILL_STYLE };
+enum { FST_DRUM, FST_CHOPS, FST_DROP, FST_ROLL, FST_TAPE, NFILL_STYLE };
 const char *fill_len_name(int i);
 const char *fill_style_name(int i);
 /* the remix's styles: FUNK the snare channel played as a drummer's second pass (flams, ghosts, a roll; as
  * before), CHOPS the breaks other than the kick and the snare cut up (reversed, an octave up or down, stuttered)
  * on the pattern's own hits, HALF the breaks in half time (the bar's first half spread over it), the bass as set */
-enum { RST_FUNK, RST_CHOPS, RST_HALF, NREMIX_STYLE };
+enum { RST_FUNK, RST_CHOPS, RST_HALF, RST_DUB, RST_SWAP, RST_REV, NREMIX_STYLE };
 enum { ROLL_AUTO, ROLL_ALWAYS, ROLL_NEVER, NROLL };
+enum { CHAIN_END_NONE, CHAIN_END_FILL, CHAIN_END_REMIX, NCHAIN_END };
 #define NFILL_SHAPE 8
 #define REMIX_FLAMS_DEF 2
 #define REMIX_FLAMS_MAX 6
@@ -234,6 +248,8 @@ enum { ROLL_AUTO, ROLL_ALWAYS, ROLL_NEVER, NROLL };
 #define REMIX_GHOSTS_MAX 8
 #define REMIX_KEEP_MAX 90
 const char *remix_style_name(int i);
+uint32_t fill_style_rgb(int i);  /* each style's colour: the header's steps, the LEDs */
+uint32_t remix_style_rgb(int i);
 /* the hits out as MIDI notes (engine_take_note_out), to every MIDI port:
  *   OFF     none (the default)
  *   CH 1-5  as Columbia Street takes them in: channels 1-4 the break channels, note 36 + the slice played,
@@ -281,9 +297,13 @@ typedef struct {
      * step of its one roll (-1 none), its seed, and the flams and ghost
      * notes it has played so far */
     int remix_from, remix_to, remix_snare, remix_roll, remix_seed, remix_flams, remix_ghosts;
+    int remix_kick; /* the remix's kick channel (SWAP), or -1 */
+    int tape;       /* the TAPE fill winding the sound down now */
     /* the chain: the entry playing (-1 until the next bar line starts it from the top), the bars it has left */
     int chain_pos, chain_left;
     volatile uint32_t songs_loaded; /* counts the songs switched in */
+    volatile uint32_t pat_gen;      /* counts the patterns switched in (a slot, the chain, a song): the undo's edits
+                                     * to the pattern belong to the one they were made on */
     int cur_slot;          /* slot last loaded or saved, or -1 */
     volatile int step;
     volatile uint32_t trig_count[NV];
@@ -392,6 +412,19 @@ float engine_step_gain(int step); /* BREATH's dynamics for a step: 1 at 0 */
 void euclid_permute(Cell *c);
 void song_default(void);
 void pattern_generate(Pattern *p, unsigned seed); /* a fresh jungle pattern */
+/* the bounce: the sound as heard (the master, 16-bit stereo) caught into buf from a bar line, exactly bars long (or
+ * the chain once round from its first entry, with chain set), max frames at most. engine_bounce_state says how it
+ * goes (BNC_*): ARMED waiting for its bar line, REC catching, DONE with *frames caught (the buffer the caller's
+ * again); engine_bounce_stop ends it early (DONE once the audio has seen it, or at once with nothing playing it) */
+enum { BNC_IDLE, BNC_ARMED, BNC_REC, BNC_DONE };
+void engine_bounce(int16_t *buf, int max, int bars, int chain);
+int engine_bounce_state(int *frames, int *bars_left);
+void engine_bounce_stop(void);
+void engine_bounce_reset(void); /* DONE back to IDLE, once the caller has the buffer */
+int engine_sample_rate(void);
+/* a few small changes to the song's pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), on
+ * channels that are on; what changed, said in out (n bytes). Returns how many */
+int pattern_mutate(unsigned seed, char *out, int n);
 void song_clamp(void); /* after the banks change, keep params in range */
 /* another set of breaks swapped into banks[] (audio locked): the hits playing
  * from the old samples stop, and the params come into range */

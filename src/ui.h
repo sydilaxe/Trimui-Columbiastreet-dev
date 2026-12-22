@@ -88,3 +88,15 @@ void ui_set_chop_channel(int v); /* the CHOP page's channel (the test harness) *
 int ui_scene_on(void);    /* the mute scene switched on (0 M1, 1 M2), or -1 */
 int songpop_is_open(void); /* a SONG page pop-up (MIDI, or FILL & REMIX) is up */
 void ui_set_bass_row(int p); /* the BASS page's stop: -1 the riff's notes, 0.. the params (test harness) */
+int ui_midi_note(int note); /* a bass note-on from MIDI: on the BASS page's RIFF stop, written into the riff; 1 if it was */
+/* BOUNCE (src/bounce.c): bars 0 the chain once round; the files go to bounce/ (bounce_set_dir) */
+void bounce_start(int bars);
+void bounce_poll(void);
+const char *bounce_last(void);
+int bounce_writing(void);
+void bounce_set_dir(const char *d);
+/* for the test harness: the undo history, the PATTERN page's channel, the SONG page's stop */
+void undo_forget(void);
+int undo_count(int redo);
+int pattern_channel(void);
+void ui_set_song_row(int i);
