@@ -29,11 +29,14 @@ and the Brick link are `lib/brickio`, a copy of sydilaxe/Brickio-dev's `src/` at
 `usbaudio` (`bio_process`, holding `bio_mx`: a USB interface straight through ALSA, DUPLEX on one interface
 both ways, the speaker through SDL otherwise); `CS_AUDIO_PATH=sdl` keeps the old SDL path (`audio_cb`):
 keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_mc`) and routes it itself with
-`src/route.c`: precomputed tables for each channel count, handed to the audio thread by `route_publish` (two tables
-and an atomic index); MULTICHANNEL off (the default, in `routing.txt`) is the mix on the pop-up's OUT CH and the
-input from its IN CH, exactly as brickio did; on, 1-2 the mix and each source's stem (`engine_render_mc`) where it
-was sent, the reverb's return one more source (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The rows are the audio pop-up's (`uap_set_rows`). The routed input also goes to the engine (`engine_input`, before
-each block in `render`): each break channel its own (`engine_input_mc`, its REC IN pair), and a break channel's MIX > IN (`Song.in_mode`:
+`src/route.c` on brickio's routing page (`uaroute`: lanes BREAK 1-4, BASS and REVERB, presets MIX ONLY, STEMS and
+STEMS ONLY, kept in `routing.txt`; the first one's `multichannel` / `dest` / `leave_mix` / `rec_in` read in once).
+The main thread publishes the routing (`route_publish`, a `UarBox`) and the pop-up's pairs (`route_follow`); the
+callback follows it (`uar_follow`, a 10 ms dip) and resolves a plan for the interface each call. MIX ONLY (the
+default) is the mix on the pop-up's OUT CH and each sampler on MAIN IN (its IN CH), exactly as brickio did; a lane
+on an output of its own gets its stem (`engine_render_mc`), and IN MAIN MIX NO takes it out of the mix (`route_leave`),
+the reverb's return one more lane (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The pop-up's ROUTING row opens the page (`uap_set_rows`, `uar_row_*`). The routed input also goes to the engine (`engine_input`, before
+each block in `render`): each break channel its own (`engine_input_mc`, its lane's IN), and a break channel's MIX > IN (`Song.in_mode`:
 OFF / THRU / GATED / CHOP / DUCK, kept with the slots in `Song.slot_in`; `Song.in_trim`) plays it through the
 channel: GATED as live heads (`Head.in` HEAD_LIVE) opened by the hits, CHOP as heads reading each channel's
 input ring (HEAD_RING, the bar before, lined up by `engine_set_input_latency`), DUCK dipping it by the slice
@@ -49,8 +52,8 @@ and the pages are shared with the Miyoo version; keep the engine the same sound 
 `build/test/session.wav` matches the Miyoo harness's sample for sample).
 
 The sampler (`src/sampler.c`, the CHOP page's SAMPLE stop, and its CHOP stop to cut a break again live) is
-new on the TrimUI, one for each break channel (its own source, its own input pair: `RouteSettings.rec_in`, SAME by
-default, routed per channel by `route_rec_for`; armed together, several start on the same bar line, and the ones
+new on the TrimUI, one for each break channel (its own source, its own input: its lane's IN on the routing page, MAIN IN by
+default, taken per channel by `route_in`; armed together, several start on the same bar line, and the ones
 that finish together are cut one after the other): it records the input or the output into a break channel in time (from the next bar line,
 exactly its bars long, the input lined up by the round trip), cuts it on a thread of its own and swaps it
 in as RECn under the audio lock (`engine_bank_replaced`), and keeps it in `rec/`, loaded after every set
