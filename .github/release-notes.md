@@ -13,6 +13,11 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**Held buttons repeat at the same pace as the other sydilaxe apps (brickio's shared controls)**
+- Hold the d-pad, X or Y and it repeats after 320 ms, the d-pad steadily, X / Y faster after a second and a half,
+  the same as RadioScan, TrimFX, Jaffedrone, Conduit and HI5. The buttons themselves are unchanged: X up, Y down,
+  B the shift key.
+
 **New: live input through a break channel**
 - MIX > IN on each break channel plays the interface's input through that channel's FILTER, BITS, RATE and COMP:
   THRU (all the time), GATED (opening only on the channel's hits, each as long as the slice would have played and
