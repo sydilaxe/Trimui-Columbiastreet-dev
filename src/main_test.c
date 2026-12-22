@@ -3943,10 +3943,28 @@ int main(int argc, char **argv)
         TAP(BTN_B);
         WITH(BTN_R2, BTN_SELECT);
         int undone = k1 && song.pat.step_mask[1][ROW_HIT] == keep.step_mask[1][ROW_HIT];
+        /* R1 taps steps in as it plays: the step nearest the position heard, set (a second tap leaves it) */
+        song.pat.step_mask[1][ROW_HIT] = 0;
+        cell_step_sync(&song.pat, 1, ROW_HIT);
+        WITH(BTN_B, BTN_START);
+        TAP(BTN_DOWN);
+        TAP(BTN_R1);
+        int idle = !song.pat.step_mask[1][ROW_HIT]; /* stopped: nothing */
+        engine_set_playing(1);
+        live.step = 0;
+        static int16_t tp[2 * 64];
+        while (live.step < 6)
+            engine_render(tp, 1);
+        engine_render(tp, 32);
+        TAP(BTN_R1), TAP(BTN_R1);
+        int tn = song.pat.cell[1][ROW_HIT].steps;
+        int tapped = idle && song.pat.step_mask[1][ROW_HIT] == 1u << (6 % tn) && song.pat.cell[1][ROW_HIT].hits == 1;
+        engine_set_playing(0);
+        TAP(BTN_B);
         printf("step sequencer: to steps the same beat %d; the pop-up %d, one lane %d, steps set %d, length %d, closed "
-               "%d; saved %d, a CST3 song Euclidean %d, undone %d (want 1: %d)\n",
-               same, open, lane, set, len, closed, back, old, undone,
-               same && open && lane && set && len && closed && back && old && undone);
+               "%d; saved %d, a CST3 song Euclidean %d, undone %d, tapped in %d (want 1: %d)\n",
+               same, open, lane, set, len, closed, back, old, undone, tapped,
+               same && open && lane && set && len && closed && back && old && undone && tapped);
     }
 #undef TAP
 #undef WITH

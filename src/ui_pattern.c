@@ -4,7 +4,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
+#include "aclock.h"
 #include "engine.h"
 #include "gfx.h"
 #include "ui_int.h"
@@ -120,8 +122,44 @@ static void seq_switch(void)
         voice_names[v]);
 }
 
+/* the position heard now, in 16ths: the audio clock's (the output's latency taken off), or the engine's */
+static double heard_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    double pos;
+    if (aclock_position((uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000, &pos))
+        return pos;
+    return engine_position();
+}
+
+/* R1 while it plays: the step nearest what is heard set on the row (the sequencer's row: HIT), never cleared, so
+ * the beat can be tapped in as it goes round */
+static void step_tap(int v)
+{
+    if (!live.playing) {
+        say("TAP IN STEPS WHILE IT PLAYS (START)");
+        return;
+    }
+    if (sp_row == 0)
+        sp_row = 1 + ROW_HIT;
+    int r = sp_row - 1;
+    Cell *c = cell_at(v, r);
+    int n = c->steps < 1 ? 1 : c->steps;
+    long s = (long)floor(heard_now() + 0.5);
+    int k = (int)((s % n + n) % n);
+    sp_k = k;
+    if (!cell_hit(&song.pat, v, r, k) || !c->on) {
+        cell_step_flip(&song.pat, v, r, k);
+        if (r == COL_ACC && !song.pat.acc_depth[v])
+            song.pat.acc_depth[v] = ACC_DEPTH_DEF;
+    }
+    say("%s %s  TAP STEP %d  %d/%d", voice_names[v], row_names[r], k + 1, c->hits, c->steps);
+}
+
 /* the pop-up's buttons: up / down the rows, on the sequencer's A or left / right switches it; on a cell's row left /
- * right pick a step, A sets it, X / Y the cell's length; B closes it (START still plays and stops) */
+ * right pick a step, A sets it, X / Y the cell's length; R1 taps a step in as it plays; B closes it (START still
+ * plays and stops) */
 void steppop_button(int b)
 {
     int v = sp_v, steps = song.pat.step_seq[v];
@@ -134,6 +172,10 @@ void steppop_button(int b)
         return;
     }
     changed = 1;
+    if (b == BTN_R1 && steps) {
+        step_tap(v);
+        return;
+    }
     if (b == BTN_UP || b == BTN_DOWN) {
         if (steps)
             sp_row = wrap(sp_row + (b == BTN_DOWN ? 1 : -1), NCOL + 1);
@@ -210,8 +252,8 @@ void draw_steppop(void)
     }
     gfx_text(x + 14, y + h - 26,
              !steps ? "A or <>: EUCLID / STEPS   B: CLOSE"
-             : sp_row ? "^v:ROW  <>:STEP  A:SET  X/Y:LENGTH  B:CLOSE"
-                      : "A or <>: EUCLID / STEPS  ^v:ROW  B:CLOSE",
+             : sp_row ? "^v:ROW  <>:STEP  A:SET  R1:TAP  X/Y:LENGTH  B:CLOSE"
+                      : "A or <>: EUCLID / STEPS  ^v:ROW  R1:TAP  B:CLOSE",
              C_DIM, FONT_SMALL);
 }
 

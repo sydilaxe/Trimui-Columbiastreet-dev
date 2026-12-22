@@ -319,7 +319,9 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     opens the lane's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right). Switched to
     steps, the lane plays the same beat as before, now as steps to set one by one. Down to a row (HIT, ROLL,
     ALT, ACC), left / right pick a step, A sets or clears it, X / Y change the row's length (1-32 steps,
-    still polymetric). B closes it; START still plays and stops. On a step lane's cell, A opens the pop-up on
+    still polymetric). **R1 taps steps in** while the beat plays: each tap sets the step nearest what you hear on
+    the row picked (HIT from the top row), so a rhythm can be played in as it goes round. B closes it; START still
+    plays and stops. On a step lane's cell, A opens the pop-up on
     that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
     / down, B + X / Y and a tap of B work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
     hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.

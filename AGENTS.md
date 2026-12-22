@@ -125,7 +125,8 @@ v0.16 (`"CST4"`) appended to `Pattern` the step sequencer, a lane (channel) at a
 steps (`step_mask[NV][NROW + 1]`, `ROW_ACC` the ACC cell's). Every hit the engine plays goes through `cell_hit` (Euclid or
 the steps); a step cell's `hits` and `on` follow its steps (`cell_step_sync`), so the rest of the engine reads them as
 before. `pattern_set_step` switches a lane (to steps keeping the sound, the rotation baked into the steps). The editing is
-the PATTERN page's SEQUENCER pop-up (B + START, `steppop_*` in `src/ui_pattern.c`). `song_upgrade(..., 3)` widens a CST3
+the PATTERN page's SEQUENCER pop-up (B + START, `steppop_*` in `src/ui_pattern.c`); its R1 taps the step nearest the
+position heard (`aclock_position`, else `engine_position`) in while it plays. `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
