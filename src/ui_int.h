@@ -64,6 +64,7 @@ void bounce_status(int len_pick, char *val, int n); /* len_pick 0 CHAIN, 1.. 4, 
  * (undo_forget, undo_count in ui.h) */
 void undo_begin(void);
 void undo_end(int repeats);
+void undo_end_cc(int cc); /* after a MIDI CC: a run of the same CC one edit (0: never run on) */
 int undo_step(int redo);
 void groove_say(const char *what);
 int groove_kept(void);

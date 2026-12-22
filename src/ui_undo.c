@@ -13,6 +13,7 @@
 typedef struct {
     Song pre, post;
     uint32_t gen; /* live.pat_gen after the edit */
+    int key;      /* what made it: 0 a press, a CC's number + 1 (a knob turned is one edit) */
 } Edit;
 static Edit edits[NUNDO];
 static int n_undo, n_redo, top; /* edits[top - 1] the last; n_undo back, n_redo forward from it */
@@ -32,8 +33,15 @@ void undo_begin(void)
     armed = 1;
 }
 
+static void end(int merge, int key);
+
 /* after a press: what it changed, kept (a held X / Y's repeats add to the press's own) */
-void undo_end(int repeats)
+void undo_end(int repeats) { end(repeats, 0); }
+
+/* after a MIDI CC: a run of the same CC (a knob turned) is one edit; key 0 never runs on (a press, as mutate) */
+void undo_end_cc(int cc) { end(cc > 0, cc > 0 ? cc + 1 : 0); }
+
+static void end(int merge, int key)
 {
     if (!armed)
         return;
@@ -41,16 +49,18 @@ void undo_end(int repeats)
     same_perf(&before);
     if (!memcmp(&before, &song, sizeof song))
         return;
-    if (repeats && n_undo) {
-        Edit *e = &edits[(top + NUNDO - 1) % NUNDO];
-        e->post = song;
-        e->gen = live.pat_gen;
+    Edit *last = &edits[(top + NUNDO - 1) % NUNDO];
+    if (merge && n_undo && n_redo == 0 && last->gen == live.pat_gen && last->key == key) {
+        /* a held press's repeats (a CC's run) add to it, while the same pattern plays (switched since: an edit of
+         * its own) */
+        last->post = song;
         return;
     }
     Edit *e = &edits[top];
     e->pre = before;
     e->post = song;
     e->gen = live.pat_gen;
+    e->key = key;
     top = (top + 1) % NUNDO;
     if (n_undo < NUNDO)
         n_undo++;

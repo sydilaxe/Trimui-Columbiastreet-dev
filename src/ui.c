@@ -706,8 +706,9 @@ void ui_tick(int ms)
     groove_edit(ms);
     if (live.songs_loaded != songs_seen) {
         /* a song switched in: its mutes and solos replace any scene's, and
-         * it comes in at the half or full time it was saved with */
+         * it comes in at the half or full time it was saved with; the edits of the one before can't be undone in it */
         songs_seen = live.songs_loaded;
+        undo_forget();
         scene_on = -1;
         half_apply();
         changed = 1;
