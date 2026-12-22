@@ -1844,7 +1844,7 @@ void engine_set_playing(int on)
     live.playing = on;
 }
 
-static void fill_arm(int from);
+static void fill_arm(int from, int one_bar);
 static void remix_arm(int from);
 
 /* a chain entry ending in the fill or the remix: armed on the bar line its last bar starts (2BARS: the one before) */
@@ -1854,8 +1854,10 @@ static void chain_end_bar(int s)
     if (chain_next >= 0 || k < 0 || k >= song.chain_n)
         return;
     int end = song.chain_end[k];
-    if (end == CHAIN_END_FILL && live.chain_left == (song.fill_len == FILL_2BARS && song.chain_bars[k] >= 2 ? 2 : 1))
-        fill_arm(s);
+    /* 2BARS from the entry's last two bars; an entry of one bar has a bar's fill, into the next on time */
+    int two = song.fill_len == FILL_2BARS && song.chain_bars[k] >= 2;
+    if (end == CHAIN_END_FILL && live.chain_left == (two ? 2 : 1))
+        fill_arm(s, !two);
     else if (end == CHAIN_END_REMIX && live.chain_left == 1)
         remix_arm(s);
 }
@@ -1868,19 +1870,20 @@ int engine_fill(void)
         live.fill_to = 0;
         return -1;
     }
-    fill_arm(next_step);
+    fill_arm(next_step, 0);
     return 1;
 }
 
-static void fill_arm(int next_step)
+static void fill_arm(int next_step, int one_bar)
 {
     /* from the next 16th to the bar line: on the bar's last 16th, the next bar whole. 1/2 BAR: the bar's second
      * half (waiting for it, pressed early); 2 BARS: on through the next bar */
     live.remix_to = 0;
+    memset(dub_vel, 0, sizeof dub_vel); /* the DUB remix's echoes stop with it */
     live.fill_from = next_step, live.fill_to = (next_step & ~15) + 16;
     if (song.fill_len == FILL_HALF && live.fill_from < live.fill_to - 8)
         live.fill_from = live.fill_to - 8;
-    else if (song.fill_len == FILL_2BARS)
+    else if (song.fill_len == FILL_2BARS && !one_bar)
         live.fill_to += 16;
     live.fill_style = clampi(song.fill_style, 0, NFILL_STYLE - 1);
     static unsigned fills;
@@ -1904,6 +1907,7 @@ int engine_remix(void)
         return 0;
     if (live.remix_to > 0) {
         live.remix_to = 0;
+        memset(dub_vel, 0, sizeof dub_vel);
         return -1;
     }
     remix_arm(next_step);
@@ -1913,6 +1917,7 @@ int engine_remix(void)
 static void remix_arm(int next_step)
 {
     live.fill_to = 0;
+    memset(dub_vel, 0, sizeof dub_vel); /* a remix before's echoes stop */
     live.remix_from = next_step, live.remix_to = (next_step & ~15) + 16;
     static unsigned remixes;
     live.remix_seed = (int)(0x2545f491u + ++remixes * 0x9e3779b9u);
@@ -2207,6 +2212,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 play_step(defer_s, defer_fill);
         }
         float L = 0.f, R = 0.f, verb_in = 0.f;
+        float xL = 0.f, xR = 0.f; /* the lanes left out of the mix (on outputs of their own), for the bounce */
         float *stem = stems ? stems + (size_t)n * STEM_W : NULL;
         if (stem)
             memset(stem, 0, sizeof(float) * STEM_W);
@@ -2261,8 +2267,11 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 R += x * k->gR;
                 verb_in += x * gain[v] * k->send;
             }
-            else if (verb_out)
-                verb_in += x * gain[v] * k->send;
+            else {
+                xL += x * k->gL, xR += x * k->gR;
+                if (verb_out)
+                    verb_in += x * gain[v] * k->send;
+            }
             float a = fabsf(x * gain[v]);
             if (a > meter_acc[v])
                 meter_acc[v] = a;
@@ -2287,8 +2296,11 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             R += b * gR[V_BASS];
             verb_in += b * gain[V_BASS] * bass_send;
         }
-        else if (verb_out)
-            verb_in += b * gain[V_BASS] * bass_send;
+        else {
+            xL += b * gL[V_BASS], xR += b * gR[V_BASS];
+            if (verb_out)
+                verb_in += b * gain[V_BASS] * bass_send;
+        }
         if (fabsf(b * gain[V_BASS]) > meter_acc[V_BASS])
             meter_acc[V_BASS] = fabsf(b * gain[V_BASS]);
 
@@ -2311,6 +2323,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             L += wl;
             R += wr;
         }
+        else
+            xL += wl, xR += wr;
 
         L *= 0.7f; /* headroom for four breaks and a sub */
         R *= 0.7f;
@@ -2361,6 +2375,12 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         float m = fmaxf(fabsf(L), fabsf(R));
         if (m > meter_acc[NV])
             meter_acc[NV] = m;
+        /* the bounce: the mix before the clock takes a side, the lanes on outputs of their own put back in */
+        float bL = L, bR = R;
+        if (bnc_state == BNC_REC && leave) {
+            bL = softclip(L + softclip(xL * 0.7f * mdrive) * mnorm * master);
+            bR = softclip(R + softclip(xR * 0.7f * mdrive) * mnorm * master);
+        }
         if (clk_out) {
             float mono = 0.5f * (L + R), c = 0.f;
             if (live.playing) {
@@ -2377,8 +2397,9 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         out[2 * n + 1] = (int16_t)(ri > 32767 ? 32767 : ri < -32768 ? -32768 : ri);
         if (bnc_state == BNC_REC) {
             if (bnc_n < bnc_max) {
-                bnc_buf[2 * bnc_n] = out[2 * n];
-                bnc_buf[2 * bnc_n + 1] = out[2 * n + 1];
+                int bl = (int)(bL * 32767.f), br = (int)(bR * 32767.f);
+                bnc_buf[2 * bnc_n] = (int16_t)(bl > 32767 ? 32767 : bl < -32768 ? -32768 : bl);
+                bnc_buf[2 * bnc_n + 1] = (int16_t)(br > 32767 ? 32767 : br < -32768 ? -32768 : br);
                 bnc_n++;
             }
             else

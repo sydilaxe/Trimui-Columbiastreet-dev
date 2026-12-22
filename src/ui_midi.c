@@ -56,6 +56,7 @@ int ui_midi_cc(int ch, int cc, int v)
     v = clampi(v, 0, 127);
     int on = v >= 64;
     ui_lock();
+    undo_begin();
     switch (m->kind) {
     case CCK_CHANNEL: {
         int nv = v * NV / 128;
@@ -171,6 +172,8 @@ int ui_midi_cc(int ch, int cc, int v)
     }
     }
     changed = 1;
+    /* a knob turned is one edit; mutate, the fill and the remix are presses */
+    undo_end_cc(m->kind == CCK_MUTATE || m->kind == CCK_FILL || m->kind == CCK_REMIX ? 0 : cc);
     ui_unlock();
     return 1;
 }

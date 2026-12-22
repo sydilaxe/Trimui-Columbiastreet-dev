@@ -3516,9 +3516,30 @@ int main(int argc, char **argv)
         loaded = song.pat;
         WITH(BTN_R2, BTN_SELECT);
         int gone = !memcmp(&song.pat, &loaded, sizeof loaded);
+        /* MIDI: a knob turned (CC 85, the tempo) is one edit, undone whole; CC 83 (mutate) undone */
+        undo_forget();
+        bpm = song.bpm;
+        for (int v = 40; v <= 90; v += 5)
+            ui_midi_cc(0, 85, v);
+        int knob = undo_count(0) == 1 && song.bpm != bpm;
+        WITH(BTN_R2, BTN_SELECT);
+        knob &= song.bpm == bpm;
+        static Pattern pm;
+        pm = song.pat;
+        ui_midi_cc(0, 83, 127), ui_midi_cc(0, 83, 0);
+        int cc_mut = memcmp(&song.pat, &pm, sizeof pm) != 0;
+        WITH(BTN_R2, BTN_SELECT);
+        cc_mut &= !memcmp(&song.pat, &pm, sizeof pm);
+        /* another song switched in: the history goes */
+        TAP(BTN_X);
+        live.songs_loaded++;
+        ui_tick(0);
+        int switched = undo_count(0) == 0;
         printf("undo: two edits %d; undone one by one %d %d; redone %d; a mute no edit %d; the tempo undone %d; "
-               "a pattern gone by left alone %d (want 1: %d)\n",
-               edits, back1, back0, redo, mute_kept, tempo, gone, edits && back1 && back0 && redo && mute_kept && tempo && gone);
+               "a pattern gone by left alone %d; a knob one edit %d, a CC's mutate %d; forgotten with a new song %d "
+               "(want 1: %d)\n",
+               edits, back1, back0, redo, mute_kept, tempo, gone, knob, cc_mut, switched,
+               edits && back1 && back0 && redo && mute_kept && tempo && gone && knob && cc_mut && switched);
     }
     /* ---- a chain entry ending in the fill or the remix: armed in the entry's last bar, over at its end */
     {
@@ -3556,9 +3577,26 @@ int main(int argc, char **argv)
             none &= live.fill_to == 0 && live.remix_to == 0;
         }
         engine_set_playing(0);
+        /* a 2BARS fill on an entry of one bar: a bar's fill there, into the next on time */
+        song.fill_len = FILL_2BARS;
+        song.chain_bars[0] = song.chain_bars[1] = 1;
+        song.chain_end[0] = CHAIN_END_FILL;
+        engine_set_playing(1);
+        live.step = 0;
+        int one_bar = 0, one_bad = 0;
+        while (live.step < 32) {
+            render_mono(b2, 64);
+            if (live.fill_to > 0 && live.step < 32) { /* the chain round again at 32 */
+                one_bar |= live.fill_to == 16;
+                one_bad |= live.fill_to != 16;
+            }
+        }
+        engine_set_playing(0);
+        song.fill_len = FILL_BAR;
         printf("chain endings: the fill in entry 1's last bar %d, the remix in entry 2's %d, none before %d; "
-               "off: neither %d (want 1: %d)\n",
-               fill_ok, remix_ok, !fill_bad && !remix_bad, none, fill_ok && remix_ok && !fill_bad && !remix_bad && none);
+               "off: neither %d; 2BARS on a bar's entry, into the next on time %d (want 1: %d)\n",
+               fill_ok, remix_ok, !fill_bad && !remix_bad, none, one_bar && !one_bad,
+               fill_ok && remix_ok && !fill_bad && !remix_bad && none && one_bar && !one_bad);
     }
     /* ---- the fill's ROLL-UP and TAPE, the remix's DUB, SWAP and REVERSE: each plays its bar differently from the
      * pattern, and as it says */
@@ -3745,22 +3783,28 @@ int main(int argc, char **argv)
         if (system(cmd)) {
         }
         bounce_set_dir(bd);
-        int ok[2] = {0}, frames[2] = {0}, want[2] = {0}, same[2] = {0}, file[2] = {0};
-        for (int k = 0; k < 2; k++) {
+        int ok[4] = {0}, frames[4] = {0}, want[4] = {0}, same[4] = {0}, file[4] = {0};
+        double e_heard0 = 0, e_heard3 = 0, e_file3 = 0;
+        /* k 2: MONO + CLOCK out: the bounce is the mix (its two sides make the mono heard), without the clock */
+        /* k 3: every lane on an output of its own (none in the mix): the bounce has them all */
+        for (int k = 0; k < 4; k++) {
             song_default();
             engine_init(RATE);
             engine_set_playing(0);
+            if (k == 2)
+                song.out_mode = OUT_MONO_CLOCK;
             if (k == 1) { /* playing: from step 5 */
                 engine_set_playing(1);
                 live.step = 0;
                 while (live.step < 5)
                     engine_render(pcm, 1);
             }
-            int bars = k ? 1 : 2, from = k ? 16 : 0, to = from + 16 * bars;
+            unsigned leave = k == 3 ? 0x7fu : 0;
+            int bars = k == 1 ? 1 : 2, from = k == 1 ? 16 : 0, to = from + 16 * bars;
             bounce_start(bars);
             int at = 0, f_from = -1, f_to = -1, cur = live.step;
             while (at < RATE * 12) {
-                engine_render(pcm, 1);
+                engine_render_mc(pcm, NULL, leave, 1);
                 heard[2 * at] = pcm[0], heard[2 * at + 1] = pcm[1];
                 if (live.step != cur) {
                     cur = live.step;
@@ -3777,6 +3821,7 @@ int main(int argc, char **argv)
             int st = engine_bounce_state(&n, NULL);
             frames[k] = n, want[k] = f_to - f_from;
             ok[k] = st == BNC_DONE && f_from >= 0 && n == f_to - f_from;
+            int mono_side = song.clk_side ? 1 : 0;
             bounce_poll();
             for (int t = 0; t < 400 && bounce_writing(); t++)
                 usleep(5000);
@@ -3791,31 +3836,29 @@ int main(int argc, char **argv)
                 fseek(f, 44, SEEK_SET);
                 same[k] = 1;
                 int16_t s2[2];
-                for (int i = 0; i < n && same[k]; i++)
-                    same[k] = fread(s2, 2, 2, f) == 2 && s2[0] == heard[2 * (f_from + i)] &&
-                              s2[1] == heard[2 * (f_from + i) + 1];
-                if (getenv("BNC_DEBUG")) {
-                    static int16_t fl[2 * 4000];
-                    fseek(f, 44, SEEK_SET);
-                    size_t got = fread(fl, 4, 4000, f);
-                    int sh = -99;
-                    for (int d = -3; d <= 3; d++) {
-                        int m = got == 4000;
-                        for (int i = 0; i < 4000 && m; i++)
-                            m = fl[2 * i] == heard[2 * (f_from + i + d)];
-                        if (m)
-                            sh = d;
+                for (int i = 0; i < n && same[k]; i++) {
+                    if (k == 0 || k == 3) {
+                        *(k ? &e_heard3 : &e_heard0) += abs(heard[2 * (f_from + i)]);
+                        if (k == 3 && fread(s2, 2, 2, f) == 2) {
+                            e_file3 += abs(s2[0]);
+                            continue;
+                        }
+                        if (k == 3)
+                            break;
                     }
-                    printf("BNC k %d from %d to %d n %d shift %d\n", k, f_from, f_to, n, sh);
+                    same[k] = fread(s2, 2, 2, f) == 2 &&
+                              (k == 2 ? abs((s2[0] + s2[1]) / 2 - heard[2 * (f_from + i) + mono_side]) <= 1
+                                      : s2[0] == heard[2 * (f_from + i)] && s2[1] == heard[2 * (f_from + i) + 1]);
                 }
                 fclose(f);
             }
             engine_set_playing(0);
         }
         printf("bounce: from the top %d frames of %d %d, the file %d, as heard %d; from the next bar line %d frames of %d "
-               "%d, the file %d, as heard %d (want 1: %d)\n",
-               frames[0], want[0], ok[0], file[0], same[0], frames[1], want[1], ok[1], file[1], same[1],
-               ok[0] && file[0] && same[0] && ok[1] && file[1] && same[1]);
+               "%d, the file %d, as heard %d; with MONO + CLOCK out the mix without the clock %d; with every lane on its own output, the lanes in it %d "
+               "(want 1: %d)\n",
+               frames[0], want[0], ok[0], file[0], same[0], frames[1], want[1], ok[1], file[1], same[1], same[2] && ok[2], ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0,
+               ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0 && ok[0] && file[0] && same[0] && ok[1] && file[1] && same[1] && ok[2] && file[2] && same[2]);
         bounce_set_dir("bounce");
 #undef TAP
 #undef WITH

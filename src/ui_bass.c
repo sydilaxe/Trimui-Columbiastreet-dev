@@ -118,11 +118,11 @@ int ui_midi_note(int note)
     if (!song.pat.riff_n)
         song.pat.riff_n = 1, song.pat.riff[0] = 0;
     int n = song.pat.riff_n;
-    if (riff_k >= n) { /* +: one more */
+    if (riff_k >= n) { /* +: one more, after the last */
         if (n >= RIFF_MAX)
             riff_k = 0;
         else
-            song.pat.riff_n = (uint8_t)++n;
+            riff_k = n, song.pat.riff_n = (uint8_t)++n;
     }
     int x = note - bass_base();
     while (x > RIFF_HI)
