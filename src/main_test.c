@@ -2853,6 +2853,7 @@ int main(int argc, char **argv)
             ui_button(b, 0);
         int *P = song.pat.param[V_BASS];
         int pre = P[S_RIFF], pn = riff_len(pre), p0 = riff_note(pre, 0);
+#undef PRESS
 #define PRESS(b) (ui_button(b, 1), ui_button(b, 0))
         ui_set_bass_row(0);
         PRESS(BTN_UP); /* from the first param up: the RIFF stop */

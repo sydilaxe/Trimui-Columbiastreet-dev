@@ -1,6 +1,5 @@
 #include "gfx.h"
 
-#include <math.h>
 #include <string.h>
 
 #include "font_data.h"
@@ -77,35 +76,6 @@ void gfx_rect(int x, int y, int w, int h, int t, uint32_t c)
 }
 
 /* Anti-aliased disc / ring via per-pixel distance coverage. */
-static void shape(float cx, float cy, float r_out, float r_in, uint32_t c)
-{
-    int x0 = (int)floorf(cx - r_out - 1), x1 = (int)ceilf(cx + r_out + 1);
-    int y0 = (int)floorf(cy - r_out - 1), y1 = (int)ceilf(cy + r_out + 1);
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > SCREEN_W) x1 = SCREEN_W;
-    if (y1 > SCREEN_H) y1 = SCREEN_H;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            float dx = x + .5f - cx, dy = y + .5f - cy;
-            float d = sqrtf(dx * dx + dy * dy);
-            float a = r_out + .5f - d;
-            if (r_in > 0.f) {
-                float b = d - (r_in - .5f);
-                if (b < a)
-                    a = b;
-            }
-            if (a <= 0.f)
-                continue;
-            int ai = a >= 1.f ? 255 : (int)(a * 255.f);
-            uint32_t *p = fb + y * SCREEN_W + x;
-            *p = blend(*p, c, ai);
-        }
-}
-
-void gfx_disc(float cx, float cy, float r, uint32_t c) { shape(cx, cy, r, 0.f, c); }
-void gfx_ring(float cx, float cy, float r, float t, uint32_t c) { shape(cx, cy, r + t / 2, r - t / 2, c); }
-
 int gfx_font_h(int font) { return font == FONT_LARGE ? FONT_LARGE_H : FONT_SMALL_H; }
 
 int gfx_text_w(const char *s, int font)

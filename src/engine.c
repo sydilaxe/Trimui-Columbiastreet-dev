@@ -370,14 +370,6 @@ static const uint16_t tpl_clave[] = {
     B16(0) | B16(2) | B16(3) | B16(5) | B16(6) | B16(8) | B16(10) | B16(11) | B16(13) | B16(14), /* cinquillo */
 };
 
-static int popcount16(unsigned x)
-{
-    int n = 0;
-    for (; x; x &= x - 1)
-        n++;
-    return n;
-}
-
 /* a fixed number in 0..1 for each channel, step of the bar and use, so the
  * groove is the same every pass rather than random */
 static float groove_hash(int v, int i, unsigned salt)
@@ -407,7 +399,7 @@ static int groove_template(int v, int step, int clave)
     int n = clave ? (int)(sizeof tpl_clave / sizeof tpl_clave[0]) : (int)(sizeof tpl_breaks / sizeof tpl_breaks[0]);
     int best = 0, best_score = -99;
     for (int k = 0; k < n; k++) {
-        int score = 2 * popcount16(m & t[k]) - popcount16(m ^ t[k]);
+        int score = 2 * popcount32(m & t[k]) - popcount32(m ^ t[k]);
         if (score > best_score)
             best = k, best_score = score;
     }
@@ -1959,13 +1951,13 @@ int engine_fill(void)
     return 1;
 }
 
-static void fill_arm(int next_step, int one_bar)
+static void fill_arm(int from, int one_bar)
 {
     /* from the next 16th to the bar line: on the bar's last 16th, the next bar whole. 1/2 BAR: the bar's second
      * half (waiting for it, pressed early); 2 BARS: on through the next bar */
     live.remix_to = 0;
     memset(dub_vel, 0, sizeof dub_vel); /* the DUB remix's echoes stop with it */
-    live.fill_from = next_step, live.fill_to = (next_step & ~15) + 16;
+    live.fill_from = from, live.fill_to = (from & ~15) + 16;
     if (song.fill_len == FILL_HALF && live.fill_from < live.fill_to - 8)
         live.fill_from = live.fill_to - 8;
     else if (song.fill_len == FILL_2BARS && !one_bar)
@@ -1999,11 +1991,11 @@ int engine_remix(void)
     return 1;
 }
 
-static void remix_arm(int next_step)
+static void remix_arm(int from)
 {
     live.fill_to = 0;
     memset(dub_vel, 0, sizeof dub_vel); /* a remix before's echoes stop */
-    live.remix_from = next_step, live.remix_to = (next_step & ~15) + 16;
+    live.remix_from = from, live.remix_to = (from & ~15) + 16;
     static unsigned remixes;
     live.remix_seed = (int)(0x2545f491u + ++remixes * 0x9e3779b9u);
     live.remix_flams = live.remix_ghosts = 0;
@@ -2239,8 +2231,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         bq.drive_norm = 1.f / softclip(bq.drive);
         bq.flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
         bq.att_k = 1.f - expf(-1.f / (0.002f * sr));
-        int ring = bq.wave == WAVE_808 || bq.wave >= NWAVE_SYNTH;
-        bq.rel_k = 1.f - expf(-1.f / ((ring ? 0.12f : 0.04f) * sr));
+        int rings = bq.wave == WAVE_808 || bq.wave >= NWAVE_SYNTH;
+        bq.rel_k = 1.f - expf(-1.f / ((rings ? 0.12f : 0.04f) * sr));
         bq.lfo_inc = song.bpm / 60.f * 2.f / sr; /* 1/8 note wobble */
     }
     float bass_send = song.send[V_BASS] / 100.f;

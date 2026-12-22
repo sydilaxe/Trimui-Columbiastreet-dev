@@ -77,7 +77,6 @@ void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int
 void pattern_action(int b, int repeats);
 void pattern_b_released(void);
 void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */
-int steppop_is_open(void);
 void steppop_button(int b);
 void draw_steppop(void);
 void draw_pattern(void);

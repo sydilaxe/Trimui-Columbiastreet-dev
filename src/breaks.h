@@ -62,7 +62,6 @@ extern BassSample bass_smp[MAX_BASS];
 extern int nbass;
 
 void breaks_set_rate(int sample_rate);
-int breaks_load_dir(const char *dir); /* one set's folder into banks[]; returns how many banks were added */
 
 /* the sets in root (breaks/), in name order with BREAKS first; tidies away the
  * old copies of the curated breaks an update leaves outside DIRT/ */
