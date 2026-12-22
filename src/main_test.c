@@ -4304,6 +4304,35 @@ int main(int argc, char **argv)
         }
         engine_set_playing(0);
     }
+    /* brickio's shared controls time the repeats: held Y on MIX steps once, again at 320 ms (not before), then
+     * every 70 ms (320, 390 ... 600: six in all); B (Columbia's shift / solo) never repeats */
+    {
+        Song was = song;
+        ui_set_page(PAGE_MIX);
+        int steps = 0, at310 = 0;
+        Song prev = song;
+        ui_button(BTN_Y, 1);
+        for (int t = 0; t <= 600; t += 10) {
+            if (t)
+                ui_tick(10);
+            if (memcmp(&song, &prev, sizeof song))
+                steps++, prev = song;
+            if (t == 310)
+                at310 = steps;
+        }
+        ui_button(BTN_Y, 0);
+        memset(song.solo, 0, NV);
+        ui_button(BTN_B, 1);
+        for (int t = 0; t < 1000; t += 10)
+            ui_tick(10);
+        ui_button(BTN_B, 0);
+        int solos = 0;
+        for (int v = 0; v < NV; v++)
+            solos += song.solo[v];
+        printf("shared controls: Y held 600 ms %d steps (want 6), by 310 ms %d (want 1), B held solos %d (want 1 at most: %d)\n",
+               steps, at310, solos, steps == 6 && at310 == 1 && solos <= 1);
+        song = was;
+    }
     test_routing();
     test_input(out);
     test_input_more();

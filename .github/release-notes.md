@@ -13,6 +13,11 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**Held buttons repeat at the same pace as the other sydilaxe apps (brickio's shared controls)**
+- Hold the d-pad, X or Y and it repeats after 320 ms, the d-pad steadily, X / Y faster after a second and a half,
+  the same as RadioScan, TrimFX, Jaffedrone, Conduit and HI5. The buttons themselves are unchanged: X up, Y down,
+  B the shift key.
+
 **New: the routing page (brickio's, as in TrimFX, RadioScan and HI5)**
 - The audio pop-up's MULTICHANNEL rows (BREAK 1-4, BASS, REVERB, SENT ONES IN MIX, SAMPLER IN, REC1 IN - REC4 IN)
   become one **ROUTING** row. Left / right step its presets (MIX ONLY, STEMS, STEMS ONLY), and A opens the routing

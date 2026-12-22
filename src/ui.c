@@ -12,6 +12,7 @@
 
 #include "engine.h"
 #include "gfx.h"
+#include "padnav.h"
 #include "namepop.h"
 #include "sync.h"
 #include "update.h"
@@ -25,7 +26,14 @@ void (*ui_lock)(void) = nop;
 void (*ui_unlock)(void) = nop;
 
 int held[BTN_COUNT];
-static int hold_ms[BTN_COUNT], rep_ms[BTN_COUNT], rep_n[BTN_COUNT];
+/* brickio's shared controls pace the repeats, the same as the other sydilaxe apps: the d-pad steady, X / Y faster
+ * the longer they're held. Columbia keeps its own buttons (X up, Y down, B a shift key, L2 the fill / filter), so
+ * padnav only times them */
+_Static_assert((int)BTN_UP == (int)PN_UP && (int)BTN_A == (int)PN_A && (int)BTN_L2 == (int)PN_L2 &&
+                   (int)BTN_START == (int)PN_START,
+               "Columbia's buttons are padnav's, in its order");
+static PadNav pad;
+static int pad_ready;
 int b_used; /* B was a modifier this press (PATTERN page) */
 static int fx_order[4], fx_norder;
 static int l2_sticks; /* the Brick: L2 + the d-pad / A B X Y, and R2 + the d-pad, stand in for the Brick Pro's sticks */
@@ -594,7 +602,14 @@ void ui_button(int b, int down)
     if (b < 0 || b >= BTN_COUNT || held[b] == down)
         return;
     held[b] = down;
-    hold_ms[b] = rep_ms[b] = rep_n[b] = 0;
+    if (!pad_ready) {
+        pn_init(&pad);
+        pad.tap_mods = 0; /* L2's tap is the fill, handled below */
+        pad.repeats = PN_BIT(PN_UP) | PN_BIT(PN_DOWN) | PN_BIT(PN_LEFT) | PN_BIT(PN_RIGHT) | PN_BIT(PN_X) | PN_BIT(PN_Y);
+        pad_ready = 1;
+    }
+    PnAction pa;
+    pn_button(&pad, b, down, (unsigned)now_ms, &pa); /* F1 / F2 are past padnav's buttons: it lets them be */
     ui_lock();
     if (l2_sticks) {
         /* L2 tapped alone plays the fill */
@@ -687,18 +702,15 @@ void ui_tick(int ms)
         toast_ms -= ms;
     if (upd && upd->state == UP_AVAILABLE && !upd_asked)
         upd_asked = upd_open = 1;
-    for (int b = 0; b < BTN_COUNT; b++) {
-        if (!held[b] || !repeatable(b) || ui_modal())
-            continue;
-        hold_ms[b] += ms;
-        if (hold_ms[b] < 300)
-            continue;
-        rep_ms[b] += ms;
-        int interval = hold_ms[b] > 1500 ? 35 : 75;
-        while (rep_ms[b] >= interval) {
-            rep_ms[b] -= interval;
+    if (pad_ready) {
+        PnAction r[8];
+        int n = pn_tick(&pad, (unsigned)now_ms, r, 8);
+        for (int i = 0; i < n; i++) {
+            int b = r[i].button;
+            if (!held[b] || !repeatable(b) || ui_modal())
+                continue;
             ui_lock();
-            action(b, ++rep_n[b]);
+            action(b, r[i].repeat);
             update_fx();
             ui_unlock();
         }
