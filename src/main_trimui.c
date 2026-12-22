@@ -53,7 +53,7 @@
 #define CA_BUNDLE "cacert.pem"
 #define REC_DIR "rec"           /* the sampler's recordings */
 #define AUDIO_TXT "audio.txt"   /* brickio's choices: the device, the buffer, for each interface */
-#define ROUTING_TXT "routing.txt" /* the outputs on a multichannel interface (route.h), the sampler's input */
+#define ROUTING_TXT "routing.txt" /* brickio's routing page: the outputs and the samplers' inputs (route.h) */
 
 static uint64_t now_us(void)
 {
@@ -139,38 +139,42 @@ static void audio_cb(void *ud, Uint8 *stream, int len)
 }
 
 /* brickio's audio thread (process_mc, brickio 0.7.2): every channel of the
- * interface in and out, routed by the table route_publish handed over (route.h):
- * multichannel off, the mix on the pop-up's pair and the input from its pair, as
- * before; on, 1-2 the mix and each source where it was sent. in_ch and out_ch
- * are read each call (a hot-plug changes them). The engine's 16-bit mix turned to
- * float at the very end (the same samples as on the SDL path). Nothing here
- * allocates, logs or touches a file; the engine's own lock (bio_mx, shared with the
- * screen's edits) is the one lock, as before */
+ * interface in and out, routed by brickio's routing page (route.h): the routing
+ * the main thread published, followed with a 10 ms dip around a change, made a
+ * plan for the interface each call (a hot-plug changes in_ch and out_ch). MIX
+ * ONLY, the mix on the pop-up's pair and the input from its pair, as before. The
+ * engine's 16-bit mix turned to float at the very end (the same samples as on the
+ * SDL path). Nothing here allocates, logs or touches a file; the engine's own lock
+ * (bio_mx, shared with the screen's edits) is the one lock, as before */
 #define BIO_MAX 2048
-static RouteBox routes;
+static atomic_int rt_in_pair, rt_out_pair; /* the pop-up's IN CH and OUT CH (route_follow) */
 static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud)
 {
     (void)ud;
     static int16_t s[2 * BIO_MAX];
     static float st[RT_NREC][2 * BIO_MAX], stems[(size_t)BIO_MAX * STEM_W];
-    const RouteTable *t = route_acquire(&routes);
-    const RouteOut *o = route_out_for(t, out_ch);
-    /* each break channel's sampler its own pair (the same pair copied once and shared) */
-    const RouteIn *ri[RT_NREC];
+    static UarFollow fol;
+    static UarPlan pl;
+    float g0, g1;
+    uar_follow(&fol, &route_box, frames, rate, &g0, &g1);
+    int live_in = have_input && in && in_ch > 0;
+    uar_resolve(&pl, &fol.cur, RT_NSRC, NULL, live_in ? in_ch : 0, out_ch,
+                atomic_load_explicit(&rt_in_pair, memory_order_relaxed),
+                atomic_load_explicit(&rt_out_pair, memory_order_relaxed));
+    /* each break channel's sampler its own input (the same channels copied once and shared) */
     const float *ins[RT_NREC];
     int own[RT_NREC];
     for (int v = 0; v < RT_NREC; v++) {
-        ri[v] = route_rec_for(t, v, in_ch);
         own[v] = v;
         for (int u = 0; u < v; u++)
-            if (own[u] == u && ri[u]->l == ri[v]->l && ri[u]->r == ri[v]->r) {
+            if (own[u] == u && pl.l[u].src == pl.l[v].src && pl.l[u].in_c == pl.l[v].in_c && pl.l[u].in_n == pl.l[v].in_n) {
                 own[v] = u;
                 break;
             }
         ins[v] = st[own[v]];
     }
-    float *sm = o->lanes ? stems : NULL;
-    int live_in = have_input && in && in_ch > 0;
+    float *sm = pl.any_own ? stems : NULL;
+    unsigned leave = route_leave(&pl);
     uint64_t t0 = perf_audio_begin(frames);
     aclock_request(t0, frames);
     for (int done = 0; done < frames;) {
@@ -178,17 +182,22 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
         if (live_in)
             for (int v = 0; v < RT_NREC; v++)
                 if (own[v] == v)
-                    route_in(ri[v], in + (size_t)done * (size_t)in_ch, in_ch, st[v], n);
+                    route_in(&pl, v, in + (size_t)done * (size_t)in_ch, in_ch, st[v], n);
         pthread_mutex_lock(&bio_mx);
-        render(live_in ? ins : NULL, s, n, sm, o->leave);
+        render(live_in ? ins : NULL, s, n, sm, leave);
         pthread_mutex_unlock(&bio_mx);
-        route_out(o, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
+        route_out(&pl, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
         perf_audio_output(s, n);
         leds_audio(s, n);
         done += n;
     }
+    if (g0 < 1.f || g1 < 1.f) /* a change of routing: out over 10 ms, changed while silent, back in over 10 ms */
+        for (int i = 0; i < frames; i++) {
+            float g = g0 + (g1 - g0) * (float)i / (float)frames;
+            for (int c = 0; c < out_ch; c++)
+                out[(size_t)i * (size_t)out_ch + (size_t)c] *= g;
+        }
     perf_audio_end(t0);
-    route_release(&routes);
 }
 
 /* what the sound takes to be heard, and the input's lateness for the sampler:
@@ -236,52 +245,51 @@ static int bio_have_input(void)
     return st.have_input;
 }
 
-/* ------------------------------------------- outputs and input (route.h) */
+/* ------------------------------------------- outputs and inputs (route.h) */
 
-/* the settings, the main thread's (kept in routing.txt); the audio thread
- * reads only the tables route_publish builds from them */
-static RouteSettings rset;
-static void route_changed(void)
-{
-    route_publish(&routes, &rset);
-    if (!route_save(&rset, ROUTING_TXT))
-        perf_log("AUDIO", "routing: could not write %s", ROUTING_TXT);
-}
-/* the pop-up's pairs (OUT CH, IN CH) are the routing's with multichannel off:
- * followed each frame, a new table only when one moves */
-static void route_follow(const UaStatus *st)
-{
-    if (st->in_pair == rset.pop_in_pair && st->out_pair == rset.pop_out_pair)
-        return;
-    rset.pop_in_pair = st->in_pair, rset.pop_out_pair = st->out_pair;
-    route_publish(&routes, &rset);
-}
+/* the routing is the main thread's (route_r, the page, routing.txt); the audio
+ * thread follows what route_publish hands over */
 static void route_log(void)
 {
-    char d[128] = "";
-    for (int v = 0; v < RT_NSRC; v++)
-        snprintf(d + strlen(d), sizeof d - strlen(d), "%s%s", v ? ", " : "", route_dest_name(rset.dest[v]));
-    char r[96] = "";
-    for (int v = 0; v < RT_NREC; v++) {
-        int p = rset.rec_in[v];
-        if (p >= 0)
-            snprintf(r + strlen(r), sizeof r - strlen(r), "%s%d-%d", v ? ", " : "", 2 * p + 1, 2 * p + 2);
-        else
-            snprintf(r + strlen(r), sizeof r - strlen(r), "%ssame", v ? ", " : "");
+    char d[256];
+    int k = snprintf(d, sizeof d, "routing %s:", uar_page_preset_name(&route_page));
+    for (int v = 0; v < RT_NSRC && k < (int)sizeof d; v++) {
+        const UarLane *L = &route_r.l[v];
+        k += snprintf(d + k, sizeof d - (size_t)k, " %s %s%s%s%s", route_lanes[v].name, uar_out_name(L->out),
+                      L->out >= UAR_OUT_PAIR && !L->keep ? " (out of the mix)" : "", v < RT_NREC ? " from " : "",
+                      v < RT_NREC ? uar_in_name(L->in) : "");
     }
-    perf_log("AUDIO", "multichannel %s: 1-2 the mix; breaks 1-4, bass, reverb: %s; %s; the sampler from %d-%d; REC1-REC4 from %s",
-             rset.multichannel ? "on" : "off (the mix on OUT CH, the sampler on IN CH)", d,
-             rset.leave_mix ? "out of the mix when on their own output" : "in the mix too", 2 * rset.in_pair + 1,
-             2 * rset.in_pair + 2, r);
+    perf_log("AUDIO", "%s", d);
+}
+static void route_changed(void *ud)
+{
+    (void)ud;
+    route_publish();
+    if (!route_save(ROUTING_TXT))
+        perf_log("AUDIO", "routing: could not write %s", ROUTING_TXT);
+    route_log();
+}
+static void route_channels(UarChannels *c, void *ud)
+{
+    (void)ud;
+    UaStatus st;
+    ua_status(&st);
+    c->in_ch = st.have_input ? st.in_ch : 0, c->out_ch = st.out_ch, c->in_pair = st.in_pair, c->out_pair = st.out_pair;
+}
+/* the pop-up's pairs (OUT CH, IN CH): the main output and MAIN IN, followed each frame */
+static void route_follow(const UaStatus *st)
+{
+    atomic_store_explicit(&rt_in_pair, st->in_pair, memory_order_relaxed);
+    atomic_store_explicit(&rt_out_pair, st->out_pair, memory_order_relaxed);
 }
 
 /* the input's interface for channel v's SAMPLE stop: "Bluebox" and the pair
- * that channel's sampler takes (its own, or SAME: multichannel on, the
- * routing's; off, the pop-up's IN CH), of how many the interface has */
+ * that channel's sampler takes (its own, or MAIN IN: the pop-up's IN CH), of how
+ * many the interface has (the routing page names 1-2 to 7-8) */
 static int in_pairs(const UaStatus *st)
 {
     int np = st->in_ch / 2 > 0 ? st->in_ch / 2 : 1;
-    return np > RT_INPAIRS ? RT_INPAIRS : np;
+    return np > RT_PAIRS ? RT_PAIRS : np;
 }
 static int bio_input_info(int v, char *name, int n, int *pair, int *npairs)
 {
@@ -291,7 +299,7 @@ static int bio_input_info(int v, char *name, int n, int *pair, int *npairs)
         return 0;
     /* ALSA's long names ("Bluebox, USB Audio"): up to the comma */
     snprintf(name, (size_t)n, "%.*s", (int)strcspn(st.in_name, ","), st.in_name);
-    *pair = route_rec_pair(&rset, v);
+    *pair = route_rec_pair(v, st.in_pair);
     *npairs = in_pairs(&st);
     return 1;
 }
@@ -302,144 +310,15 @@ static void bio_next_pair(int v)
         return;
     UaStatus st;
     ua_status(&st);
-    rset.rec_in[v] = (route_rec_pair(&rset, v) + 1) % in_pairs(&st);
-    route_changed();
+    route_rec_next(v, st.in_pair, in_pairs(&st));
+    route_changed(NULL);
 }
 
-/* the pop-up's rows of Columbia Street's own (hold MENU), under brickio's */
-static int pop_out_ch(void)
-{
-    UaStatus st;
-    ua_status(&st);
-    return st.out_ch;
-}
-/* MULTICHANNEL is a one-press preset (brickio 0.7.3), the rows for each source folded under it: OFF (the mix on
- * OUT CH), MIX ONLY, STEMS + MIX (breaks 1-4 on 3-6, the bass on 7, each in the mix too), STEMS ONLY (out of the
- * mix). Another choice in the rows under it reads CUSTOM. The sampler's input isn't part of it */
-static void mc_apply(int on, int stems, int leave)
-{
-    rset.multichannel = on;
-    if (on) {
-        for (int v = 0; v < NV; v++) /* breaks 1-4 and the bass: the reverb's return keeps its own row's choice */
-            rset.dest[v] = stems ? RD_CH3 + v : RD_MIX;
-        rset.leave_mix = leave;
-    }
-    route_changed();
-    route_log();
-}
-static void p_off(void *ud) { (void)ud; mc_apply(0, 0, 0); }
-static void p_mix(void *ud) { (void)ud; mc_apply(1, 0, 0); }
-static void p_stems(void *ud) { (void)ud; mc_apply(1, 1, 0); }
-static void p_stems_only(void *ud) { (void)ud; mc_apply(1, 1, 1); }
-static int p_which(void *ud)
-{
-    (void)ud;
-    if (!rset.multichannel)
-        return 0;
-    int mix = 1, stems = 1;
-    for (int v = 0; v < NV; v++) /* (the reverb's row is its own, whatever the preset) */
-        mix &= rset.dest[v] == RD_MIX, stems &= rset.dest[v] == RD_CH3 + v;
-    return mix ? 1 : stems ? (rset.leave_mix ? 3 : 2) : -1;
-}
-static const UapPreset mc_list[] = {{"OFF: THE MIX ON OUT CH", p_off}, {"MIX ONLY", p_mix},
-                                    {"STEMS + MIX", p_stems}, {"STEMS ONLY", p_stems_only}};
-static const UapPresets mc_presets = {mc_list, (int)(sizeof mc_list / sizeof mc_list[0]), p_which, NULL};
-static void v_multi(char *b, int n, void *ud)
-{
-    uap_preset_value(b, n, ud);
-    if (rset.multichannel && pop_out_ch() <= 2 && strlen(b) + 1 < (size_t)n)
-        snprintf(b + strlen(b), (size_t)n - strlen(b), ": 2 CH HERE");
-}
-static void v_dest(char *b, int n, void *ud)
-{
-    int v = (int)(intptr_t)ud, d = rset.dest[v];
-    if (!rset.multichannel)
-        snprintf(b, (size_t)n, "%s (WHEN ON)", route_dest_name(d));
-    else if (d != RD_MIX && !route_dest_fits(d, pop_out_ch()))
-        snprintf(b, (size_t)n, "%s: NOT ON THIS INTERFACE", route_dest_name(d));
-    else
-        snprintf(b, (size_t)n, "%s", route_dest_name(d));
-}
-static void a_dest(int dir, void *ud)
-{
-    int v = (int)(intptr_t)ud;
-    rset.dest[v] = ((rset.dest[v] + (dir < 0 ? -1 : 1)) % RD_COUNT + RD_COUNT) % RD_COUNT;
-    route_changed();
-}
-static void v_leave(char *b, int n, void *ud)
-{
-    (void)ud;
-    snprintf(b, (size_t)n, "%s", rset.leave_mix ? "NO: ITS OWN OUTPUT ONLY" : "YES");
-}
-static void a_leave(int dir, void *ud)
-{
-    (void)dir, (void)ud;
-    rset.leave_mix = !rset.leave_mix;
-    route_changed();
-}
-static void v_inpair(char *b, int n, void *ud)
-{
-    (void)ud;
-    UaStatus st;
-    ua_status(&st);
-    int a = 2 * rset.in_pair + 1;
-    if (!rset.multichannel)
-        snprintf(b, (size_t)n, "%d-%d (WHEN ON; NOW IN CH)", a, a + 1);
-    else if (!st.have_input || !route_in_fits(rset.in_pair, st.in_ch))
-        snprintf(b, (size_t)n, "%d-%d: NOT ON THIS INTERFACE", a, a + 1);
-    else
-        snprintf(b, (size_t)n, "%d-%d", a, a + 1);
-}
-static void a_inpair(int dir, void *ud)
-{
-    (void)ud;
-    rset.in_pair = ((rset.in_pair + (dir < 0 ? -1 : 1)) % (RT_LANES / 2) + RT_LANES / 2) % (RT_LANES / 2);
-    route_changed();
-}
-/* REC1 IN .. REC4 IN: SAME (the SAMPLER IN row's pair, or IN CH with multichannel off), or a pair of its own */
-static void v_recin(char *b, int n, void *ud)
-{
-    int v = (int)(intptr_t)ud, p = rset.rec_in[v];
-    UaStatus st;
-    ua_status(&st);
-    int a = 2 * route_rec_pair(&rset, v) + 1;
-    if (p < 0)
-        snprintf(b, (size_t)n, "SAME (%d-%d)", a, a + 1);
-    else if (!st.have_input || !(route_in_fits(p, st.in_ch) || (p == 0 && st.in_ch == 1)))
-        snprintf(b, (size_t)n, "%d-%d: NOT ON THIS INTERFACE", a, a + 1);
-    else
-        snprintf(b, (size_t)n, "%d-%d", a, a + 1);
-}
-static void a_recin(int dir, void *ud)
-{
-    int v = (int)(intptr_t)ud;
-    UaStatus st;
-    ua_status(&st);
-    /* SAME, then the interface's pairs (none plugged in: 1-2 .. 7-8) */
-    int np = st.have_input ? in_pairs(&st) : RT_LANES / 2, k = rset.rec_in[v] + 1; /* 0 SAME */
-    if (k < 0 || k > np)
-        k = 0;
-    k = ((k + (dir < 0 ? -1 : 1)) % (np + 1) + np + 1) % (np + 1);
-    rset.rec_in[v] = k - 1;
-    route_changed();
-}
-#define DETAIL UAP_ROW_DETAIL
+/* the pop-up's row of Columbia Street's own (hold MENU), under brickio's: ROUTING, the routing page's preset (left /
+ * right step it, A opens the page) */
 static const UapRow route_rows[] = {
-    {"MULTICHANNEL", v_multi, uap_preset_adjust, NULL, (void *)&mc_presets, UAP_ROW_FOLD},
-    {"BREAK 1", v_dest, a_dest, NULL, (void *)(intptr_t)0, DETAIL},
-    {"BREAK 2", v_dest, a_dest, NULL, (void *)(intptr_t)1, DETAIL},
-    {"BREAK 3", v_dest, a_dest, NULL, (void *)(intptr_t)2, DETAIL},
-    {"BREAK 4", v_dest, a_dest, NULL, (void *)(intptr_t)3, DETAIL},
-    {"BASS", v_dest, a_dest, NULL, (void *)(intptr_t)V_BASS, DETAIL},
-    {"REVERB", v_dest, a_dest, NULL, (void *)(intptr_t)V_VERB, DETAIL},
-    {"SENT ONES IN MIX", v_leave, a_leave, NULL, NULL, DETAIL},
-    {"SAMPLER IN", v_inpair, a_inpair, NULL, NULL, DETAIL},
-    {"REC1 IN", v_recin, a_recin, NULL, (void *)(intptr_t)0, DETAIL},
-    {"REC2 IN", v_recin, a_recin, NULL, (void *)(intptr_t)1, DETAIL},
-    {"REC3 IN", v_recin, a_recin, NULL, (void *)(intptr_t)2, DETAIL},
-    {"REC4 IN", v_recin, a_recin, NULL, (void *)(intptr_t)3, DETAIL},
+    {"ROUTING", uar_row_value, uar_row_adjust, uar_row_press, &route_page, 0},
 };
-#undef DETAIL
 
 /* Wi-Fi with a USB audio interface: off by default (the Wi-Fi sync held off with
  * it), as it was with the speaker and headphones otherwise. CS_WIFI=1 keeps it on
@@ -740,6 +619,16 @@ static void pop_ui_button(int b, int down)
     }
     if (down && pop_held_menu)
         uap_menu_combo();
+    static const int pmap[BTN_COUNT] = {[BTN_UP] = UAP_UP + 1, [BTN_DOWN] = UAP_DOWN + 1, [BTN_LEFT] = UAP_LEFT + 1,
+                                        [BTN_RIGHT] = UAP_RIGHT + 1, [BTN_A] = UAP_A + 1, [BTN_B] = UAP_B + 1,
+                                        [BTN_X] = UAP_X + 1, [BTN_Y] = UAP_Y + 1, [BTN_L1] = UAP_L1 + 1,
+                                        [BTN_R1] = UAP_R1 + 1};
+    /* the routing page (A on the pop-up's ROUTING row), while the pop-up isn't over it: its buttons the same way */
+    if (down && uar_page_is_open(&route_page) && !uap_is_open() && b != BTN_START) {
+        if (pmap[b])
+            uar_page_button(&route_page, pmap[b] - 1);
+        return;
+    }
     if (down && uap_is_open() && b != BTN_START) {
         static const int map[BTN_COUNT] = {[BTN_UP] = UAP_UP + 1, [BTN_DOWN] = UAP_DOWN + 1, [BTN_LEFT] = UAP_LEFT + 1,
                                            [BTN_RIGHT] = UAP_RIGHT + 1, [BTN_A] = UAP_A + 1, [BTN_B] = UAP_B + 1,
@@ -761,7 +650,10 @@ static void pop_draw(uint32_t *frame)
                               0xeceef4, 0x6d7286, 0x20232d, 0x3cdc78, 0xff3c50, NULL};
     gfx_target(frame);
     gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
-    uap_draw(&d, 8, 8, SCREEN_W - 16, SCREEN_H - 16);
+    if (uar_page_is_open(&route_page)) /* the routing page, the pop-up over it */
+        uar_page_draw(&route_page, &d, 8, 8, SCREEN_W - 16, SCREEN_H - 16);
+    if (uap_is_open())
+        uap_draw(&d, 8, 8, SCREEN_W - 16, SCREEN_H - 16);
 }
 
 static int hat_was;
@@ -1359,11 +1251,11 @@ int main(int argc, char **argv)
     int have_audio = 0;
     if (use_bio) {
         /* both ways: a USB interface's input is the sampler's (DUPLEX on one interface). Every channel comes to
-         * the app (process_mc), routed by route.h: multichannel off, as before */
-        route_default(&rset);
-        route_load(&rset, ROUTING_TXT);
-        route_box_init(&routes, &rset);
-        uap_set_rows("COLUMBIA STREET'S OUTPUTS", route_rows, (int)(sizeof route_rows / sizeof route_rows[0]));
+         * the app (process_mc), routed by brickio's routing page (route.h): MIX ONLY, as before */
+        route_page.channels = route_channels, route_page.changed = route_changed;
+        route_load(ROUTING_TXT);
+        route_publish();
+        uap_set_rows("COLUMBIA STREET", route_rows, (int)(sizeof route_rows / sizeof route_rows[0]));
         UaConfig ac = {.app = "CS", .process_mc = bio_process_mc, .log = perf_log, .settings = AUDIO_TXT,
                        .opened = bio_opened, .rate = rate};
         ui_lock = lock;
@@ -1480,7 +1372,7 @@ int main(int argc, char **argv)
             break;
         uint64_t f0 = now_us();
         ui_draw(fb);
-        if (uap_is_open())
+        if (uap_is_open() || uar_page_is_open(&route_page))
             pop_draw(fb);
         leds_update(ui_scene_on());
         present();

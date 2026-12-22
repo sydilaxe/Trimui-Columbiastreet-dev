@@ -13,6 +13,15 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New: the routing page (brickio's, as in TrimFX, RadioScan and HI5)**
+- The audio pop-up's MULTICHANNEL rows (BREAK 1-4, BASS, REVERB, SENT ONES IN MIX, SAMPLER IN, REC1 IN - REC4 IN)
+  become one **ROUTING** row. Left / right step its presets (MIX ONLY, STEMS, STEMS ONLY), and A opens the routing
+  page: each break, the bass and the reverb on the main mix, a pair or one channel, in the mix too or out of it
+  (now one by one), and each break's sampler input (MAIN IN, a pair, or now one channel).
+- With STEMS, the mix follows OUT CH (before, it was fixed on 1-2). Your routing is kept: the old `routing.txt` is
+  read into the page once.
+- A change of routing dips the sound for 10 ms instead of clicking.
+
 **New: live input through a break channel**
 - MIX > IN on each break channel plays the interface's input through that channel's FILTER, BITS, RATE and COMP:
   THRU (all the time), GATED (opening only on the channel's hits, each as long as the slice would have played and
