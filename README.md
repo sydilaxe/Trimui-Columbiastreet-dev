@@ -196,7 +196,7 @@ runs it, B or MENU closes it.
 | Row | Does |
 | --- | --- |
 | OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name |
-| OUT CH, IN CH | The channel pair of a multichannel interface (with MULTICHANNEL off) |
+| OUT CH, IN CH | The channel pair of a multichannel interface: the mix goes out on OUT CH, and a break's MAIN IN is IN CH |
 | CLOCK | An interface with more than one clock (the MCHStreamer ADAT): its own (INTERNAL) or its ADAT input's. Kept for that interface (`clock@<vendor:product>=` in `audio.txt`); CLOCK ... NOT LOCKED shows when the chosen clock isn't there |
 | BUFFER | AUTO or 32-2048 frames, with the delay it makes; A keeps the buffer running now (AUTO's, after it grew for an interface that needed more) as that interface's own |
 | LATENCY | A: the round trip, measured with a cable from the output to the input |
@@ -204,17 +204,9 @@ runs it, B or MENU closes it.
 | DRIVER | brickio's newer USB audio driver (NEW) or the kernel's own (BUILT-IN), from the next start |
 | WI-FI | Wi-Fi on or off now (audio mode only; see [Wi-Fi sync](#wi-fi-sync)) |
 
-Under **COLUMBIA STREET'S OUTPUTS**, the app's own rows, for an interface with more than two channels (see
-[Multichannel outputs](#multichannel-outputs)). Only MULTICHANNEL shows until A opens the rows under it:
-
-| Row | Does |
-| --- | --- |
-| MULTICHANNEL | A one-press preset; left / right step through them: OFF (the default): the mix on OUT CH, the sampler on IN CH, as before. MIX ONLY: 1-2 the mix, every source in it. STEMS + MIX: breaks 1-4 on 3-6 and the bass on 7, each in the mix too. STEMS ONLY: the same, out of the mix. The presets leave REVERB as its own row has it. CUSTOM when the rows below match none. A shows the rows below, or hides them again |
-| BREAK 1-4, BASS | Where each goes: MIX ONLY, OUT 3 to OUT 8 (mono), or OUT 3-4, 5-6, 7-8 (stereo, panned as on the MIX page). By default 3, 4, 5, 6 and 7. NOT ON THIS INTERFACE when it hasn't that channel |
-| REVERB | Where the reverb's return goes, as the rows above: MIX ONLY (the default), a mono channel (its two sides summed) or a pair. OUT 7-8 rebuilds the whole sound from the outputs (move the bass off 7 first) |
-| SENT ONES IN MIX | YES (the default): a source on its own output is in the mix too. NO: only on its own output |
-| SAMPLER IN | The pair the sampler records from with MULTICHANNEL on: 1-2, 3-4, 5-6 or 7-8 |
-| REC1 IN - REC4 IN | Each break channel's own sampler input: SAME (the default: SAMPLER IN, or IN CH with MULTICHANNEL off) or a pair of its own, on or off. NOT ON THIS INTERFACE when it hasn't that pair |
+Under **COLUMBIA STREET**, the app's own row: **ROUTING**, brickio's routing page (the same page as in
+TrimFX, RadioScan and HI5). Left / right step its presets, MIX ONLY (the default), STEMS and STEMS ONLY, and A
+closes the pop-up and opens the page (see [Multichannel outputs](#multichannel-outputs)).
 
 Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
@@ -319,7 +311,7 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     interface's input: another Brick, a drum machine, a record; the row names the interface, and on
     one with more than two inputs, a Bluebox, a MixPre or an MCHStreamer, B steps through its pairs,
     1-2, 3-4 and on, before going on: the pair is this channel's own, remembered in `routing.txt` as
-    REC1 IN - REC4 IN), **RESAMPLE** (Columbia Street's
+    its IN on the routing page), **RESAMPLE** (Columbia Street's
     own sound), **RESAMPLE BRKn** (this channel's own sound after its FILTER, BITS, RATE and COMP and
     before its LEVEL: with IN on, its live input as the channel plays it, CHOP or GATED say, kept as a
     break; the recording is brought to the same level as any break) or **LINK** (the sound of the Brick leading this one over the USB link, Jaffedrone say:
@@ -610,38 +602,42 @@ the screen runs below it at 30 frames a second, and the buttons are read every f
 
 ### Multichannel outputs
 
-On an interface with more channels (an MCHStreamer ADAT, 8 out; a MixPre-6 II in its 4-out setting), turn
-**MULTICHANNEL** to STEMS + MIX in the audio pop-up (right twice from OFF) and each channel can have
-an output of its own, to record or mix elsewhere:
+On an interface with more channels (an MCHStreamer ADAT, 8 out; a MixPre-6 II in its 4-out setting), open the
+routing page (A on the audio pop-up's **ROUTING** row) and choose **STEMS**, and each channel has an output of its
+own, to record or mix elsewhere:
 
-| Out | With the defaults |
+| Out | STEMS |
 | --- | --- |
-| 1-2 | The mix, as always (the bus: reverb, glue, the sweep, punch-ins, drive, master) |
+| OUT CH (1-2) | The mix, as always (the bus: reverb, glue, the sweep, punch-ins, drive, master) |
 | 3, 4, 5, 6 | Breaks 1-4, each mono |
 | 7 | The bass, mono |
 
-Each source can go to the mix only, any mono channel from 3 to 8, or a pair (3-4, 5-6, 7-8) for a stereo break
-(panned as on the MIX page). Two sources sent to one channel are added. Its own output is the channel after its
-own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's level before the bus:
-the glue, sweep, punch-ins, drive and master are the mix's alone. A source sent out stays in the mix too,
-unless **SENT ONES IN MIX** is NO; then it leaves the mix and its reverb send. The LEDs and RESAMPLE take the mix.
+On the page, up / down choose a row, left / right (or Y / X, A) change it, B closes it, and MENU opens the pop-up
+over it. Its lanes are BREAK 1-4, BASS and REVERB. Each lane's **OUT** is the main mix only, any channel from 1 to 8
+(mono), or a pair (stereo, panned as on the MIX page). Two sources sent to one channel are added. Its own output is
+the channel after its own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's
+level before the bus: the glue, sweep, punch-ins, drive and master are the mix's alone. On an output of its own,
+**IN MAIN MIX** says whether it stays in the mix too (YES) or leaves it and its reverb send (NO). **STEMS ONLY** is
+STEMS with every source out of the mix. Changing a row makes the preset CUSTOM. The presets leave the REVERB lane
+and the inputs as they are. The LEDs and RESAMPLE take the mix.
 
-The reverb can have an output too: **REVERB** sends its return (the reverb alone, at the same level as the
-sources' outputs, before the bus) to a pair, say 7-8 with the bass moved to 8 or the mix, or a mono channel. With
-SENT ONES IN MIX at NO the reverb then leaves the mix as well, and every channel's send still feeds it, the ones
-out of the mix included, so the sources' outputs and the reverb's add up to the whole sound on a desk. With SENT
-ONES IN MIX at YES it stays in the mix and the output is a copy. Left at MIX ONLY (the default), a source out of
-the mix loses its reverb, as before.
+The reverb can have an output too: **REVERB**'s OUT sends its return (the reverb alone, at the same level as the
+sources' outputs, before the bus) to a pair, say 7-8 with the bass moved to 8 or the mix, or a mono channel (its two
+sides summed). With its IN MAIN MIX at NO it leaves the mix, and every channel's send still feeds it, the ones out of
+the mix included, so the sources' outputs and the reverb's add up to the whole sound on a desk. At YES it stays in
+the mix and the output is a copy. Left on the main mix (the default), a source out of the mix loses its reverb, as
+before.
 
-On an interface with fewer channels, a source whose channel isn't there stays in the mix (even with SENT ONES IN
-MIX at NO), and its row says NOT ON THIS INTERFACE; nothing is written past the interface's channels. On the
-speaker and headphones, or any stereo interface, it is the mix as before. The choices are kept in `routing.txt`.
+On an interface with fewer channels, a source whose output isn't there stays in the mix (even at NO), and the page
+says NOT HERE: INTO MAIN; nothing is written past the interface's channels. On the speaker and headphones, or any
+stereo interface, it is the mix as before. A change of routing dips the sound for 10 ms instead of clicking. The
+routing is kept in `routing.txt` (the first one, from before the page, is read into it once).
 
-The sampler's input: **SAMPLER IN** chooses the pair with MULTICHANNEL on; with MULTICHANNEL off it is the
-pop-up's IN CH, as before. Each break channel's sampler takes that pair (SAME, the default) or one of its own
-(**REC1 IN** - **REC4 IN**, or B on that channel's SAMPLE stop), with MULTICHANNEL on or off, so several channels can
-record different inputs from the same bar. A mono interface's one channel feeds both sides, and a pair the interface
-hasn't records silence. Everything runs at 48 kHz.
+The samplers' inputs: each break lane's **IN** is what that channel's sampler records (and what its MIX > IN
+plays): **MAIN IN** (the default: the pop-up's IN CH, as before), a pair (1-2 to 7-8), or one channel (1 to 8) on
+both sides. B on a channel's SAMPLE stop steps its pair too. Several channels can record different inputs from the
+same bar. A mono interface's one channel feeds both sides, and an input the interface hasn't records silence.
+(MONO IN, shown for a one-channel input, changes nothing here.) Everything runs at 48 kHz.
 
 **Latency, and Bricks with different interfaces.** Everything that keeps time (the MIDI clock out,
 the link, the Wi-Fi sync, following a clock, the sampler's input) works from the moment the sound
@@ -654,13 +650,13 @@ Brick on a MixPre and another on a bluebox meet at their outputs, not just at th
 
 A break channel's **IN** row on the MIX page turns it into an effect for the interface's input, in time with
 the pattern, so the Brick doubles as an effects unit for a drum machine, a synth or another Brick. Each channel
-takes the input its own sampler records (its **REC1 IN** - **REC4 IN** pair in the audio pop-up: SAME, the
-default, is the SAMPLER IN pair, or the pop-up's IN CH with MULTICHANNEL off), so on an MCHStreamer four
+takes the input its own sampler records (its lane's IN on the routing page: MAIN IN, the default, is the
+pop-up's IN CH), so on an MCHStreamer four
 channels can each play a different input, a drum machine's separate outputs say. **TRIM** sets its level
 (-24 to +12 dB, with a meter under it: red is full scale, where BITS and COMP clip):
 
 - **THRU**: the input plays all the time through the channel's FILTER, BITS, RATE and COMP, then its LEVEL,
-  PAN, SEND, mute, solo and its own output (MULTICHANNEL), as the slices would. Its hits play nothing.
+  PAN, SEND, mute, solo and its own output (the routing page), as the slices would. Its hits play nothing.
 - **GATED**: the input opens only on the channel's hits (HIT and ROLL, the ratchets, ALT, ghost notes, the
   fill and the remix, MIDI notes). Each opening is as long as the slice the hit would have played (its
   LENGTH, PITCH and FIT), cut by GATE and shaped by ATTACK and RELEASE, so the input sounds chopped like a
