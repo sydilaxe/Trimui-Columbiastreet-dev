@@ -104,6 +104,42 @@ static void riff_action(int b, int repeats)
         engine_audition_note(bass_base() + *x);
 }
 
+/* a note played on channel 5 while the RIFF stop is up: it takes the note picked (or + adds one), and the next is
+ * picked, so a riff plays in note by note; the riff's range folds it in by octaves */
+int ui_midi_note(int note)
+{
+    ui_lock();
+    if (page != PAGE_BASS || bass_p != RIFF_STOP || ui_modal()) {
+        ui_unlock();
+        return 0;
+    }
+    undo_begin();
+    riff_own();
+    if (!song.pat.riff_n)
+        song.pat.riff_n = 1, song.pat.riff[0] = 0;
+    int n = song.pat.riff_n;
+    if (riff_k >= n) { /* +: one more */
+        if (n >= RIFF_MAX)
+            riff_k = 0;
+        else
+            song.pat.riff_n = (uint8_t)++n;
+    }
+    int x = note - bass_base();
+    while (x > RIFF_HI)
+        x -= 12;
+    while (x < RIFF_LO)
+        x += 12;
+    song.pat.riff[riff_k] = (int8_t)x;
+    riff_say();
+    riff_k++;
+    if (riff_k >= RIFF_MAX)
+        riff_k = 0;
+    changed = 1;
+    undo_end(0);
+    ui_unlock();
+    return 1;
+}
+
 void ui_set_bass_row(int p)
 {
     bass_p = clampi(p, RIFF_STOP, NBASS_P - 1);

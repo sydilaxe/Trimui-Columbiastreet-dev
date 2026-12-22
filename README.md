@@ -164,7 +164,10 @@ These work on every page:
 | --- | --- |
 | L1 / R1 | Previous / next page |
 | START | Play / stop |
-| SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer; R2+SELECT undoes it |
+| SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer |
+| R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
+| L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
+| B + SELECT | Paste the channel copied (B + A on the PATTERN page) on the PATTERN page's channel, or into the SONG page's slot picked |
 | L2 (hold) | Brick Pro: low-pass sweep, closing over the time set on MIX > MASTER > L2. Brick: see below |
 | R2 + R3 (Brick Pro) | Every break channel's slice LENGTH to 20%; again, back to how they were |
 | R3 (Brick Pro) / L2 tapped alone (Brick) | **Fill**: a one-touch fill to the end of the bar; press again to call it off (see [the fill](#the-fill)) |
@@ -216,8 +219,9 @@ kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in
 One press for a fill into the next bar: R3 (the right stick's click) on the Brick Pro, L2 tapped on
 its own on the Brick. It starts on the next 16th, wherever in the bar you press it, and ends at
 the bar line by itself. Its pop-up (A on the SONG page's FILL) sets how long it is (HALF, BAR or 2BARS)
-and its STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one), and
-each style's own settings; the steps under the header light yellow, blue or red for each.
+and its STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one; ROLL-UP, a
+snare roll; TAPE, a tape stop into the one), and
+each style's own settings; the steps under the header light in each style's colour.
 
 It's a drummer's fill rather than a roll: the pattern's own kick and snare (the channels playing
 them, BRK1 and BRK2 by default) leave the groove and play one of eight shapes, a different one each time and never the same twice
@@ -248,7 +252,10 @@ no L3, MIDI CC 81 plays it (see [docs/MIDI.md](docs/MIDI.md)).
 
 That is its FUNK style. Its pop-up (A on the SONG page's REMIX) picks another: **CHOPS**, the breaks
 other than the kick and the snare cut up on their own hits (reversed, an octave up or down, stuttered),
-or **HALF**, the breaks in half time (the bar's first half spread over it), the bass as set.
+**HALF**, the breaks in half time (the bar's first half spread over it), the bass as set; **DUB**, the snare
+thrown into the reverb with echoes a dotted 8th apart; **SWAP**, the kick and snare channels trading
+rhythms; or **REVERSE**, the hits played backwards. A chain entry can end in the fill or the remix (see the SONG
+page's CHAIN).
 
 ### Mute scenes
 
@@ -270,7 +277,7 @@ On the Brick, Columbia Street plays the LEDs along:
 
 - **F1 and F2** light red while their mute scene is on.
 - **The top bar** keeps the tempo: a flash on each beat that fades through it, orange on the
-  first beat of the bar. It is dark while stopped.
+  first beat of the bar, in the style's colour while a fill or a remix plays. It is dark while stopped.
 - **The triggers' LEDs** follow the sound: as bright as the output is loud, in the colour of the
   loudest channel, red when it clips.
 
@@ -279,7 +286,8 @@ On the Brick Pro each LED is set on its own:
 - **F1 and F2** light red while their mute scene is on.
 - **The top bar** is a stereo level meter: from the centre out, the left channel to the left and
   the right to the right, green rising to amber and red near full scale.
-- **The L1, L2, R1 and R2 LEDs** keep the tempo, as the top bar does on the Brick.
+- **The L1, L2, R1 and R2 LEDs** keep the tempo, as the top bar does on the Brick (a fill's or remix's
+  colour too).
 - **The left stick's ring** points where the stick is pushed (the filter sweep), its corners
   brighter the further it goes; **the right stick's ring** the same, in the colour of the effect
   that way: orange for repeat 1/8 (up), yellow for repeat 1/16 (right), violet for reverse (left),
@@ -303,6 +311,10 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **ACC**, the fourth column: the accents, a Euclidean cell of its own (E(4,16) the first time A turns
     it on). Its hits play at full level, the others softer by its **DEPTH** (B + X / Y, 40% to start),
     the bass too. Off, everything plays at full level as before.
+  - **Copy and paste**: B + A copies the channel picked; B + SELECT pastes it on another (on the PATTERN
+    page) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
+    playing). Break to break or bass to bass, everything goes, its settings too; between a break and the
+    bass, its cells only.
 - **CHOP**: one break channel at a time (left / right). The waveform shows the bank's slices,
   the ones this channel can pick, and the slice playing; the line under it the set and the
   break. Up / down picks a parameter, X / Y change it, A plays the slice, B mutes the channel.
@@ -374,7 +386,9 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   restarting every two bars): one of the presets, or **USER**, your own. Up from the first row is
   the riff's notes: left / right picks one, X / Y move it a semitone (below the lowest, two octaves
   down, a rest: --), B + X / Y an octave, A plays it, R2 + Y takes it out; on **+** after them, A adds
-  one (up to eight). Editing a preset copies it into USER first, so you start from it. LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
+  one (up to eight). Editing a preset copies it into USER first, so you start from it. Notes played on
+  MIDI channel 5 while the riff's notes are up go into it, one after the other from the note picked (on
+  **+**, one more), an octave at a time into its range. LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
 - **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN and TRIM) and the master
@@ -389,21 +403,31 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
   - **CHAIN** plays the slots as a song: each entry a slot for 1-16 bars, then the next, round
     again. A on CHAIN turns it on or off. On an entry X / Y pick the slot, B + X / Y the bars, A
-    jumps to it at the next bar line, R2 + Y takes it out; A on **+** adds one. Loading a slot by
-    hand lets the chain go. It is saved with the song.
+    jumps to it at the next bar line, B + A how it ends: as it plays, in the **FILL** (in its last bar, or
+    two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the entry in yellow or green;
+    R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
+    the song.
+  - **BOUNCE** (on the FILL row) writes the sound as you hear it to `bounce/BOUNCE001.wav` and on: X / Y pick
+    4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,
+    it starts at the next bar line (the CHAIN's, when the chain comes round to its first entry). It shows
+    WAIT, then REC and the bar; A again stops it early and keeps what it has.
   - **FILL** and **REMIX** show how they are set; A on either opens its pop-up: up / down picks a
     setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
     all of them as before until changed:
     - The fill: **LENGTH**, HALF (the bar's second half), BAR (as before) or 2BARS (a lead-in bar, then
       the fill). **STYLE**: DRUMMER (the kick and snare's fill, as before), CHOPS (the other breaks cut
-      up: reversed, an octave up or down, stuttered, then every 16th climbing into the one) or DROP (the
-      breaks drop out to the one). DRUMMER and CHOPS: **SHAPE**, AUTO (a different one each time) or
+      up: reversed, an octave up or down, stuttered, then every 16th climbing into the one), DROP (the
+      breaks drop out to the one), ROLL-UP (the snare rolls into the one, louder as it goes) or TAPE (the
+      tape winds the sound down to the one). DRUMMER and CHOPS: **SHAPE**, AUTO (a different one each time) or
       one of the eight, every time. CHOPS: **CLIMB** into the one, ON or OFF. DROP: the **BASS** plays
-      on or drops too.
-    - The remix: **STYLE** FUNK, CHOPS or HALF (see [the remix](#the-remix)). FUNK: the most
+      on or drops too. ROLL-UP: the **ROLL** in 16ths then 32nds on the last beat, 32nds or 16ths, and the
+      **KICK** plays on or drops out. TAPE: it winds down **OVER** a beat, 2 beats or the bar.
+    - The remix: **STYLE** FUNK, CHOPS, HALF, DUB, SWAP or REVERSE (see [the remix](#the-remix)). FUNK: the most
       **FLAMS** (0-6, 2 as before) and **GHOSTS** (0-8, 3), and a **ROLL** AUTO (in a little over half),
       ALWAYS or NEVER. CHOPS: how many hits are **CUT UP**, 100% down to 10%. HALF: the **BASS** as set
-      or in half time too.
+      or in half time too. DUB: the **ECHOES** after each snare (1-4, 2 to start) and how much goes into
+      the **REVERB** (20%-100%, 60%). SWAP: the KICK AND SNARE trade, or EVERY BREAK ROUND plays the next
+      one's rhythm. REVERSE: EVERY HIT, THE OFF-BEATS or THE SNARE played backwards.
   - **MIDI**: A opens the **MIDI pop-up**, the settings you set once for your gear: NOTES OUT (see
     [USB](#usb-midi-clock-and-audio)) and the clock out (OUTPUT, CLOCK ON, PPQN, PULSE: see
     [clock out](#clock-out-mono--clock)). Up / down picks one, X / Y change it, A or B closes it.

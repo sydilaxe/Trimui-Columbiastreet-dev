@@ -1706,6 +1706,29 @@ int main(int argc, char **argv)
         fclose(f);
         int lit = r == 4 && !strcmp(f1, "FF2030") && !strcmp(f2, "000000") && !strcmp(m, "FF6414");
         int level = !strcmp(lr, "388957"); /* 0x5adc8c at 5/8 */
+        /* a fill playing: the beat in its style's colour (TAPE's), a remix in its (DUB's) */
+        song.fill_style = FST_TAPE;
+        live.fill_from = 0, live.fill_to = 16, live.step = 4; /* a new beat: full */
+        live.fill_style = FST_TAPE;
+        leds_update(0);
+        usleep(80000);
+        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_m", ld);
+        f = fopen(fp, "r");
+        r = fscanf(f, "%15s", m);
+        fclose(f);
+        char want_m[16];
+        snprintf(want_m, sizeof want_m, "%06X", (unsigned)fill_style_rgb(FST_TAPE));
+        int fill_col = r == 1 && !strcmp(m, want_m);
+        live.fill_to = 0;
+        live.remix_from = 0, live.remix_to = 16, live.remix_style = RST_DUB, live.step = 8;
+        leds_update(0);
+        usleep(80000);
+        f = fopen(fp, "r");
+        r = fscanf(f, "%15s", m);
+        fclose(f);
+        snprintf(want_m, sizeof want_m, "%06X", (unsigned)remix_style_rgb(RST_DUB));
+        int remix_col = r == 1 && !strcmp(m, want_m);
+        live.remix_to = 0, live.step = 0;
         leds_stop();
         live.playing = 0;
         snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f1", ld);
@@ -1719,8 +1742,9 @@ int main(int argc, char **argv)
         fclose(f);
         int restored = r == 2 && !strcmp(f1, "123456") && sc == 10;
         unsetenv("CS_LED_DIR");
-        printf("leds: driven %d, F1 lit, F2 dark, bar orange %d, level in the loudest channel's colour %d (%s), restored %d\n",
-               started, lit, level, lr, restored);
+        printf("leds: driven %d, F1 lit, F2 dark, bar orange %d, level in the loudest channel's colour %d (%s), restored %d; "
+               "a fill in its style's colour %d, a remix in its %d\n",
+               started, lit, level, lr, restored, fill_col, remix_col);
     }
 
     /* ---- the Brick Pro, LED by LED (frame_hex): F1 lit with M1 on, the top bar's left half lit by a full-scale
@@ -3392,7 +3416,7 @@ int main(int argc, char **argv)
         PRESS(BTN_X);                   /* STYLE: CHOPS, and its CUT UP */
         PRESS(BTN_DOWN), PRESS(BTN_Y); /* 90% of the hits cut up */
         int remix_set = song.remix_style == RST_CHOPS && song.remix_keep == 10 && song.fill_style == FST_CHOPS;
-        PRESS(BTN_X), PRESS(BTN_UP), PRESS(BTN_X), PRESS(BTN_X); /* back to 100%, then FUNK: FLAMS .. ROLL */
+        PRESS(BTN_X), PRESS(BTN_UP), PRESS(BTN_Y);              /* back to 100%, then FUNK: FLAMS .. ROLL */
         PRESS(BTN_DOWN), PRESS(BTN_X);                            /* up to 3 flams */
         remix_set &= song.remix_style == RST_FUNK && song.remix_keep == 0 && song.remix_flams == 1;
         ui_draw(fb);
@@ -3415,9 +3439,9 @@ int main(int argc, char **argv)
         fill_cc &= live.fill_to > 0;
         ui_midi_cc(0, 3, 0), ui_midi_cc(0, 3, 127); /* pressed again: off */
         fill_cc &= live.fill_to == 0;
-        ui_midi_cc(0, 9, 127), ui_midi_cc(0, 119, 64);
+        ui_midi_cc(0, 9, 127), ui_midi_cc(0, 119, 40);
         fill_cc &= song.fill_len == FILL_2BARS && song.fill_style == FST_CHOPS;
-        ui_midi_cc(0, 82, 127), ui_midi_cc(0, 81, 127);
+        ui_midi_cc(0, 82, 50), ui_midi_cc(0, 81, 127);
         int remix_cc = song.remix_style == RST_HALF && live.remix_to > 0 && live.remix_style == RST_HALF;
         ui_midi_cc(0, 2, 30); /* BREAK 2 */
         ui_midi_cc(0, 75, 127), ui_midi_cc(0, 76, 0), ui_midi_cc(0, 77, 0), ui_midi_cc(0, 79, 127);
@@ -3440,6 +3464,361 @@ int main(int argc, char **argv)
                "(want 1: %d)\n",
                fill_open, fill_set, fill_closed, remix_open, remix_set, remix_closed, fill_cc, remix_cc, acc_cc, chain_cc,
                pops && fill_cc && remix_cc && acc_cc && chain_cc);
+    }
+    /* ---- undo and redo on every page (src/ui_undo.c): R2 + SELECT undoes, R2 + START redoes; a press that
+     * changes nothing, or only the mutes and solos, is no edit; an edit of a pattern that has switched since leaves
+     * the playing one alone */
+    {
+#define TAP(b) (ui_button(b, 1), ui_button(b, 0))
+#define WITH(h, b) (ui_button(h, 1), TAP(b), ui_button(h, 0))
+        song_default();
+        engine_init(RATE);
+        engine_set_playing(0);
+        undo_forget();
+        ui_set_page(PAGE_PATTERN);
+        static Song s0, s1, s2;
+        s0 = song;
+        TAP(BTN_Y); /* fewer hits */
+        s1 = song;
+        TAP(BTN_Y);
+        s2 = song;
+        int edits = undo_count(0) == 2 && memcmp(&s1, &s0, sizeof s0) && memcmp(&s2, &s1, sizeof s1);
+        WITH(BTN_R2, BTN_SELECT);
+        int back1 = !memcmp(&song, &s1, sizeof song);
+        WITH(BTN_R2, BTN_SELECT);
+        int back0 = !memcmp(&song, &s0, sizeof song);
+        WITH(BTN_R2, BTN_START);
+        int redo = !memcmp(&song, &s1, sizeof song) && undo_count(1) == 1 && !live.playing;
+        /* the mixer's mutes are no edit: a mute on the MIX page leaves the history as it was */
+        int n = undo_count(0);
+        ui_set_page(PAGE_MIX);
+        TAP(BTN_B);
+        int mute_kept = undo_count(0) == n;
+        TAP(BTN_B);
+        /* other pages: the MIX page's master, then undone */
+        ui_set_page(PAGE_SONG);
+        ui_set_song_row(NSLOT + 2); /* TEMPO */
+        float bpm = song.bpm;
+        TAP(BTN_X);
+        int tempo = song.bpm != bpm;
+        WITH(BTN_R2, BTN_SELECT);
+        tempo &= song.bpm == bpm;
+        /* an edit, then the pattern switches: undone, the pattern playing stays */
+        ui_set_page(PAGE_PATTERN);
+        slot_save(3);
+        TAP(BTN_X);
+        static Pattern edited;
+        edited = song.pat;
+        song.pat.param[0][B_PITCH] = 3, slot_save(4);
+        song.pat = edited;
+        slot_load(4);
+        static Pattern loaded;
+        loaded = song.pat;
+        WITH(BTN_R2, BTN_SELECT);
+        int gone = !memcmp(&song.pat, &loaded, sizeof loaded);
+        printf("undo: two edits %d; undone one by one %d %d; redone %d; a mute no edit %d; the tempo undone %d; "
+               "a pattern gone by left alone %d (want 1: %d)\n",
+               edits, back1, back0, redo, mute_kept, tempo, gone, edits && back1 && back0 && redo && mute_kept && tempo && gone);
+    }
+    /* ---- a chain entry ending in the fill or the remix: armed in the entry's last bar, over at its end */
+    {
+        static float b2[64];
+        song_default();
+        engine_init(RATE);
+        slot_save(0), slot_save(1);
+        song.chain_on = 1, song.chain_n = 2;
+        song.chain_slot[0] = 0, song.chain_slot[1] = 1;
+        song.chain_bars[0] = 2, song.chain_bars[1] = 2;
+        song.chain_end[0] = CHAIN_END_FILL, song.chain_end[1] = CHAIN_END_REMIX;
+        engine_set_playing(0);
+        engine_set_playing(1);
+        live.step = 0;
+        int fill_ok = 0, fill_bad = 0, remix_ok = 0, remix_bad = 0;
+        while (live.step < 64) {
+            render_mono(b2, 64);
+            if (live.fill_to > 0) {
+                fill_ok |= live.fill_from >= 16 && live.fill_to == 32;
+                fill_bad |= live.step < 16 || live.fill_to != 32;
+            }
+            if (live.remix_to > 0) {
+                remix_ok |= live.remix_from >= 48 && live.remix_to == 64;
+                remix_bad |= live.step < 48 || live.remix_to != 64;
+            }
+        }
+        engine_set_playing(0);
+        /* off: neither */
+        song.chain_end[0] = song.chain_end[1] = CHAIN_END_NONE;
+        engine_set_playing(1);
+        live.step = 0;
+        int none = 1;
+        while (live.step < 64) {
+            render_mono(b2, 64);
+            none &= live.fill_to == 0 && live.remix_to == 0;
+        }
+        engine_set_playing(0);
+        printf("chain endings: the fill in entry 1's last bar %d, the remix in entry 2's %d, none before %d; "
+               "off: neither %d (want 1: %d)\n",
+               fill_ok, remix_ok, !fill_bad && !remix_bad, none, fill_ok && remix_ok && !fill_bad && !remix_bad && none);
+    }
+    /* ---- the fill's ROLL-UP and TAPE, the remix's DUB, SWAP and REVERSE: each plays its bar differently from the
+     * pattern, and as it says */
+    {
+        static float b2[64], mono[7][16 * 2048];
+        uint32_t cnt[7][NV];
+        int nn[7] = {0};
+        int tape_seen = 0, sw_k = -1, sw_s = -1;
+        /* k 6: the pattern with the kick and snare channels' cells traded by hand, what SWAP should play */
+        for (int k = 0; k < 7; k++) {
+            song_default();
+            engine_init(RATE);
+            for (int v = 0; v < NV; v++)
+                for (int r = 0; r < NROW; r++)
+                    song.pat.skip[v][r] = 0;
+            /* the break channels told apart by their hits a bar */
+            for (int v = 0; v < NBRK; v++) {
+                static const uint8_t hits[NBRK] = {5, 2, 3, 6};
+                Cell *c = &song.pat.cell[v][ROW_HIT];
+                c->on = 1, c->hits = hits[v], c->steps = 16, c->rot = (uint8_t)v;
+                song.pat.param[v][B_MODE] = MODE_FIX; /* every hit a new slice, counted */
+                song.pat.cell[v][ROW_ROLL].on = song.pat.cell[v][ROW_ALT].on = 0;
+            }
+            switch (k) {
+            case 1: song.fill_style = FST_ROLL, song.fill_roll_rate = 1; break;
+            case 2: song.fill_style = FST_TAPE, song.fill_tape = 2; break;
+            case 3: song.remix_style = RST_DUB; break;
+            case 4: song.remix_style = RST_SWAP; break;
+            case 5: song.remix_style = RST_REV; break;
+            case 6:
+                if (sw_k >= 0 && sw_s >= 0) {
+                    Cell t[NROW];
+                    memcpy(t, song.pat.cell[sw_k], sizeof t);
+                    memcpy(song.pat.cell[sw_k], song.pat.cell[sw_s], sizeof t);
+                    memcpy(song.pat.cell[sw_s], t, sizeof t);
+                }
+                break;
+            }
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 15)
+                render_mono(b2, 64);
+            if (k == 1 || k == 2)
+                ui_fill();
+            else if (k && k < 6)
+                ui_l3();
+            while (live.step < 16)
+                render_mono(b2, 64);
+            if (k == 4)
+                sw_k = live.remix_kick, sw_s = live.remix_snare;
+            for (int v = 0; v < NV; v++)
+                cnt[k][v] = live.trig_count[v];
+            int n = 0;
+            uint32_t before[NV]; /* the counts before the frame the next bar's one rang in: that one not counted */
+            while (live.step < 32) {
+                memcpy(before, (const void *)live.trig_count, sizeof before);
+                render_mono(b2, 1);
+                tape_seen |= k == 2 && live.tape > 0;
+                if (n < 16 * 2048)
+                    mono[k][n++] = b2[0];
+            }
+            nn[k] = n;
+            for (int v = 0; v < NV; v++)
+                cnt[k][v] = before[v] - cnt[k][v];
+            engine_set_playing(0);
+        }
+        int differs = 1, finite = 1;
+        for (int k = 1; k < 6; k++) {
+            double d = 0;
+            for (int i = 0; i < nn[k] && i < nn[0]; i++) {
+                d += fabs(mono[k][i] - mono[0][i]);
+                finite &= isfinite(mono[k][i]);
+            }
+            differs &= d > 1.0;
+        }
+        /* ROLL-UP in 32nds: two hits a step on the snare channel; TAPE: quieter at the end of the bar */
+        int sn = -1, kk = -1;
+        uint32_t most = 0;
+        for (int v = 0; v < NBRK; v++)
+            if (cnt[1][v] > most)
+                most = cnt[1][v], sn = v;
+        int roll = most >= 15 && most > cnt[0][sn]; /* every step of the bar after the first counted */
+        double e_end = 0, e_plain = 0;
+        for (int i = nn[2] - 4000; i < nn[2]; i++)
+            e_end += fabs(mono[2][i]), e_plain += fabs(mono[0][i]);
+        int tape = tape_seen && e_end < e_plain;
+        /* SWAP: the two channels it traded play each other's number of hits */
+        int swap = sw_k >= 0 && sw_s >= 0 && cnt[0][sw_k] != cnt[0][sw_s] && cnt[4][sw_k] == cnt[6][sw_k] &&
+                   cnt[4][sw_s] == cnt[6][sw_s];
+        kk = sw_k;
+        printf("more styles: each plays its bar differently %d, finite %d; ROLL-UP every step: %d hits on BRK%d %d; TAPE "
+               "winds down %d; SWAP trades the kick and snare %d (want 1: %d)\n",
+               differs, finite, most, sn + 1, roll, tape, swap, differs && finite && roll && tape && swap);
+        (void)kk;
+    }
+    /* ---- mutate: L2 + SELECT changes a few things, R2 + SELECT takes them back */
+    {
+        song_default();
+        undo_forget();
+        ui_set_page(PAGE_PATTERN);
+        static Pattern p0;
+        p0 = song.pat;
+        WITH(BTN_L2, BTN_SELECT);
+        int changed = memcmp(&song.pat, &p0, sizeof p0) != 0;
+        int nfill = live.fill_to == 0;
+        int ndiff = 0;
+        for (size_t i = 0; i < sizeof p0; i++)
+            ndiff += ((uint8_t *)&song.pat)[i] != ((uint8_t *)&p0)[i];
+        WITH(BTN_R2, BTN_SELECT);
+        int back = !memcmp(&song.pat, &p0, sizeof p0);
+        printf("mutate: changed %d (%d bytes), no fill %d, undone %d (want 1: %d)\n", changed, ndiff, nfill, back,
+               changed && ndiff <= 64 && nfill && back);
+    }
+    /* ---- a riff played in from MIDI: channel 5 notes on the BASS page's RIFF stop write it, note by note */
+    {
+        song_default();
+        ui_set_page(PAGE_BASS);
+        ui_set_bass_row(-1);
+        const int *P = song.pat.param[V_BASS];
+        int base = 12 * (P[S_OCT] + 1) + P[S_ROOT];
+        song.pat.param[V_BASS][S_RIFF] = riff_user();
+        song.pat.riff_n = 0;
+        int took = ui_midi_note(base + 3) && ui_midi_note(base + 7) && ui_midi_note(base - 2 + 48);
+        int riff = song.pat.riff_n == 3 && song.pat.riff[0] == 3 && song.pat.riff[1] == 7 &&
+                   song.pat.riff[2] == 22 && song.pat.param[V_BASS][S_RIFF] == riff_user();
+        ui_set_bass_row(0);
+        int not_here = !ui_midi_note(base);
+        ui_set_page(PAGE_PATTERN);
+        int other = !ui_midi_note(base);
+        printf("riff from keys: taken %d, the notes in order, folded by octaves %d; elsewhere not %d %d (want 1: %d)\n",
+               took, riff, not_here, other, took && riff && not_here && other);
+    }
+    /* ---- copy a channel (B + A on the PATTERN page) and paste it (B + SELECT): on a break all of it, on the bass
+     * the cells only, into a slot on the channel it came from; undone like any edit */
+    {
+        song_default();
+        undo_forget();
+        ui_set_page(PAGE_PATTERN);
+        while (pattern_channel() != 0)
+            TAP(BTN_DOWN);
+        Cell *c = &song.pat.cell[0][ROW_HIT];
+        c->on = 1, c->hits = 7, c->steps = 13, c->rot = 2;
+        song.pat.param[0][B_PITCH] = 5;
+        WITH(BTN_B, BTN_A);
+        TAP(BTN_DOWN);
+        WITH(BTN_B, BTN_SELECT);
+        int brk = !memcmp(&song.pat.cell[1], &song.pat.cell[0], sizeof song.pat.cell[0]) &&
+                  song.pat.param[1][B_PITCH] == 5;
+        while (pattern_channel() != V_BASS)
+            TAP(BTN_DOWN);
+        static int bp[NP];
+        memcpy(bp, song.pat.param[V_BASS], sizeof bp);
+        WITH(BTN_B, BTN_SELECT);
+        int bass = !memcmp(&song.pat.cell[V_BASS], &song.pat.cell[0], sizeof song.pat.cell[0]) &&
+                   !memcmp(bp, song.pat.param[V_BASS], sizeof bp);
+        WITH(BTN_R2, BTN_SELECT);
+        int undone = memcmp(&song.pat.cell[V_BASS], &song.pat.cell[0], sizeof song.pat.cell[0]) != 0;
+        ui_set_page(PAGE_SONG);
+        ui_set_song_row(6);
+        *song_slot_used(&song, 6) = 0;
+        WITH(BTN_B, BTN_SELECT);
+        int slot = *song_slot_used(&song, 6) && song_slot(&song, 6)->cell[0][ROW_HIT].hits == 7;
+        ui_draw(fb);
+        printf("copy and paste: a break whole %d, the bass its cells %d, undone %d, into an empty slot %d (want 1: %d)\n",
+               brk, bass, undone, slot, brk && bass && undone && slot);
+        ui_set_song_row(NSLOT + 1); /* the FILL row, BOUNCE picked, for the screenshot */
+        TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        ui_draw(fb);
+        char bp2[600];
+        snprintf(bp2, sizeof bp2, "%s/bounce_row.ppm", out);
+        write_ppm(bp2, fb);
+        TAP(BTN_LEFT), TAP(BTN_LEFT);
+        ui_set_page(PAGE_PATTERN);
+    }
+    /* ---- bounce: from the top (stopped), or from the next bar line (playing), exactly its bars, the sound as it
+     * was heard, written to bounce/BOUNCEnnn.wav */
+    {
+        static int16_t pcm[2], heard[RATE * 12 * 2];
+        char bd[600];
+        snprintf(bd, sizeof bd, "%s/bounce", out);
+        char cmd[700];
+        snprintf(cmd, sizeof cmd, "rm -rf '%s'", bd);
+        if (system(cmd)) {
+        }
+        bounce_set_dir(bd);
+        int ok[2] = {0}, frames[2] = {0}, want[2] = {0}, same[2] = {0}, file[2] = {0};
+        for (int k = 0; k < 2; k++) {
+            song_default();
+            engine_init(RATE);
+            engine_set_playing(0);
+            if (k == 1) { /* playing: from step 5 */
+                engine_set_playing(1);
+                live.step = 0;
+                while (live.step < 5)
+                    engine_render(pcm, 1);
+            }
+            int bars = k ? 1 : 2, from = k ? 16 : 0, to = from + 16 * bars;
+            bounce_start(bars);
+            int at = 0, f_from = -1, f_to = -1, cur = live.step;
+            while (at < RATE * 12) {
+                engine_render(pcm, 1);
+                heard[2 * at] = pcm[0], heard[2 * at + 1] = pcm[1];
+                if (live.step != cur) {
+                    cur = live.step;
+                    if (cur == from && f_from < 0)
+                        f_from = at;
+                    if (cur == to)
+                        f_to = at;
+                }
+                at++;
+                if (f_to >= 0)
+                    break;
+            }
+            int n;
+            int st = engine_bounce_state(&n, NULL);
+            frames[k] = n, want[k] = f_to - f_from;
+            ok[k] = st == BNC_DONE && f_from >= 0 && n == f_to - f_from;
+            bounce_poll();
+            for (int t = 0; t < 400 && bounce_writing(); t++)
+                usleep(5000);
+            bounce_poll();
+            char fp[700];
+            snprintf(fp, sizeof fp, "%s/%s", bd, bounce_last());
+            FILE *f = fopen(fp, "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END);
+                long len = ftell(f);
+                file[k] = len == 44 + 4L * n;
+                fseek(f, 44, SEEK_SET);
+                same[k] = 1;
+                int16_t s2[2];
+                for (int i = 0; i < n && same[k]; i++)
+                    same[k] = fread(s2, 2, 2, f) == 2 && s2[0] == heard[2 * (f_from + i)] &&
+                              s2[1] == heard[2 * (f_from + i) + 1];
+                if (getenv("BNC_DEBUG")) {
+                    static int16_t fl[2 * 4000];
+                    fseek(f, 44, SEEK_SET);
+                    size_t got = fread(fl, 4, 4000, f);
+                    int sh = -99;
+                    for (int d = -3; d <= 3; d++) {
+                        int m = got == 4000;
+                        for (int i = 0; i < 4000 && m; i++)
+                            m = fl[2 * i] == heard[2 * (f_from + i + d)];
+                        if (m)
+                            sh = d;
+                    }
+                    printf("BNC k %d from %d to %d n %d shift %d\n", k, f_from, f_to, n, sh);
+                }
+                fclose(f);
+            }
+            engine_set_playing(0);
+        }
+        printf("bounce: from the top %d frames of %d %d, the file %d, as heard %d; from the next bar line %d frames of %d "
+               "%d, the file %d, as heard %d (want 1: %d)\n",
+               frames[0], want[0], ok[0], file[0], same[0], frames[1], want[1], ok[1], file[1], same[1],
+               ok[0] && file[0] && same[0] && ok[1] && file[1] && same[1]);
+        bounce_set_dir("bounce");
+#undef TAP
+#undef WITH
     }
     /* ---- the Brick clock link and MIDI clock-only (midi.c, link.c) */
     {

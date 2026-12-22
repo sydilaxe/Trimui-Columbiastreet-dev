@@ -58,6 +58,7 @@ int midi_links(void);        /* Bricks following this one over the USB clock lin
 void midi_notice(const char *fmt, const char *arg);
 /* the next CC (for ui_midi_cc), main thread; 0 when there's none */
 int midi_take_cc(int *ch, int *cc, int *v);
+int midi_take_note(int *note); /* a note-on on channel 5 (the bass), for ui_midi_note; 0 when none */
 
 /* the parser and its actions without the thread or devices, for the test
  * harness: bytes in, as if from a port, at a time in microseconds */

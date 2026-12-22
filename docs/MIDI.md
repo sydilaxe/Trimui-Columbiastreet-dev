@@ -10,7 +10,7 @@ they are plugged in. Everything below works from any page.
 |---|---|---|---|
 | Basic channel | 1-5, or 10 and 5 | 1-5 notes, 1-16 the rest | Notes: channels 1-4 play breaks 1-4, channel 5 the bass. CCs and clock are heard on any channel. Out (NOTES OUT in the SONG page's MIDI pop-up, OFF by default): CH 1-5 the same channels; GM DRUMS the breaks on 10, the bass on 5. |
 | Mode | none | Omni off for notes, omni on for the rest | |
-| Note number | 36-127 when NOTES OUT is on | 0-127 | Channels 1-4: note 36 (C1) plays the break's first slice, each note up the next, round again past the last. Channel 5: the bass at the key's pitch, held while the key is. Out: the same (CH 1-5), or on GM DRUMS kick 36, snare 38, hats 42 by what the slice sounds like; the bass held as long as it sounds. |
+| Note number | 36-127 when NOTES OUT is on | 0-127 | Channels 1-4: note 36 (C1) plays the break's first slice, each note up the next, round again past the last. Channel 5: the bass at the key's pitch, held while the key is; on the BASS page's riff notes, each note also goes into the USER riff, one after the other. Out: the same (CH 1-5), or on GM DRUMS kick 36, snare 38, hats 42 by what the slice sounds like; the bass held as long as it sounds. |
 | Velocity: note on | yes | yes | Channels 1-4: how loud the slice plays. Out: 127, an accent's depth softer off the accents. |
 | Velocity: note off | 64 | no | Out: every note is let go, at the latest at STOP. |
 | Aftertouch | none | no | |
@@ -45,7 +45,7 @@ chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order of its p
 whether a break channel or the bass is chosen. The CC numbers are ones MIDI leaves free, in blocks: 14-31 the
 channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot, 117-118 the
 channel's live input (IN and its TRIM). Then, as they came: 3, 9 and 119 the fill (a press plays it, its length and
-style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style).
+style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press).
 A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
 set in their pop-ups on the SONG page, not by CC.
 
@@ -80,7 +80,8 @@ set in their pop-ups on the SONG page, not by CC.
 | 79 | Channel ALT cell PROB (the chance its hits play) | 5% to 100% |
 | 80 | CHAIN (on the SONG page) | 0-63 off, 64-127 on |
 | 81 | REMIX: plays it, or calls it off | 64-127 after 0-63: a press |
-| 82 | REMIX STYLE | 0-42 FUNK, 43-85 CHOPS, 86-127 HALF |
+| 82 | REMIX STYLE | 0-21 FUNK, 22-42 CHOPS, 43-63 HALF, 64-85 DUB, 86-106 SWAP, 107-127 REVERSE |
+| 83 | MUTATE: a few small changes to the pattern | 64-127 after 0-63: a press |
 | 85 | BPM | 40 to 250 |
 | 86 | MASTER | 0 to 100 |
 | 87 | GLUE | 0 to 100 |
@@ -104,5 +105,5 @@ set in their pop-ups on the SONG page, not by CC.
 | 116 | Pattern SLOT | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |
 | 117 | Channel IN (live input; breaks only) | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |
 | 118 | Channel IN TRIM (breaks only) | -24 to 12 dB |
-| 119 | FILL STYLE | 0-42 DRUMMER, 43-85 CHOPS, 86-127 DROP |
+| 119 | FILL STYLE | 0-25 DRUMMER, 26-51 CHOPS, 52-76 DROP, 77-102 ROLL-UP, 103-127 TAPE |
 <!-- end cc table -->

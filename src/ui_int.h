@@ -53,7 +53,18 @@ void adjust_param(int v, int p, int dir, int repeats); /* X / Y on a channel's p
 void scene_toggle(int k);
 void chain_toggle(void); /* the SONG page's chain on or off, said on screen */
 void remix_toggle(void); /* the one-touch remix on or off, said on screen */
-void fill_toggle(void); /* the one-touch fill on or off, said on screen */
+void fill_toggle(void);  /* the one-touch fill on or off, said on screen */
+void mutate(void);       /* L2 + SELECT: a few small changes to the pattern, said on screen */
+void chan_paste_here(void); /* B + SELECT: the channel copied, on the PATTERN page's channel or the SONG page's slot */
+int song_slot_picked(void); /* the SONG page's slot picked, or -1 */
+/* BOUNCE (src/bounce.c, the rest in ui.h): again while it catches stops it */
+int bounce_busy(void);
+void bounce_status(int len_pick, char *val, int n); /* len_pick 0 CHAIN, 1.. 4, 8, 16, 32 BARS */
+/* ui_undo.c: undo_begin before a press, undo_end after it keeps what it changed; undo_step(0) undoes, (1) redoes
+ * (undo_forget, undo_count in ui.h) */
+void undo_begin(void);
+void undo_end(int repeats);
+int undo_step(int redo);
 void groove_say(const char *what);
 int groove_kept(void);
 void text_c(int cx, int y, const char *s, uint32_t c, int font);

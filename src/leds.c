@@ -343,7 +343,13 @@ void leds_update(int scene_on)
     float beat_ms = 60000.f / (song.bpm > 1.f ? song.bpm : 120.f);
     float t = live.playing && beat_at ? (float)(now - beat_at) / beat_ms : 1.f;
     float k = t < 1.f ? floorf((1.f - t) * (1.f - t) * 6.f + 0.5f) / 6.f : 0.f;
-    w[Z_M] = scale(bar_beat ? COL_BAR : COL_BEAT, k);
+    uint32_t beat_col = bar_beat ? COL_BAR : COL_BEAT;
+    /* a fill or a remix playing: the beat in its style's colour, never fully dark */
+    if (live.playing && live.fill_to > 0 && step >= live.fill_from && step < live.fill_to)
+        beat_col = fill_style_rgb(live.fill_style), k = 0.35f + 0.65f * k;
+    else if (live.playing && live.remix_to > 0 && step >= live.remix_from && step < live.remix_to)
+        beat_col = remix_style_rgb(live.remix_style), k = 0.35f + 0.65f * k;
+    w[Z_M] = scale(beat_col, k);
 
     /* the sound: the master's level, in the loudest channel's colour */
     int loud = 0;
@@ -358,7 +364,7 @@ void leds_update(int scene_on)
 
     uint32_t f[NFRAME] = {0};
     if (frame_mode)
-        frame_compose(f, w[Z_F1], w[Z_F2], bar_beat ? COL_BAR : COL_BEAT, k);
+        frame_compose(f, w[Z_F1], w[Z_F2], beat_col, k);
     pthread_mutex_lock(&mx);
     memcpy(want, w, sizeof want);
     memcpy(want_frame, f, sizeof want_frame);

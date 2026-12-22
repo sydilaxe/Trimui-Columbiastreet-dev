@@ -20,7 +20,7 @@ int song_pending = -1; /* the song waiting for its set to load */
  * fields, left / right picks one) */
 #define SG_COLS 5
 #define SG_CHAIN NSLOT       /* CHAIN (on / off), then its entries, then + */
-#define SG_FILL (NSLOT + 1)  /* FILL and REMIX, as they are set: A their pop-up */
+#define SG_FILL (NSLOT + 1)  /* FILL and REMIX, as they are set: A their pop-up; BOUNCE, X/Y its length, A starts */
 #define SG_TEMPO (NSLOT + 2) /* TEMPO, SYNC */
 #define SG_GRV (NSLOT + 3)   /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
 #define SG_PLAY (NSLOT + 4)  /* SWITCH ON, SONG, MIDI (its A: the MIDI pop-up), START */
@@ -29,6 +29,8 @@ static int ts_f, grv_f;
 static int play_f;
 static int chain_f; /* 0 CHAIN, 1 .. song.chain_n its entries, chain_n + 1 the + after them */
 static int fill_f;
+static int bnc_len = 2; /* BOUNCE: 0 the chain, 1.. 4, 8, 16, 32 bars */
+#define NBNC_LEN 5
 #define ROW_H 36    /* a row's height */
 #define ROW_STEP 41 /* from one row to the next */
 /* song files songs/song01.sav .. song16.sav: the one picked, the one last
@@ -42,7 +44,8 @@ static void field(int x, int y, int w, int sel, uint32_t selc, const char *name,
  * the FILL row's two), each its style and that style's own settings */
 enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX };
 enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
-enum { FP_LEN, FP_STYLE, FP_SHAPE, FP_CLIMB, FP_DBASS, RP_STYLE, RP_FLAMS, RP_GHOSTS, RP_ROLL, RP_KEEP, RP_HBASS };
+enum { FP_LEN, FP_STYLE, FP_SHAPE, FP_CLIMB, FP_DBASS, RP_STYLE, RP_FLAMS, RP_GHOSTS, RP_ROLL, RP_KEEP, RP_HBASS,
+       FP_RRATE, FP_RKICK, FP_TAPE, RP_ECHO, RP_SPACE, RP_SWAP, RP_REVH };
 static int mp_open, mp_f; /* the pop-up up (POP_*), and its setting picked */
 
 /* the FILL or REMIX pop-up's settings, top to bottom: the style's own after it */
@@ -51,21 +54,24 @@ static int pop_list(int *id)
     int n = 0;
     if (mp_open == POP_FILL) {
         id[n++] = FP_LEN, id[n++] = FP_STYLE;
-        if (song.fill_style != FST_DROP)
-            id[n++] = FP_SHAPE;
-        if (song.fill_style == FST_CHOPS)
-            id[n++] = FP_CLIMB;
-        if (song.fill_style == FST_DROP)
-            id[n++] = FP_DBASS;
+        switch (song.fill_style) {
+        case FST_DRUM: id[n++] = FP_SHAPE; break;
+        case FST_CHOPS: id[n++] = FP_SHAPE, id[n++] = FP_CLIMB; break;
+        case FST_DROP: id[n++] = FP_DBASS; break;
+        case FST_ROLL: id[n++] = FP_RRATE, id[n++] = FP_RKICK; break;
+        default: id[n++] = FP_TAPE; break;
+        }
     }
     else {
         id[n++] = RP_STYLE;
-        if (song.remix_style == RST_FUNK)
-            id[n++] = RP_FLAMS, id[n++] = RP_GHOSTS, id[n++] = RP_ROLL;
-        else if (song.remix_style == RST_CHOPS)
-            id[n++] = RP_KEEP;
-        else
-            id[n++] = RP_HBASS;
+        switch (song.remix_style) {
+        case RST_FUNK: id[n++] = RP_FLAMS, id[n++] = RP_GHOSTS, id[n++] = RP_ROLL; break;
+        case RST_CHOPS: id[n++] = RP_KEEP; break;
+        case RST_HALF: id[n++] = RP_HBASS; break;
+        case RST_DUB: id[n++] = RP_ECHO, id[n++] = RP_SPACE; break;
+        case RST_SWAP: id[n++] = RP_SWAP; break;
+        default: id[n++] = RP_REVH; break;
+        }
     }
     return n;
 }
@@ -291,6 +297,7 @@ static void chain_action(int b, int repeats)
             int sl = n ? (song.chain_slot[n - 1] + 1) % NSLOT : live.cur_slot >= 0 ? live.cur_slot : 0;
             song.chain_slot[n] = (uint8_t)sl;
             song.chain_bars[n] = n ? song.chain_bars[n - 1] : 4;
+            song.chain_end[n] = CHAIN_END_NONE;
             song.chain_n = (uint8_t)(n + 1);
             chain_f = n + 1;
             chain_say(n);
@@ -306,6 +313,8 @@ static void chain_action(int b, int repeats)
                 return;
             memmove(&song.chain_slot[k], &song.chain_slot[k + 1], (size_t)(n - k - 1));
             memmove(&song.chain_bars[k], &song.chain_bars[k + 1], (size_t)(n - k - 1));
+            memmove(&song.chain_end[k], &song.chain_end[k + 1], (size_t)(n - k - 1));
+            song.chain_end[n - 1] = CHAIN_END_NONE;
             song.chain_n = (uint8_t)(n - 1);
             if (live.chain_pos >= song.chain_n)
                 live.chain_pos = -1;
@@ -324,6 +333,16 @@ static void chain_action(int b, int repeats)
         return;
     }
     case BTN_A:
+        if (held[BTN_B]) { /* B + A: how it ends, nothing, the fill or the remix into the next */
+            b_used = 1;
+            if (!repeats) {
+                song.chain_end[k] = (uint8_t)wrap(song.chain_end[k] + 1, NCHAIN_END);
+                static const char *const what[NCHAIN_END] = {"ENDS AS IT PLAYS", "ENDS IN THE FILL",
+                                                             "ENDS IN THE REMIX"};
+                say("CHAIN %d %s", k + 1, what[song.chain_end[k]]);
+            }
+            return;
+        }
         if (!repeats) {
             chain_jump(k);
             say(live.playing ? "CHAIN FROM %d (%c) AT THE NEXT BAR" : "CHAIN FROM %d (%c): START PLAYS IT", k + 1,
@@ -338,6 +357,17 @@ static void fill_action(int b, int repeats)
 {
     if ((b != BTN_X && b != BTN_Y && b != BTN_A) || repeats)
         return;
+    if (fill_f == 2) { /* BOUNCE */
+        if (b == BTN_A)
+            bounce_start(bnc_len ? 2 << bnc_len : 0);
+        else if (!bounce_busy()) {
+            bnc_len = wrap(bnc_len + (b == BTN_X ? 1 : -1), NBNC_LEN);
+            char v[24];
+            bounce_status(bnc_len, v, sizeof v);
+            say("BOUNCE: %s  (A: GO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
+        }
+        return;
+    }
     mp_open = fill_f ? POP_REMIX : POP_FILL;
     mp_f = 0;
 }
@@ -361,14 +391,33 @@ static void fill_name(int k, char *val, int n)
     case RP_GHOSTS: snprintf(val, (size_t)n, "UP TO %d", REMIX_GHOSTS_DEF + song.remix_ghosts); break;
     case RP_ROLL: snprintf(val, (size_t)n, "%s", roll[clampi(song.remix_roll, 0, NROLL - 1)]); break;
     case RP_KEEP: snprintf(val, (size_t)n, "%d%%", 100 - song.remix_keep); break;
-    default: snprintf(val, (size_t)n, "%s", song.remix_half_bass ? "HALF TIME TOO" : "AS SET"); break;
+    case RP_HBASS: snprintf(val, (size_t)n, "%s", song.remix_half_bass ? "HALF TIME TOO" : "AS SET"); break;
+    case FP_RRATE: {
+        static const char *const r[3] = {"16THS, 32NDS LAST", "32NDS", "16THS"};
+        snprintf(val, (size_t)n, "%s", r[clampi(song.fill_roll_rate, 0, 2)]);
+        break;
+    }
+    case FP_RKICK: snprintf(val, (size_t)n, "%s", song.fill_roll_kick ? "DROPS OUT" : "PLAYS ON"); break;
+    case FP_TAPE: {
+        static const char *const t[3] = {"A BEAT", "2 BEATS", "THE BAR"};
+        snprintf(val, (size_t)n, "%s", t[clampi(song.fill_tape, 0, 2)]);
+        break;
+    }
+    case RP_ECHO: snprintf(val, (size_t)n, "%d", clampi(2 + song.remix_echoes, 1, 4)); break;
+    case RP_SPACE: snprintf(val, (size_t)n, "%d%%", clampi(60 + 20 * song.remix_space, 20, 100)); break;
+    case RP_SWAP: snprintf(val, (size_t)n, "%s", song.remix_swap ? "EVERY BREAK ROUND" : "KICK AND SNARE"); break;
+    default: {
+        static const char *const r[3] = {"EVERY HIT", "THE OFF-BEATS", "THE SNARE"};
+        snprintf(val, (size_t)n, "%s", r[clampi(song.remix_rev, 0, 2)]);
+        break;
+    }
     }
 }
 
 static void fill_change(int k, int d)
 {
     char val[32];
-    if (k == FP_SHAPE || k == FP_CLIMB || k == FP_DBASS || (k > RP_STYLE)) {
+    if (k != FP_LEN && k != FP_STYLE && k != RP_STYLE) {
         switch (k) {
         case FP_SHAPE: song.fill_shape = (uint8_t)wrap(song.fill_shape + d, NFILL_SHAPE + 1); break;
         case FP_CLIMB: song.fill_no_climb = !song.fill_no_climb; break;
@@ -383,10 +432,20 @@ static void fill_change(int k, int d)
         case RP_ROLL: song.remix_roll = (uint8_t)wrap(song.remix_roll + d, NROLL); break;
         case RP_KEEP: song.remix_keep = (uint8_t)clampi(song.remix_keep - 10 * d, 0, REMIX_KEEP_MAX); break;
         case RP_HBASS: song.remix_half_bass = !song.remix_half_bass; break;
+        case FP_RRATE: song.fill_roll_rate = (uint8_t)wrap(song.fill_roll_rate + d, 3); break;
+        case FP_RKICK: song.fill_roll_kick = !song.fill_roll_kick; break;
+        case FP_TAPE: song.fill_tape = (uint8_t)wrap(song.fill_tape + d, 3); break;
+        case RP_ECHO: song.remix_echoes = (int8_t)clampi(song.remix_echoes + d, -1, 2); break;
+        case RP_SPACE: song.remix_space = (int8_t)clampi(song.remix_space + d, -2, 2); break;
+        case RP_SWAP: song.remix_swap = !song.remix_swap; break;
+        case RP_REVH: song.remix_rev = (uint8_t)wrap(song.remix_rev + d, 3); break;
         }
         static const char *const nm[] = {[FP_SHAPE] = "FILL SHAPE", [FP_CLIMB] = "CLIMB INTO THE ONE",
                                          [FP_DBASS] = "THE BASS", [RP_FLAMS] = "FLAMS", [RP_GHOSTS] = "GHOSTS",
-                                         [RP_ROLL] = "A ROLL", [RP_KEEP] = "HITS CUT UP", [RP_HBASS] = "THE BASS"};
+                                         [RP_ROLL] = "A ROLL", [RP_KEEP] = "HITS CUT UP", [RP_HBASS] = "THE BASS",
+                                         [FP_RRATE] = "THE ROLL", [FP_RKICK] = "THE KICK", [FP_TAPE] = "THE TAPE STOPS OVER",
+                                         [RP_ECHO] = "ECHOES", [RP_SPACE] = "INTO THE REVERB", [RP_SWAP] = "SWAPS",
+                                         [RP_REVH] = "REVERSED"};
         fill_name(k, val, sizeof val);
         say("%s: %s", nm[k], val);
         return;
@@ -404,13 +463,16 @@ static void fill_change(int k, int d)
     else if (k == FP_STYLE) {
         song.fill_style = (uint8_t)wrap(song.fill_style + d, NFILL_STYLE);
         static const char *const what[NFILL_STYLE] = {"THE DRUMMER'S, ON THE KICK AND SNARE",
-                                                     "THE OTHER BREAKS CUT UP", "THE BREAKS DROP OUT TO THE ONE"};
+                                                     "THE OTHER BREAKS CUT UP", "THE BREAKS DROP OUT TO THE ONE",
+                                                     "THE SNARE ROLLS INTO THE ONE", "THE TAPE WINDS DOWN TO THE ONE"};
         say("FILL STYLE %s: %s", fill_style_name(song.fill_style), what[song.fill_style]);
     }
     else if (k == RP_STYLE) {
         song.remix_style = (uint8_t)wrap(song.remix_style + d, NREMIX_STYLE);
         static const char *const what[NREMIX_STYLE] = {"FLAMS, GHOSTS AND A ROLL ON THE SNARE",
-                                                       "THE OTHER BREAKS CUT UP ON THEIR HITS", "THE BREAKS IN HALF TIME"};
+                                                       "THE OTHER BREAKS CUT UP ON THEIR HITS", "THE BREAKS IN HALF TIME",
+                                                       "THE SNARE ECHOED INTO THE REVERB", "THE KICK AND SNARE TRADE",
+                                                       "THE HITS PLAYED BACKWARDS"};
         say("REMIX %s: %s", remix_style_name(song.remix_style), what[song.remix_style]);
     }
 }
@@ -478,7 +540,9 @@ void draw_songpop(void)
         static const char *const nm[] = {[FP_LEN] = "LENGTH", [FP_STYLE] = "STYLE", [FP_SHAPE] = "SHAPE",
                                          [FP_CLIMB] = "CLIMB", [FP_DBASS] = "BASS", [RP_STYLE] = "STYLE",
                                          [RP_FLAMS] = "FLAMS", [RP_GHOSTS] = "GHOSTS", [RP_ROLL] = "ROLL",
-                                         [RP_KEEP] = "CUT UP", [RP_HBASS] = "BASS"};
+                                         [RP_KEEP] = "CUT UP", [RP_HBASS] = "BASS", [FP_RRATE] = "ROLL",
+                                         [FP_RKICK] = "KICK", [FP_TAPE] = "OVER", [RP_ECHO] = "ECHOES",
+                                         [RP_SPACE] = "REVERB", [RP_SWAP] = "SWAP", [RP_REVH] = "REVERSE"};
         int id[8], n = pop_list(id);
         for (int k = 0; k < n; k++) {
             char val[32];
@@ -539,7 +603,7 @@ void song_action(int b, int repeats)
         else if (song_cur == SG_PLAY)
             play_f = wrap(play_f + d, 4);
         else if (song_cur == SG_FILL)
-            fill_f = wrap(fill_f + d, 2);
+            fill_f = wrap(fill_f + d, 3);
         else if (song_cur == SG_CHAIN)
             chain_f = wrap(chain_f + d, chain_fields());
         song_confirm = -1;
@@ -655,6 +719,8 @@ static void draw_chain(int y)
         char b[4];
         snprintf(b, sizeof b, "%d", song.chain_bars[k]);
         text_r(x + w - 3, y + ROW_H - 23, b, on ? C_ACCENT : C_DIM, FONT_SMALL);
+        if (song.chain_end[k]) /* it ends in the fill (yellow) or the remix (green) */
+            gfx_fill(x + 2, y + 2, w - 4, 3, song.chain_end[k] == CHAIN_END_FILL ? C_SOLO : C_PLAY);
         if (now) { /* the bars it has left */
             int bars = song.chain_bars[k] > 0 ? song.chain_bars[k] : 1;
             gfx_fill(x + 2, y + ROW_H - 4, (w - 4) * clampi(live.chain_left, 0, bars) / bars, 2, C_ACCENT);
@@ -698,8 +764,11 @@ void draw_song(void)
         int row = song_cur == SG_FILL;
         char fv[32];
         snprintf(fv, sizeof fv, "%s  %s", fill_len_name(song.fill_len), fill_style_name(song.fill_style));
-        field(8, y, 308, row && fill_f == 0, C_SOLO, "FILL", fv, C_TEXT);
-        field(8 + 316, y, 308, row && fill_f == 1, C_SOLO, "REMIX", remix_style_name(song.remix_style), C_TEXT);
+        field(8, y, 202, row && fill_f == 0, C_SOLO, "FILL", fv, C_TEXT);
+        field(8 + 210, y, 202, row && fill_f == 1, C_SOLO, "REMIX", remix_style_name(song.remix_style), C_TEXT);
+        char bv[24];
+        bounce_status(bnc_len, bv, sizeof bv);
+        field(8 + 420, y, 202, row && fill_f == 2, C_SOLO, "BOUNCE", bv, bounce_busy() ? C_MUTE : C_TEXT);
     }
     y += ROW_STEP;
     /* TEMPO and SYNC in one row */
@@ -780,6 +849,10 @@ void draw_song(void)
 }
 
 
+void ui_set_song_row(int i) { song_cur = clampi(i, 0, SG_N - 1), mp_open = POP_NONE; }
+
+int song_slot_picked(void) { return song_cur < NSLOT && !mp_open ? song_cur : -1; }
+
 void slot_load_say(int i)
 {
     if (song.chain_on) { /* a slot by hand: the chain lets go */
@@ -811,13 +884,13 @@ const char *song_hint(void)
     if (song_cur == SG_GRV)
         return "<>:SETTING  X/Y:+/-  A:OFF";
     if (song_cur == SG_FILL)
-        return "<>:FILL / REMIX  A:SETTINGS";
+        return fill_f == 2 ? "<>:SETTING  X/Y:LENGTH  A:BOUNCE / STOP" : "<>:SETTING  A:SETTINGS";
     if (song_cur == SG_CHAIN) {
         if (chain_f == 0)
             return "<>:ENTRY  A:CHAIN ON / OFF";
         if (chain_f > song.chain_n)
             return "<>:ENTRY  A:ADD A SLOT";
-        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY FROM HERE  R2+Y:REMOVE";
+        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:END  R2+Y:OUT";
     }
     static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B:SAVE",
                                         "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};

@@ -61,7 +61,7 @@ in as RECn under the audio lock (`engine_bank_replaced`), and keeps it in `rec/`
 data channel beside the clock link (`link_follow_data`, brickio's `blinkauto`, in `src/midi.c`), each block
 with the sender's position, so it starts on the sender's bar line. `make test` records all three sources
 (the input 1234 frames late, the link 2345 frames on the way) and checks they start on the bar line to the
-sample, and three channels at once from two input pairs and the output (`sampler together`). `rec/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
+sample, and three channels at once from two input pairs and the output (`sampler together`). `rec/`, `bounce/` and `audio.txt` are the user's: the updater never writes them (`keep_users`). In a set that isn't DIRT
 and has room (its own 32: `MAX_SET_BANKS`; `MAX_BANKS` keeps four more for REC1-REC4), a recording is one more
 break of the set's (S01, S02..., `breaks_set_add_name`), written into its folder as `Snn_<bars>BAR.wav`; the
 SET stop's + NEW SET makes an empty one (`breaks_new_set`: `breaks/SAMPLESn` with a `.sampleset` mark, listed and
@@ -108,6 +108,18 @@ style's own settings, listed by `pop_list`). Keep the pages to what is played wi
 (`remix_style`, RST_FUNK as before, RST_CHOPS, RST_HALF) and each style's settings after it in `Song` (`fill_shape` ..
 `remix_half_bass`), every one 0 as before, so a CST3 song saved before them loads the same; `make test` checks them
 (`remix styles`, `fill and remix pop-ups`, which also checks the CCs 3, 9, 75-82 and 119).
+
+v0.15 appended to `Song` each chain entry's ending (`chain_end`, CHAIN_END_FILL / REMIX armed in the entry's last bar by
+`chain_end_bar`) and the new styles' settings (fill ROLL-UP and TAPE: `fill_roll_rate`, `fill_roll_kick`, `fill_tape`;
+remix DUB, SWAP and REVERSE: `remix_echoes`, `remix_space`, `remix_swap`, `remix_rev`), all 0 as before; the styles'
+names and colours (`fill_style_rgb`, also the LEDs' while one plays) are in `src/engine.c`, and the CC 82 / 119 ranges
+follow the counts. Undo and redo (`src/ui_undo.c`) keep the bytes of `song` each press changed (`undo_begin` /
+`undo_end` around every action, the mutes and solos left out), R2 + SELECT / R2 + START; an edit of a pattern that has
+switched since (`live.pat_gen`) leaves `song.pat` alone. Mutate (`pattern_mutate`, L2 + SELECT, CC 83), copy and paste
+of a channel (B + A, B + SELECT, `src/ui_pattern.c`), the riff from MIDI channel 5 on the riff stop (`midi_take_note`,
+`ui_midi_note`) and the bounce (`engine_bounce`, frame-exact from a bar line; `src/bounce.c` writes `bounce/BOUNCEnnn.wav`
+on a thread) are checked by `make test` (`undo`, `chain endings`, `more styles`, `mutate`, `riff from keys`,
+`copy and paste`, `bounce`).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make

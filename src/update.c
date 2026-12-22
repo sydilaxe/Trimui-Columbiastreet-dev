@@ -463,9 +463,9 @@ static unsigned long rd32(const unsigned char *p)
 /* files the user owns: an update never writes them */
 static int keep_users(const char *rel)
 {
-    /* the song, the log, brickio's audio choices, the outputs' routing and the sampler's recordings */
+    /* the song, the log, brickio's audio choices, the outputs' routing, the sampler's recordings and the bounces */
     return !strncmp(rel, "columbia.sav", 12) || !strcmp(rel, "log.txt") || !strcmp(rel, "audio.txt") ||
-           !strcmp(rel, "routing.txt") || !strncmp(rel, "rec/", 4);
+           !strcmp(rel, "routing.txt") || !strncmp(rel, "rec/", 4) || !strncmp(rel, "bounce/", 7);
 }
 
 /* a path inside the app folder: relative, no "..", no empty parts, at most three deep */

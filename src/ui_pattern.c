@@ -1,6 +1,7 @@
 /* PATTERN: a 5 x 4 grid of Euclidean cells, a row per channel: HIT, ROLL and ALT, and ACC (the accents) */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "engine.h"
 #include "gfx.h"
@@ -27,10 +28,81 @@ static void chance_adjust(int dir)
     say("%s %s  PROB %d%%", voice_names[pat_v], row_names[pat_r], 100 - *k);
 }
 
+/* a channel copied (B + A), to paste (B + SELECT) on another channel or into a slot: to a channel of its kind
+ * (break to break, bass to bass) everything, its settings too; across, its cells only */
+static struct {
+    int have, v;
+    Cell cell[NROW], acc;
+    uint8_t skip[NROW], acc_depth;
+    int param[NP];
+    int8_t riff[RIFF_MAX];
+    uint8_t riff_n;
+} clip;
+
+static void chan_copy(int v)
+{
+    const Pattern *p = &song.pat;
+    clip.have = 1, clip.v = v;
+    memcpy(clip.cell, p->cell[v], sizeof clip.cell);
+    clip.acc = p->acc[v];
+    memcpy(clip.skip, p->skip[v], sizeof clip.skip);
+    clip.acc_depth = p->acc_depth[v];
+    memcpy(clip.param, p->param[v], sizeof clip.param);
+    memcpy(clip.riff, p->riff, sizeof clip.riff);
+    clip.riff_n = p->riff_n;
+    say("%s COPIED  B+SELECT: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
+}
+
+/* into channel v of p: 1 all of it, 2 the cells only */
+static int chan_paste(Pattern *p, int v)
+{
+    memcpy(p->cell[v], clip.cell, sizeof clip.cell);
+    p->acc[v] = clip.acc;
+    memcpy(p->skip[v], clip.skip, sizeof clip.skip);
+    p->acc_depth[v] = clip.acc_depth;
+    if ((v == V_BASS) != (clip.v == V_BASS))
+        return 2;
+    memcpy(p->param[v], clip.param, sizeof clip.param);
+    if (v == V_BASS)
+        memcpy(p->riff, clip.riff, sizeof clip.riff), p->riff_n = clip.riff_n;
+    return 1;
+}
+
+int chan_clip_have(void) { return clip.have; }
+int pattern_channel(void) { return pat_v; }
+
+void chan_paste_here(void)
+{
+    if (!clip.have) {
+        say("NOTHING COPIED: B+A ON THE PATTERN PAGE COPIES A CHANNEL");
+        return;
+    }
+    int r, sl = page == PAGE_SONG ? song_slot_picked() : -1;
+    if (sl >= 0) { /* into the slot, on the channel it came from (an empty slot starts as the pattern playing) */
+        if (!*song_slot_used(&song, sl))
+            slot_save(sl);
+        r = chan_paste(song_slot(&song, sl), clip.v);
+        say("%s PASTED INTO SLOT %c%s", voice_names[clip.v], 'A' + sl, r == 2 ? ": ITS CELLS" : "");
+    }
+    else if (page == PAGE_PATTERN) {
+        r = chan_paste(&song.pat, pat_v);
+        song_clamp();
+        say("%s PASTED ON %s%s", voice_names[clip.v], voice_names[pat_v], r == 2 ? ": ITS CELLS" : "");
+    }
+    else
+        say("PASTE ON THE PATTERN PAGE OR ON A SLOT");
+}
+
 void pattern_action(int b, int repeats)
 {
     (void)repeats;
     Cell *c = cell_at(pat_v, pat_r);
+    if (held[BTN_B] && b == BTN_A) {
+        b_used = 1;
+        if (!repeats)
+            chan_copy(pat_v);
+        return;
+    }
     if (held[BTN_B] && (b == BTN_X || b == BTN_Y)) {
         b_used = 1;
         chance_adjust(b == BTN_X ? 1 : -1);
@@ -170,6 +242,6 @@ void draw_pattern(void)
 
 const char *pattern_hint(void)
 {
-    return pat_r == COL_ACC ? "A:ON  X/Y:HITS  B+X/Y:DEPTH  B+^v:STEPS  B+<>:ROT"
-                            : "A:ON  X/Y:HITS  B+X/Y:PROB  B+^v:STEPS  B+<>:ROT";
+    return pat_r == COL_ACC ? "A:ON  X/Y:HITS  B+X/Y:DEPTH  B+^v/<>:STEPS/ROT  B+A:COPY"
+                            : "A:ON  X/Y:HITS  B+X/Y:PROB  B+^v/<>:STEPS/ROT  B+A:COPY";
 }
