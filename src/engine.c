@@ -10,10 +10,11 @@
 #include "aclock.h"
 #include "breaks.h"
 
-/* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, and "CST3" from v0.13, when they grew the ACC
- * cells, the chances and the bass's own riff: older builds then refuse a newer song rather than misread it. A
- * "CST1" or "CST2" song loads, brought up to the new layout (song_upgrade) */
-#define SONG_MAGIC 0x33545343u    /* "CST3" */
+/* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, "CST3" from v0.13, when they grew the ACC
+ * cells, the chances and the bass's own riff, and "CST4" from v0.16, when they grew the step sequencer: older builds
+ * then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
+#define SONG_MAGIC 0x34545343u    /* "CST4" */
+#define SONG_MAGIC_V3 0x33545343u /* "CST3": v0.13 .. v0.15 */
 #define SONG_MAGIC_V2 0x32545343u /* "CST2": v0.12 */
 #define SONG_MAGIC_V1 0x31545343u /* "CST1": up to v0.11 */
 /* a v0.1 save: the same song without the output settings at the end */
@@ -230,6 +231,90 @@ int euclid_hit(const Cell *c, int step)
     return (i * c->hits) % n < c->hits;
 }
 
+Cell *pattern_cell(Pattern *p, int v, int r) { return r == ROW_ACC ? &p->acc[v] : &p->cell[v][r]; }
+
+int cell_hit(const Pattern *p, int v, int r, int step)
+{
+    const Cell *c = r == ROW_ACC ? &p->acc[v] : &p->cell[v][r];
+    if (!p->step_seq[v])
+        return euclid_hit(c, step);
+    int n = c->steps;
+    if (n < 1)
+        return 0;
+    return (int)(p->step_mask[v][r] >> (((step - c->rot) % n + n) % n) & 1u);
+}
+
+static int popcount32(uint32_t x)
+{
+    int n = 0;
+    for (; x; x &= x - 1)
+        n++;
+    return n;
+}
+
+static uint32_t low_bits(int n) { return n >= 32 ? 0xffffffffu : (1u << n) - 1u; }
+
+void cell_step_sync(Pattern *p, int v, int r)
+{
+    Cell *c = pattern_cell(p, v, r);
+    c->hits = (uint8_t)popcount32(p->step_mask[v][r] & low_bits(c->steps));
+    c->on = c->hits > 0;
+}
+
+void cell_spread(Pattern *p, int v, int r, int hits)
+{
+    Cell *c = pattern_cell(p, v, r);
+    Cell e = {1, c->steps, (uint8_t)clampi(hits, 0, c->steps), c->rot};
+    uint32_t m = 0;
+    for (int i = 0; i < e.steps; i++)
+        if (euclid_hit(&e, i))
+            m |= 1u << i;
+    p->step_mask[v][r] = m;
+    c->rot = 0;
+    cell_step_sync(p, v, r);
+}
+
+void cell_step_turn(Pattern *p, int v, int r, int dir)
+{
+    Cell *c = pattern_cell(p, v, r);
+    int n = c->steps < 1 ? 1 : c->steps;
+    uint32_t m = p->step_mask[v][r] & low_bits(n), t = 0;
+    for (int i = 0; i < n; i++)
+        if (m >> i & 1u)
+            t |= 1u << (((i + dir) % n + n) % n);
+    p->step_mask[v][r] = (p->step_mask[v][r] & ~low_bits(n)) | t;
+    cell_step_sync(p, v, r);
+}
+
+int cell_step_flip(Pattern *p, int v, int r, int pos)
+{
+    Cell *c = pattern_cell(p, v, r);
+    int n = c->steps < 1 ? 1 : c->steps, i = ((pos - c->rot) % n + n) % n;
+    p->step_mask[v][r] ^= 1u << i;
+    cell_step_sync(p, v, r);
+    return (int)(p->step_mask[v][r] >> i & 1u);
+}
+
+void pattern_set_step(Pattern *p, int v, int on)
+{
+    if (!p->step_seq[v] == !on)
+        return;
+    for (int r = 0; r <= ROW_ACC; r++) {
+            Cell *c = pattern_cell(p, v, r);
+            if (on) { /* what it plays now, as steps, turned as it was (a cell off: none) */
+                uint32_t m = 0;
+                for (int i = 0; i < c->steps && c->on; i++)
+                    if (euclid_hit(c, i))
+                        m |= 1u << i;
+                p->step_mask[v][r] = m;
+                c->rot = 0;
+                cell_step_sync(p, v, r);
+            }
+        /* back: the cell keeps its hits (and on), spread evenly again */
+    }
+    p->step_seq[v] = (uint8_t)(on != 0);
+}
+
 static uint32_t grng = 0x2545f491u;
 static uint32_t gen_rand(void)
 {
@@ -316,7 +401,7 @@ static int groove_template(int v, int step, int clave)
     int bar = step - (step & 15);
     unsigned m = 0;
     for (int i = 0; i < 16; i++)
-        if (euclid_hit(c, bar + i))
+        if (cell_hit(&song.pat, v, ROW_HIT, bar + i))
             m |= 1u << i;
     const uint16_t *t = clave ? tpl_clave : tpl_breaks;
     int n = clave ? (int)(sizeof tpl_clave / sizeof tpl_clave[0]) : (int)(sizeof tpl_breaks / sizeof tpl_breaks[0]);
@@ -336,7 +421,7 @@ int groove_flags(int v, int step)
 {
     int flags = 0;
     for (int r = 0; r < NROW; r++)
-        if (song.pat.cell[v][r].on && euclid_hit(&song.pat.cell[v][r], step))
+        if (song.pat.cell[v][r].on && cell_hit(&song.pat, v, r, step))
             flags |= 1 << r;
     float lock = groove_lock_now();
     if (lock == 0.f || step < 0)
@@ -839,7 +924,7 @@ static float acc_gain(int v, int step)
     int d = song.pat.acc_depth[v];
     if (!a->on || a->hits < 1 || d <= 0)
         return 1.f;
-    return euclid_hit(a, step) ? 1.f : 1.f - clampi(d, 0, 100) / 100.f;
+    return cell_hit(&song.pat, v, ROW_ACC, step) ? 1.f : 1.f - clampi(d, 0, 100) / 100.f;
 }
 
 /* each cell's chance (PROB): a hit left out skip % of the time, from a generator of its own so the
@@ -2486,6 +2571,15 @@ int pattern_mutate(unsigned seed, char *out, int n)
         case 1: {
             if (!c->on)
                 continue;
+            if (p->step_seq[v]) { /* a step on or off (the HIT cell never left empty) */
+                int k = MRAND(c->steps);
+                if (cell_step_flip(p, v, row, k) == 0 && row == ROW_HIT && !c->hits) {
+                    cell_step_flip(p, v, row, k);
+                    continue;
+                }
+                snprintf(what, sizeof what, "%s %s %d/%d", voice_names[v], rown[row], c->hits, c->steps);
+                break;
+            }
             int h = clampi(c->hits + (MRAND(2) ? 1 : -1), row == ROW_HIT ? 1 : 0, c->steps);
             if (h == c->hits)
                 continue;
@@ -2496,10 +2590,15 @@ int pattern_mutate(unsigned seed, char *out, int n)
         case 2: /* turned */
             if (!c->on || c->steps < 2)
                 continue;
-            c->rot = (uint8_t)((c->rot + 1 + MRAND(3)) % c->steps);
+            if (p->step_seq[v])
+                cell_step_turn(p, v, row, 1 + MRAND(3));
+            else
+                c->rot = (uint8_t)((c->rot + 1 + MRAND(3)) % c->steps);
             snprintf(what, sizeof what, "%s %s TURNED", voice_names[v], rown[row]);
             break;
-        case 3: /* the ALT cell on or off */
+        case 3: /* the ALT cell on or off (with steps: its steps are what it plays) */
+            if (p->step_seq[v])
+                continue;
             c = &p->cell[v][ROW_ALT];
             c->on = !c->on;
             snprintf(what, sizeof what, "%s ALT %s", voice_names[v], c->on ? "ON" : "OFF");
@@ -2625,6 +2724,7 @@ void song_clamp(void)
 {
     Pattern *p = &song.pat;
     for (int v = 0; v < NV; v++) {
+        p->step_seq[v] = p->step_seq[v] != 0;
         for (int q = 0; q < nparam(v); q++) {
             int x = p->param[v][q];
             /* the bank first, so the slice range follows it */
@@ -2635,6 +2735,8 @@ void song_clamp(void)
             c->steps = (uint8_t)clampi(c->steps, 1, MAX_STEPS);
             c->hits = (uint8_t)clampi(c->hits, 0, c->steps);
             c->rot = (uint8_t)(c->rot % c->steps);
+            if (p->step_seq[v])
+                cell_step_sync(p, v, r);
             if (r < NROW)
                 p->skip[v][r] = (uint8_t)clampi(p->skip[v][r], 0, 99);
         }
@@ -2939,7 +3041,7 @@ int song_save(const char *path)
  * what is new off (0). Returns the size the song has in this layout, so the checks for older versions still work */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
-    const size_t old_pat = from == 1 ? sizeof(PatternV11) : sizeof(PatternV12);
+    const size_t old_pat = from == 1 ? sizeof(PatternV11) : from == 2 ? sizeof(PatternV12) : PATTERN_V13_SIZE;
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
     size_t ends[1 + NSLOT];  /* where each old pattern ended */
@@ -2963,7 +3065,7 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
             memcpy((dst)->mute, t_.mute, sizeof t_.mute);              \
         }                                                              \
         else if (o + old_pat <= n)                                     \
-            memcpy((dst), in + o, offsetof(Pattern, acc));             \
+            memcpy((dst), in + o, from == 2 ? offsetof(Pattern, acc) : old_pat); \
         o += old_pat, w += sizeof(Pattern);                            \
         ends[np++] = o;                                                \
     } while (0)
@@ -2999,14 +3101,14 @@ static int song_read(const char *path, Song *s)
     memset(s, 0, sizeof *s);
     memset(nm, 0, sizeof nm);
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
-    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2)) {
-        /* up to v0.12: read as it was saved, then each pattern widened */
+    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3)) {
+        /* up to v0.15: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
         uint32_t at = hdr[1];
         if (ok)
-            hdr[1] = (uint32_t)song_upgrade(raw, hdr[1], s, hdr[0] == SONG_MAGIC_V1 ? 1 : 2);
+            hdr[1] = (uint32_t)song_upgrade(raw, hdr[1], s, hdr[0] == SONG_MAGIC_V1 ? 1 : hdr[0] == SONG_MAGIC_V2 ? 2 : 3);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {

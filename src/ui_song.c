@@ -741,9 +741,9 @@ void draw_song(void)
         if (used) {
             /* a sketch of the stored hit cells, and a G when it keeps a groove */
             for (int v = 0; v < NV; v++) {
-                const Cell *c = &song_slot(&song, i)->cell[v][ROW_HIT];
+                const Pattern *sp = song_slot(&song, i);
                 for (int k = 0; k < 16; k++)
-                    if (c->on && euclid_hit(c, k))
+                    if (sp->cell[v][ROW_HIT].on && cell_hit(sp, v, ROW_HIT, k))
                         gfx_fill(x + 34 + k * 5, y + 7 + v * 10, 4, 8, vcol[v]);
             }
             if (song.slot_groove[i][0] || song.slot_groove[i][1] || song.slot_feel[i][0] || song.slot_feel[i][1])

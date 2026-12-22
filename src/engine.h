@@ -101,7 +101,16 @@ typedef struct {
     uint8_t acc_depth[NV];
     int8_t riff[RIFF_MAX];
     uint8_t riff_n;
+    /* v0.16 (song files "CST4"), 0 in older songs, which is the Euclidean sequencer:
+     *   step_seq   each channel (lane) is a step sequencer instead: its cells (ROW_* and ROW_ACC) play the steps set in
+     *              step_mask (bit i = step i of its length, before its rotation), and their hits and on follow them
+     *              (cell_step_sync); pattern_set_step switches a lane either way, Euclidean to steps keeping the sound
+     *              (the rotation goes into the steps, which then turn themselves: cell_step_turn) */
+    uint32_t step_mask[NV][NROW + 1];
+    uint8_t step_seq[NV];
 } Pattern;
+#define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
+#define PATTERN_V13_SIZE offsetof(Pattern, step_mask) /* a pattern as saved in v0.13 .. v0.15 ("CST3") */
 #define ACC_DEPTH_DEF 40 /* the ACC cell's depth when it is first switched on */
 
 /* a pattern as saved in v0.12 (song files "CST2"): this layout up to acc */
@@ -402,6 +411,15 @@ void engine_set_rate(double r);
 double engine_steps_per_frame(void); /* how far the position moves each frame */
 
 int euclid_hit(const Cell *c, int step);
+/* the step sequencer (Pattern.step_seq): r a ROW_* or ROW_ACC */
+Cell *pattern_cell(Pattern *p, int v, int r);
+int cell_hit(const Pattern *p, int v, int r, int step); /* the cell plays at step: its Euclid or its steps */
+void pattern_set_step(Pattern *p, int v, int on);    /* lane v to steps (the same sound) or back to Euclid (re-spread) */
+void cell_spread(Pattern *p, int v, int r, int hits); /* a step cell's steps: hits spread evenly, turned by its rotation
+                                                       * (then 0) */
+int cell_step_flip(Pattern *p, int v, int r, int pos); /* the step heard at pos (after the rotation) on / off: its new state */
+void cell_step_turn(Pattern *p, int v, int r, int dir); /* a step cell's steps moved dir steps round (rotation stays 0) */
+void cell_step_sync(Pattern *p, int v, int r);        /* a step cell's hits and on from its steps */
 /* the groove's view of a step: TRIG_ flags after the lock, and the velocity
  * of the ghost note there, or 0 for none (channel v, any step) */
 int groove_flags(int v, int step);
@@ -435,7 +453,8 @@ void engine_bank_replaced(int i);
 int song_save(const char *path);
 int song_load(const char *path);
 /* a song saved by an older version (n bytes of it) into s in this layout, its patterns widened: from "CST1"
- * (up to v0.11, PatternV11, from 1) or "CST2" (v0.12, PatternV12, from 2). The size it has in this layout,
+ * (up to v0.11, PatternV11, from 1), "CST2" (v0.12, PatternV12, from 2) or "CST3" (v0.13 .. v0.15, PATTERN_V13_SIZE,
+ * from 3). The size it has in this layout,
  * so the checks for still older versions work on it */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from);
 

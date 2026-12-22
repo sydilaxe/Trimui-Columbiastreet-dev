@@ -420,8 +420,11 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
  * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
  * field at cut (an offset in this layout) begins, as that version ended; the
  * bank names follow as they were. 1 if written */
-static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12) */
-static size_t old_pat(void) { return old_from == 1 ? sizeof(PatternV11) : sizeof(PatternV12); }
+static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE) */
+static size_t old_pat(void)
+{
+    return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : PATTERN_V13_SIZE;
+}
 static size_t v1_off(size_t at)
 {
     size_t k = 0, pn = sizeof(Pattern);
@@ -438,6 +441,10 @@ static size_t v1_off(size_t at)
 
 static void v1_pat(unsigned char *o, const Pattern *p)
 {
+    if (old_from == 3) { /* v0.13 .. v0.15: this layout up to the steps */
+        memcpy(o, p, PATTERN_V13_SIZE);
+        return;
+    }
     if (old_from == 2) { /* v0.12: this layout up to the ACC cells */
         PatternV12 t;
         memset(&t, 0, sizeof t);
@@ -481,7 +488,7 @@ static int write_old(const char *src, const char *dst, size_t cut, int from)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {from == 1 ? 0x31545343u : 0x32545343u, (uint32_t)v1_off(cut)}; /* "CST1", "CST2" */
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : 0x33545343u, (uint32_t)v1_off(cut)};
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
     if (!f)
@@ -1575,13 +1582,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x33545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x34545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST3 %d, read back %d (want 1: %d)\n",
+               "saved as CST4 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -3860,9 +3867,88 @@ int main(int argc, char **argv)
                frames[0], want[0], ok[0], file[0], same[0], frames[1], want[1], ok[1], file[1], same[1], same[2] && ok[2], ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0,
                ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0 && ok[0] && file[0] && same[0] && ok[1] && file[1] && same[1] && ok[2] && file[2] && same[2]);
         bounce_set_dir("bounce");
+    }
+    /* ---- the step sequencer, a lane at a time: B + START's pop-up switches the lane to steps (the same beat), sets
+     * them one by one, and the other lanes stay Euclidean; saved, loaded, undone; a CST3 song loads all Euclidean */
+    {
+        song_default();
+        undo_forget();
+        engine_set_playing(0);
+        ui_set_page(PAGE_PATTERN);
+        song.pat.acc[2].on = 1, song.pat.acc[2].hits = 5, song.pat.acc[2].steps = 12, song.pat.acc[2].rot = 3;
+        static int fl[NV][64], ac[NV][64];
+        for (int v = 0; v < NV; v++)
+            for (int k = 0; k < 64; k++)
+                fl[v][k] = groove_flags(v, k), ac[v][k] = song.pat.acc[v].on && cell_hit(&song.pat, v, ROW_ACC, k);
+        for (int v = 0; v < NV; v++)
+            pattern_set_step(&song.pat, v, 1);
+        int same = 1;
+        for (int v = 0; v < NV; v++)
+            for (int k = 0; k < 64; k++)
+                same &= fl[v][k] == groove_flags(v, k) &&
+                        ac[v][k] == (song.pat.acc[v].on && cell_hit(&song.pat, v, ROW_ACC, k));
+        for (int v = 0; v < NV; v++)
+            pattern_set_step(&song.pat, v, 0);
+        /* the pop-up, on BRK2: its sequencer to steps, then its HIT row cleared and steps 1, 3 and 16 set */
+        while (pattern_channel() != 1)
+            TAP(BTN_DOWN);
+        WITH(BTN_B, BTN_START);
+        int open = steppop_is_open();
+        TAP(BTN_A);
+        int lane = song.pat.step_seq[1] && !song.pat.step_seq[0] && !song.pat.step_seq[2];
+        TAP(BTN_DOWN);
+        song.pat.step_mask[1][ROW_HIT] = 0;
+        cell_step_sync(&song.pat, 1, ROW_HIT);
+        int nlen = song.pat.cell[1][ROW_HIT].steps;
+        TAP(BTN_A), TAP(BTN_RIGHT), TAP(BTN_RIGHT), TAP(BTN_A), TAP(BTN_LEFT), TAP(BTN_LEFT), TAP(BTN_LEFT), TAP(BTN_A);
+        int set = 1;
+        for (int k = 0; k < nlen; k++)
+            set &= !!(groove_flags(1, k) & TRIG_HIT) == (k == 0 || k == 2 || k == nlen - 1);
+        set &= song.pat.cell[1][ROW_HIT].hits == 3 && song.pat.cell[1][ROW_HIT].on;
+        TAP(BTN_X);
+        int len = song.pat.cell[1][ROW_HIT].steps == nlen + 1 && song.pat.cell[1][ROW_HIT].hits == 3;
+        ui_draw(fb);
+        char sp[600];
+        snprintf(sp, sizeof sp, "%s/step_pop.ppm", out);
+        write_ppm(sp, fb);
+        TAP(BTN_B);
+        int closed = !steppop_is_open();
+        ui_draw(fb);
+        snprintf(sp, sizeof sp, "%s/step_lane.ppm", out);
+        write_ppm(sp, fb);
+        /* saved and loaded back */
+        static Pattern keep;
+        keep = song.pat;
+        char path[600];
+        snprintf(path, sizeof path, "%s/steps.sav", out);
+        song.chain_end[3] = CHAIN_END_REMIX, song.bpm = 151.f; /* a field after the patterns, and one before */
+        song_save(path);
+        song_default();
+        int back = song_load(path) && !memcmp(song.pat.step_mask, keep.step_mask, sizeof keep.step_mask) &&
+                   !memcmp(song.pat.step_seq, keep.step_seq, sizeof keep.step_seq) &&
+                   !memcmp(song.pat.cell, keep.cell, sizeof keep.cell);
+        /* as v0.15 saved it: the same cells, no steps */
+        write_old(path, path, sizeof(Song), 3);
+        song_default();
+        int old = song_load(path) && !memcmp(song.pat.cell[0], keep.cell[0], sizeof keep.cell[0]) &&
+                  !song.pat.step_seq[1] && !song.pat.step_mask[1][ROW_HIT] && song.chain_end[3] == CHAIN_END_REMIX &&
+                  near(song.bpm, 151.f);
+        /* undo takes the pop-up's edits back, one press at a time */
+        song.pat = keep;
+        undo_forget();
+        WITH(BTN_B, BTN_START);
+        TAP(BTN_DOWN), TAP(BTN_A);
+        int k1 = song.pat.step_mask[1][ROW_HIT] != keep.step_mask[1][ROW_HIT];
+        TAP(BTN_B);
+        WITH(BTN_R2, BTN_SELECT);
+        int undone = k1 && song.pat.step_mask[1][ROW_HIT] == keep.step_mask[1][ROW_HIT];
+        printf("step sequencer: to steps the same beat %d; the pop-up %d, one lane %d, steps set %d, length %d, closed "
+               "%d; saved %d, a CST3 song Euclidean %d, undone %d (want 1: %d)\n",
+               same, open, lane, set, len, closed, back, old, undone,
+               same && open && lane && set && len && closed && back && old && undone);
+    }
 #undef TAP
 #undef WITH
-    }
     /* ---- the Brick clock link and MIDI clock-only (midi.c, link.c) */
     {
         static int16_t pcm[2048 * 2];

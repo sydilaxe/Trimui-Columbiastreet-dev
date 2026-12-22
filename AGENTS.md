@@ -121,6 +121,13 @@ of a channel (B + A, B + SELECT, `src/ui_pattern.c`), the riff from MIDI channel
 on a thread) are checked by `make test` (`undo`, `chain endings`, `more styles`, `mutate`, `riff from keys`,
 `copy and paste`, `bounce`).
 
+v0.16 (`"CST4"`) appended to `Pattern` the step sequencer, a lane (channel) at a time: `step_seq[NV]` and each cell's
+steps (`step_mask[NV][NROW + 1]`, `ROW_ACC` the ACC cell's). Every hit the engine plays goes through `cell_hit` (Euclid or
+the steps); a step cell's `hits` and `on` follow its steps (`cell_step_sync`), so the rest of the engine reads them as
+before. `pattern_set_step` switches a lane (to steps keeping the sound, the rotation baked into the steps). The editing is
+the PATTERN page's SEQUENCER pop-up (B + START, `steppop_*` in `src/ui_pattern.c`). `song_upgrade(..., 3)` widens a CST3
+song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
+
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).
