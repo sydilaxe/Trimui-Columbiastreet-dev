@@ -535,7 +535,6 @@ static int load_set_dir(const char *dir, Bank *out, int *n)
     return added;
 }
 
-int breaks_load_dir(const char *dir) { return load_set_dir(dir, banks, &nbanks); }
 
 /* ------------------------------------------------------------ recordings */
 

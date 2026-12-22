@@ -96,15 +96,26 @@ int ui_midi_cc(int ch, int cc, int v)
     case CCK_VTONE: song.verb_tone = cc_scale(v, 0, 100); break;
     case CCK_CELL: {
         Cell *c = &song.pat.cell[cc_v][m->a];
+        int steps = song.pat.step_seq[cc_v]; /* the step sequencer: the steps set are what plays, so ON does nothing */
         switch (m->b) {
-        case 0: c->on = (uint8_t)on; break;
+        case 0:
+            if (!steps)
+                c->on = (uint8_t)on;
+            break;
         case 1: c->steps = (uint8_t)cc_scale(v, 1, MAX_STEPS); break;
-        case 2: c->hits = (uint8_t)cc_scale(v, 0, c->steps); break;
+        case 2:
+            if (steps) /* spread evenly over the steps */
+                cell_spread(&song.pat, cc_v, m->a, cc_scale(v, 0, c->steps));
+            else
+                c->hits = (uint8_t)cc_scale(v, 0, c->steps);
+            break;
         case 3: c->rot = (uint8_t)cc_scale(v, 0, c->steps - 1); break;
         }
         if (c->hits > c->steps)
             c->hits = c->steps;
         c->rot %= c->steps;
+        if (steps)
+            cell_step_sync(&song.pat, cc_v, m->a);
         break;
     }
     case CCK_FILL: /* a press (64 or over after under) plays it, or calls it off */
@@ -144,6 +155,8 @@ int ui_midi_cc(int ch, int cc, int v)
         }
         break;
     case CCK_ACC:
+        if (song.pat.step_seq[cc_v]) /* a step lane: its ACC steps are what plays */
+            break;
         if (on != song.pat.acc[cc_v].on) {
             song.pat.acc[cc_v].on = (uint8_t)on;
             if (on && !song.pat.acc_depth[cc_v])

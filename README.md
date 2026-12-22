@@ -6,7 +6,7 @@ A five-channel jungle sequencer for the TrimUI Brick, Brick Hammer and Brick Pro
 Four break channels play slices of sampled drum breaks: the Amen and other loops, chopped at their
 hits. The fifth channel is a bass: a sub, a Reese, an 808, an FM growl, or one of 20 jungle bass
 samples, played through a short riff. Each channel is sequenced by three polymetric Euclidean
-cells:
+cells (or, a channel at a time, as a step sequencer):
 
 - **HIT** plays a slice.
 - **ROLL** ratchets it: snare rolls, ×2 up to ×8 in one step.
@@ -314,7 +314,17 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **Copy and paste**: B + A copies the channel picked; B + SELECT pastes it on another (on the PATTERN
     page) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
     playing). Break to break or bass to bass, everything goes, its settings too; between a break and the
-    bass, its cells only.
+    bass, its cells only. A channel pasted brings its sequencer (Euclidean or steps) and its steps.
+  - **Step sequencer**: each channel (lane) is either Euclidean (the default) or a step sequencer. B + START
+    opens the lane's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right). Switched to
+    steps, the lane plays the same beat as before, now as steps to set one by one. Down to a row (HIT, ROLL,
+    ALT, ACC), left / right pick a step, A sets or clears it, X / Y change the row's length (1-32 steps,
+    still polymetric). **R1 taps steps in** while the beat plays: each tap sets the step nearest what you hear on
+    the row picked (HIT from the top row), so a rhythm can be played in as it goes round. B closes it; START still
+    plays and stops. On a step lane's cell, A opens the pop-up on
+    that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
+    / down, B + X / Y and a tap of B work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
+    hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.
 - **CHOP**: one break channel at a time (left / right). The waveform shows the bank's slices,
   the ones this channel can pick, and the slice playing; the line under it the set and the
   break. Up / down picks a parameter, X / Y change it, A plays the slice, B mutes the channel.

@@ -47,7 +47,9 @@ channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scene
 channel's live input (IN and its TRIM). Then, as they came: 3, 9 and 119 the fill (a press plays it, its length and
 style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press).
 A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
-set in their pop-ups on the SONG page, not by CC.
+set in their pop-ups on the SONG page, not by CC. On a channel on the step sequencer (the PATTERN page's SEQUENCER
+pop-up), the steps set are what plays: its cells' ON (and CC 75, ACC) do nothing, and HITS spreads that many evenly
+over the steps.
 
 <!-- cc table -->
 | CC | Setting | Range |

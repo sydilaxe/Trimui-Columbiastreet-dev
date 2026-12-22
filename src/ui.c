@@ -59,7 +59,7 @@ static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
-int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open(); }
+int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open() || steppop_is_open(); }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
@@ -468,9 +468,13 @@ void mutate(void)
 static void generate(void)
 {
     uint8_t mute[NV];
+    uint8_t steps[NV]; /* a new beat on each lane's sequencer */
+    memcpy(steps, song.pat.step_seq, sizeof steps);
     memcpy(mute, song.pat.mute, sizeof mute);
     pattern_generate(&song.pat, (unsigned)(now_ms * 2654435761u) ^ (unsigned)rand());
     keep_mutes(&song.pat, mute);
+    for (int v = 0; v < NV; v++)
+        pattern_set_step(&song.pat, v, steps[v]);
     song_clamp();
     say("NEW BEAT  (R2+SELECT: UNDO)");
 }
@@ -551,6 +555,11 @@ static void action(int b, int repeats)
     case BTN_START:
         if (held[BTN_R2])
             undo_step(1);
+        else if (held[BTN_B] && page == PAGE_PATTERN) { /* B + START: the lane's SEQUENCER pop-up */
+            b_used = 1;
+            pattern_seq_toggle();
+            changed = 1;
+        }
         else
             engine_set_playing(!live.playing);
         return;
@@ -655,6 +664,12 @@ void ui_button(int b, int down)
         if (b == BTN_B)
             b_used = 1;
     }
+    else if (steppop_is_open()) {
+        if (down)
+            steppop_button(b);
+        if (b == BTN_B)
+            b_used = 1;
+    }
     else if (songpop_is_open()) {
         if (down)
             songpop_button(b);
@@ -723,11 +738,15 @@ void ui_tick(int ms)
         int n = pn_tick(&pad, (unsigned)now_ms, r, 8);
         for (int i = 0; i < n; i++) {
             int b = r[i].button;
-            if (!held[b] || !repeatable(b) || ui_modal())
+            int sp = steppop_is_open() && (is_dpad(b) || b == BTN_X || b == BTN_Y); /* its steps and length repeat */
+            if (!held[b] || !repeatable(b) || (ui_modal() && !sp))
                 continue;
             ui_lock();
             undo_begin();
-            action(b, r[i].repeat);
+            if (sp)
+                steppop_button(b);
+            else
+                action(b, r[i].repeat);
             undo_end(r[i].repeat);
             update_fx();
             ui_unlock();
@@ -966,6 +985,7 @@ void ui_draw(uint32_t *fb)
     draw_update();
     draw_name();
     draw_songpop();
+    draw_steppop();
     draw_toast();
 }
 
