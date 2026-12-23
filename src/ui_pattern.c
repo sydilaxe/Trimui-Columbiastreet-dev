@@ -18,8 +18,8 @@ static int pat_v, pat_r;
 /* the SEQUENCER pop-up: up, its lane, its row (0 the sequencer, 1 + a cell) and the step picked */
 static int sp_open, sp_v, sp_row, sp_k;
 /* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */
-enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, NLAYER };
-static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE"};
+enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, LY_ROLL, LY_ALT, LY_COND, NLAYER };
+static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE", "ROLL", "ALT", "COND"};
 static int sp_layer, er_merge; /* er_merge: L1 held has erased this hold (one edit to undo) */
 
 static Cell *cell_at(int v, int r) { return pattern_cell(&song.pat, v, r); }
@@ -168,9 +168,17 @@ static void step_tap(int v)
 /* the pop-up's buttons: up / down the rows, on the sequencer's A or left / right switches it; on a cell's row left /
  * right pick a step, A sets it, X / Y the cell's length; R1 taps a step in as it plays; B closes it (START still
  * plays and stops) */
-/* a step's lock as text ("" none): SLICE 1-based, PITCH +n, CHANCE n% */
-static void lock_text(int v, int bit, int layer, char *s, int n)
+/* a step's lock as text ("" none): SLICE 1-based, PITCH +n, CHANCE n%, ROLL xn, ALT its action, COND when; full:
+ * the words said on screen, else the few letters in its box */
+static void lock_text(int v, int bit, int layer, char *s, int n, int full)
 {
+    static const char *const altb[NALT][2] = {{"RV", "REVERSE"}, {"O+", "OCTAVE UP"}, {"O-", "OCTAVE DOWN"},
+                                               {"NX", "NEXT SLICE"}, {"RN", "RANDOM SLICE"}, {"ST", "STOP"}};
+    static const char *const alts[NBALT][2] = {{"O+", "OCTAVE UP"}, {"5", "FIFTH"}, {"O-", "OCTAVE DOWN"},
+                                                {"SL", "SLIDE"}, {"RS", "REST"}};
+    static const char *const condb[NCOND] = {"", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4",
+                                             "F", "!F", "1S", "!1"};
+    static const int rolls[NROLL_LOCK] = {2, 3, 4, 6, 8};
     const StepLock *L = &song.pat.lock[v][bit];
     s[0] = 0;
     if (layer == LY_SLICE && L->slice)
@@ -178,13 +186,23 @@ static void lock_text(int v, int bit, int layer, char *s, int n)
     else if (layer == LY_PITCH && L->pitch)
         snprintf(s, (size_t)n, "%+d", L->pitch - LOCK_PITCH0);
     else if (layer == LY_CHANCE && L->skip)
-        snprintf(s, (size_t)n, "%d", 100 - L->skip);
+        snprintf(s, (size_t)n, "%d%s", 100 - L->skip, full ? "%" : "");
+    else if (layer == LY_ROLL && L->roll)
+        snprintf(s, (size_t)n, L->roll == LOCK_OFF ? (full ? "NONE" : "-") : "x%d",
+                 rolls[clampi(L->roll - LOCK_OFF - 1, 0, NROLL_LOCK - 1)]);
+    else if (layer == LY_ALT && L->alt) {
+        int a = L->alt - LOCK_OFF - 1;
+        snprintf(s, (size_t)n, "%s", a < 0 ? (full ? "NONE" : "-") : v == V_BASS ? alts[clampi(a, 0, NBALT - 1)][full]
+                                                                                : altb[clampi(a, 0, NALT - 1)][full]);
+    }
+    else if (layer == LY_COND && L->cond)
+        snprintf(s, (size_t)n, "%s", full ? cond_names[L->cond] : condb[L->cond]);
 }
 
 static int step_locked(const Pattern *p, int v, int bit)
 {
     const StepLock *L = &p->lock[v][bit];
-    return L->slice || L->pitch || L->skip;
+    return L->slice || L->pitch || L->skip || L->cond || L->roll || L->alt;
 }
 
 /* X / Y on the HIT row's step k with a lock layer: the step set, and its lock changed */
@@ -212,11 +230,17 @@ static void lock_adjust(int v, int k, int d)
         p->lock[v][i].pitch = (uint8_t)x;
         break;
     }
+    case LY_ROLL: /* none (the ROLL cell's), then no roll, then x2 .. x8 */
+        p->lock[v][i].roll = (uint8_t)clampi(p->lock[v][i].roll + d, 0, LOCK_OFF + NROLL_LOCK);
+        break;
+    case LY_ALT: /* none (the ALT cell's), then no ALT, then each action */
+        p->lock[v][i].alt = (uint8_t)clampi(p->lock[v][i].alt + d, 0, LOCK_OFF + (v == V_BASS ? NBALT : NALT));
+        break;
+    case LY_COND: p->lock[v][i].cond = (uint8_t)clampi(p->lock[v][i].cond + d, 0, NCOND - 1); break;
     default: p->lock[v][i].skip = (uint8_t)clampi(p->lock[v][i].skip - 5 * d, 0, 95); break; /* X: likelier */
     }
-    lock_text(v, i, sp_layer, t, sizeof t);
-    say("%s STEP %d  %s %s%s", voice_names[v], k + 1, layer_names[sp_layer], t[0] ? t : "AS SET",
-        sp_layer == LY_CHANCE && t[0] ? "%" : "");
+    lock_text(v, i, sp_layer, t, sizeof t, 1);
+    say("%s STEP %d  %s %s", voice_names[v], k + 1, layer_names[sp_layer], t[0] ? t : "AS SET");
 }
 
 /* L1 held while it plays: the steps under what is heard cleared as it goes (the HIT row's locks with them), on
@@ -360,7 +384,7 @@ void draw_steppop(void)
             if (steps && r == ROW_HIT && hit) { /* its locks: the layer's value, or a mark for any */
                 int bit = cell_step_bit(&song.pat, v, r, i);
                 char t[8];
-                lock_text(v, bit, sp_layer, t, sizeof t);
+                lock_text(v, bit, sp_layer, t, sizeof t, 0);
                 if (t[0] && gfx_text_w(t, FONT_SMALL) <= x1 - x0)
                     text_c((x0 + x1) / 2, gy + gh / 2 - 11, t, 0x000000, FONT_SMALL);
                 else if (t[0] || (sp_layer == LY_LEN && step_locked(&song.pat, v, bit)))

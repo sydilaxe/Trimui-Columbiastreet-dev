@@ -38,6 +38,7 @@ extern const uint32_t vcol[NV]; /* each channel's colour */
 /* ui.c: what every page sees */
 extern int page;
 extern int held[BTN_COUNT]; /* the buttons down now */
+extern unsigned presses;     /* the buttons pressed so far */
 extern int changed;         /* something to save (ui_take_changed) */
 extern uint32_t now_ms;
 extern float meter_disp[NV + 1], flash[NV];
@@ -85,6 +86,7 @@ double ui_heard(void);   /* the position heard now, in 16ths (the audio clock's,
 /* ui_pads.c: the PADS pop-up (L2 + R1) and REC */
 void padpop_open(void);
 void padpop_button(int b, int down);
+void padpop_tick(void);
 void draw_padpop(void);
 int rec_hit(int v, int x); /* a slice (a break) or note (the bass) played live, into the steps while REC: 1 if kept */
 void draw_steppop(void);

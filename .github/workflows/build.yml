@@ -137,6 +137,8 @@ jobs:
           grep -q "^step sequencer: .*(want 1: 1)" $r
           # a step's locks, L1 erasing, the PADS and REC, each chain entry's tempo
           grep -q "^step locks: .*(want 1: 1)" $r
+          # a step's condition, roll and ALT; a pad held repeating
+          grep -q "^step conditions: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r

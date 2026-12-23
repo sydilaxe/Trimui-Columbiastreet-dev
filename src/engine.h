@@ -87,10 +87,20 @@ typedef struct {
 /* a step lane's HIT step's own settings, all 0 (none) as it starts:
  *   slice  a break's slice for that step, + 1
  *   pitch  LOCK_PITCH0 + semitones: added to a break's PITCH; the bass's note from its root (the riff left out)
- *   skip   the chance (in %) that step is left out, as a cell's PROB */
+ *   skip   the chance (in %) that step is left out, as a cell's PROB
+ *   cond   when it plays (COND_*): on some passes of the lane, in a fill or not, the first pass or not
+ *   roll   LOCK_OFF: no roll there; LOCK_OFF + 1 + i: rolls ×2, ×3, ×4, ×6, ×8 (i 0-4), whatever the ROLL cell
+ *   alt    LOCK_OFF: no ALT there; LOCK_OFF + 1 + i: the ALT action i (ALT_* / BALT_*), whatever the ALT cell */
 typedef struct {
-    uint8_t slice, pitch, skip;
+    uint8_t slice, pitch, skip, cond, roll, alt;
 } StepLock;
+#define LOCK_OFF 1
+#define NROLL_LOCK 5
+enum {
+    COND_NONE, COND_1OF2, COND_2OF2, COND_1OF3, COND_2OF3, COND_3OF3, COND_1OF4, COND_2OF4, COND_3OF4, COND_4OF4,
+    COND_FILL, COND_NOFILL, COND_FIRST, COND_NOTFIRST, NCOND
+};
+extern const char *const cond_names[NCOND];
 
 /* one pattern: what the slots A..J store and recall */
 typedef struct {
@@ -392,6 +402,8 @@ double brk_shape(int v, int slice, float *atk, float *rel);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
+void engine_pad_repeat(int ch, int note, int rate); /* a pad held repeating: rate 1 1/8, 2 1/16, 3 1/32; 0 stops */
+enum { REP_OFF, REP_8, REP_16, REP_32, NREP };
 /* the hits as MIDI notes (song.notes_out): status, note, velocity (0 a note off), at pos, the engine's
  * position in 16ths as engine_position has it (to be sent when that is heard). One reader; 0 when none */
 typedef struct {

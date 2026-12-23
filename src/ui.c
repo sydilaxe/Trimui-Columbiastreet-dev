@@ -26,6 +26,7 @@ void (*ui_lock)(void) = nop;
 void (*ui_unlock)(void) = nop;
 
 int held[BTN_COUNT];
+unsigned presses; /* the buttons pressed so far (a tap: none other pressed while it was held) */
 /* brickio's shared controls pace the repeats, the same as the other sydilaxe apps: the d-pad steady, X / Y faster
  * the longer they're held. Columbia keeps its own buttons (X up, Y down, B a shift key, L2 the fill / filter), so
  * padnav only times them */
@@ -625,6 +626,7 @@ void ui_button(int b, int down)
     if (b < 0 || b >= BTN_COUNT || held[b] == down)
         return;
     held[b] = down;
+    presses += (unsigned)down;
     if (!pad_ready) {
         pn_init(&pad);
         pad.tap_mods = 0; /* L2's tap is the fill, handled below */
@@ -732,6 +734,7 @@ void ui_tick(int ms)
     bounce_poll();
     groove_edit(ms);
     steppop_tick();
+    padpop_tick();
     if (live.songs_loaded != songs_seen) {
         /* a song switched in: its mutes and solos replace any scene's, and
          * it comes in at the half or full time it was saved with; the edits of the one before can't be undone in it */

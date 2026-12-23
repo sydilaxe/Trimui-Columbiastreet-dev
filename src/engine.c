@@ -979,6 +979,30 @@ static int lock_at(int v, int s)
     return cell_step_bit(&song.pat, v, ROW_HIT, s);
 }
 static float dub_vel[64]; /* the DUB remix's snare echoes due, by step (mod 64) */
+/* a step's condition: whether it plays on step s (the lane's pass counted from the start) */
+const char *const cond_names[NCOND] = {"ALWAYS", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4",
+                                       "FILL", "NOT FILL", "FIRST", "NOT FIRST"};
+static int cond_ok(int v, int s, int fill, int c)
+{
+    int n = clampi(song.pat.cell[v][ROW_HIT].steps, 1, MAX_STEPS), pass = (s < 0 ? 0 : s) / n;
+    switch (c) {
+    case COND_1OF2: return pass % 2 == 0;
+    case COND_2OF2: return pass % 2 == 1;
+    case COND_1OF3: return pass % 3 == 0;
+    case COND_2OF3: return pass % 3 == 1;
+    case COND_3OF3: return pass % 3 == 2;
+    case COND_1OF4: return pass % 4 == 0;
+    case COND_2OF4: return pass % 4 == 1;
+    case COND_3OF4: return pass % 4 == 2;
+    case COND_4OF4: return pass % 4 == 3;
+    case COND_FILL: return fill;
+    case COND_NOFILL: return !fill;
+    case COND_FIRST: return pass == 0;
+    case COND_NOTFIRST: return pass > 0;
+    }
+    return 1;
+}
+static int lk_roll, lk_alt = -1; /* a step's own roll count and ALT action (0 / -1: the lane's) */
 static void brk_trigger(int v, int flags, int step)
 {
     BrkCh *c = &brk[v];
@@ -993,7 +1017,7 @@ static void brk_trigger(int v, int flags, int step)
     if (lk_pitch)
         semis += (float)(lk_pitch - LOCK_PITCH0);
     if (flags & TRIG_ALT) {
-        switch (P[B_ALT]) {
+        switch (lk_alt >= 0 ? lk_alt : P[B_ALT]) {
         case ALT_REV: rev = 1; break;
         case ALT_OCTUP: semis += 12.f; break;
         case ALT_OCTDN: semis -= 12.f; break;
@@ -1021,7 +1045,7 @@ static void brk_trigger(int v, int flags, int step)
     brk_play_ex(v, slice, rev, semis, vel, grid);
     c->rat_left = 0;
     if (flags & TRIG_ROLL) {
-        int r = roll_counts[clampi(P[B_ROLL], 0, 4)];
+        int r = lk_roll ? lk_roll : roll_counts[clampi(P[B_ROLL], 0, 4)];
         c->rat_left = r - 1;
         c->rat_int = (int)(sps / r);
         if (c->rat_int < 32)
@@ -1183,7 +1207,7 @@ static void bass_trigger(int flags, int step)
     bass.soft = 1.f - acc_gain(V_BASS, step);
     int slide = 0;
     if (flags & TRIG_ALT) {
-        switch (P[S_ALT]) {
+        switch (lk_alt >= 0 ? lk_alt : P[S_ALT]) {
         case BALT_OCTUP: note += 12; break;
         case BALT_FIFTH: note += 7; break;
         case BALT_OCTDN: note -= 12; break;
@@ -1196,7 +1220,7 @@ static void bass_trigger(int flags, int step)
     bass_note(note, 1, slide);
     bass.rat_left = 0;
     if (flags & TRIG_ROLL) {
-        int r = roll_counts[clampi(P[S_ROLL], 0, 4)];
+        int r = lk_roll ? lk_roll : roll_counts[clampi(P[S_ROLL], 0, 4)];
         bass.rat_left = r - 1;
         bass.rat_int = (int)(sps / r);
         if (bass.rat_int < 32)
@@ -1738,6 +1762,48 @@ static void bounce_bar(void)
     }
 }
 
+static int bass_key; /* (below) */
+/* a pad held repeating (engine_pad_repeat): on the grid, from the step after its press (played by the press) */
+static volatile int rep_ch = -1, rep_note, rep_rate;
+static double rep_last;
+void engine_pad_repeat(int ch, int note, int rate)
+{
+    rep_note = note, rep_rate = clampi(rate, REP_OFF, NREP - 1);
+    rep_last = engine_position();
+    rep_ch = rate && ch >= 0 && ch < NV ? ch : -1;
+}
+static void rep_step(int s)
+{
+    int v = rep_ch, stride = rep_rate == REP_8 ? 2 : 1, two = rep_rate == REP_32;
+    if (v < 0 || s % stride || s - rep_last < stride * 0.5)
+        return;
+    rep_last = s;
+    int iv = (int)(sps / 2) < 32 ? 32 : (int)(sps / 2);
+    if (v == V_BASS) {
+        bass.soft = 0.f;
+        bass_note(rep_note, 1, 0);
+        bass.gate_left = (int)(sps * stride * (two ? 0.5 : 1.0) * 0.75);
+        bass_key = -1; /* (the pad's note off has nothing left to let go) */
+        bass.rat_left = 0;
+        if (two)
+            bass.rat_left = 1, bass.rat_int = bass.rat_cd = iv, bass.rat_note = rep_note;
+    }
+    else {
+        BrkCh *c = &brk[v];
+        const Bank *b = chan_bank(v);
+        if (!b || b->nslices < 1)
+            return;
+        int sl = ((rep_note - NOTE_SLICE0) % b->nslices + b->nslices) % b->nslices;
+        float semis = (float)song.pat.param[v][B_PITCH], vel = 110.f / 127.f;
+        brk_play(v, sl, 0, semis, vel);
+        c->rat_left = 0;
+        if (two)
+            c->rat_left = 1, c->rat_int = c->rat_cd = iv, c->rat_slice = sl, c->rat_rev = 0, c->rat_semis = semis,
+            c->rat_vel = vel * 0.85f;
+    }
+    live.trig_count[v]++;
+}
+
 static void fire_step(void)
 {
     int s = next_step++;
@@ -1780,6 +1846,7 @@ static void fire_step(void)
         return;
     }
     play_step(s, mode);
+    rep_step(s);
 }
 
 /* the break channels the CHOPS fill cuts up: those not playing the kick or the snare, with hits to play
@@ -1932,6 +1999,8 @@ static void play_step(int s, int mode)
         if (flags)
             flags = chance(v, flags);
         int li = flags ? lock_at(v, ps) : -1;
+        if (li >= 0 && song.pat.lock[v][li].cond && !cond_ok(v, s, mode == STEP_FILL, song.pat.lock[v][li].cond))
+            flags = 0, li = -1;
         if (li >= 0 && song.pat.lock[v][li].skip) { /* the step's own chance: the hit and its roll and ALT */
             prng ^= prng << 13, prng ^= prng >> 17, prng ^= prng << 5;
             if ((int)(prng % 100u) < song.pat.lock[v][li].skip)
@@ -1958,6 +2027,14 @@ static void play_step(int s, int mode)
         if (li >= 0) {
             const StepLock *L = &song.pat.lock[v][li];
             lk_slice = L->slice ? L->slice - 1 : -1, lk_pitch = L->pitch;
+            if (L->roll == LOCK_OFF)
+                flags &= ~TRIG_ROLL;
+            else if (L->roll)
+                flags |= TRIG_ROLL, lk_roll = roll_counts[clampi(L->roll - LOCK_OFF - 1, 0, NROLL_LOCK - 1)];
+            if (L->alt == LOCK_OFF)
+                flags &= ~TRIG_ALT;
+            else if (L->alt)
+                flags |= TRIG_ALT, lk_alt = L->alt - LOCK_OFF - 1;
         }
         if (v == V_BASS)
             bass_trigger(flags, s);
@@ -1974,7 +2051,7 @@ static void play_step(int s, int mode)
                     dub_vel[(s + 3 * k) & 63] = g;
             }
         }
-        lk_slice = -1, lk_pitch = 0;
+        lk_slice = -1, lk_pitch = 0, lk_roll = 0, lk_alt = -1;
     }
     step_gain = 1.f;
     out_ok = 0;
@@ -2824,6 +2901,9 @@ void song_clamp(void)
             p->lock[v][i].skip = (uint8_t)clampi(p->lock[v][i].skip, 0, 95);
             if (p->lock[v][i].pitch)
                 p->lock[v][i].pitch = (uint8_t)clampi(p->lock[v][i].pitch, LOCK_PITCH0 + RIFF_LO, LOCK_PITCH0 + RIFF_HI);
+            p->lock[v][i].cond = (uint8_t)clampi(p->lock[v][i].cond, 0, NCOND - 1);
+            p->lock[v][i].roll = (uint8_t)clampi(p->lock[v][i].roll, 0, LOCK_OFF + NROLL_LOCK);
+            p->lock[v][i].alt = (uint8_t)clampi(p->lock[v][i].alt, 0, LOCK_OFF + (v == V_BASS ? NBALT : NALT));
         }
     }
     p->riff_n = (uint8_t)clampi(p->riff_n, 0, RIFF_MAX);
