@@ -367,6 +367,17 @@ On the Brick Pro each LED is set on its own:
   that way: orange for repeat 1/8 (up), yellow for repeat 1/16 (right), violet for reverse (left),
   red for tape stop (down).
 
+On both, the LEDs tell you what's coming, so you can play toward a change without looking at the screen:
+
+- **A change on its way** (the JOURNEY's next pattern, a slot or song queued, the chain's next entry, the ANCHOR
+  coming back): its last bar counts down in **green**. On the Brick the top bar's beats turn green and brighter
+  each beat; on the Brick Pro the top bar (the level meter for that bar) fills from the edges in, two more each
+  beat. When the change is a fill's bar too, the fill's colour moves to the Brick's triggers.
+- **As it lands**: a **white** flash of the top bar and the triggers (on the Brick Pro the top bar and the
+  shoulders), fading over the beat.
+- **ENERGY** tints the beats between the bar's first: warmer toward red as you raise it, cooler toward blue as you
+  lower it. At 0 they are the usual grey.
+
 `CS_LED_FRAME=0` drives the Brick Pro's LEDs as on the Brick instead.
 
 Your own LED settings are put back when you quit. `CS_LEDS=0` in `launch.sh` leaves the LEDs alone.
