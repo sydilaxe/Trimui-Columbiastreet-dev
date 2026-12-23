@@ -24,6 +24,7 @@ static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHA
 static StepLock lclip; /* a HIT step's locks copied (B + L1), to paste (B + R1 on one step; again, on every one set) */
 static int lclip_ok, lpaste_at; /* lpaste_at: the step just pasted on + 1, so B + R1 again pastes on all */
 static int sp_layer, er_merge; /* er_merge: L1 held has erased this hold (one edit to undo) */
+static int er_on;              /* the hold began as L1 alone (not B + L1, the locks' copy): it erases */
 
 static Cell *cell_at(int v, int r) { return pattern_cell(&song.pat, v, r); }
 
@@ -110,8 +111,11 @@ void chan_paste_here(int v)
     }
     int r, sl = page == PAGE_SONG ? song_slot_picked() : -1;
     if (sl >= 0) { /* into the slot, on the channel it came from (an empty slot starts as the pattern playing) */
-        if (!*song_slot_used(&song, sl))
+        if (!*song_slot_used(&song, sl)) {
+            int playing = live.cur_slot;
             slot_save(sl);
+            live.cur_slot = playing; /* (the pattern playing isn't that slot: the paste is only in it) */
+        }
         r = chan_paste(song_slot(&song, sl), clip.v);
         say("%s PASTED INTO SLOT %c%s", voice_names[clip.v], 'A' + sl, r == 2 ? ": ITS CELLS" : "");
     }
@@ -273,7 +277,9 @@ static int erase_now(void)
 
 void steppop_tick(void)
 {
-    if (!sp_open || !held[BTN_L1] || !live.playing || !song.pat.step_seq[sp_v])
+    if (!held[BTN_L1])
+        er_on = 0;
+    if (!sp_open || !er_on || !live.playing || !song.pat.step_seq[sp_v])
         return;
     undo_begin();
     if (erase_now()) {
@@ -345,6 +351,7 @@ void steppop_button(int b)
     }
     if (b == BTN_L1) {
         er_merge = 0;
+        er_on = 1;
         if (!steps)
             return;
         if (!live.playing)
@@ -358,10 +365,6 @@ void steppop_button(int b)
             sp_layer = (sp_layer + 1) % NLAYER;
         while (sp_layer == LY_SLICE && v == V_BASS);
         say("X/Y: %s%s", layer_names[sp_layer], sp_layer ? " OF THE HIT STEP PICKED" : "");
-        return;
-    }
-    if (b == BTN_START) {
-        engine_set_playing(!live.playing);
         return;
     }
     changed = 1;

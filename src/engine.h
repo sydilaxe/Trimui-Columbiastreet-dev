@@ -453,6 +453,10 @@ void engine_pad_repeat(int ch, int note, int rate);
  * and the chain on or off), and back to it at the next bar line (playing; stopped, at once): back while there
  * (nothing changed since) goes back to where it left instead. 1 if it did something */
 void engine_journey(int on);
+/* the chain's entries, every field of one at once: out of the chain (the playing one's position kept right), or as
+ * a new one starts (no ending, tempo or scene; 4 bars) */
+void chain_remove(int k);
+void chain_clear_entry(int k);
 /* the 16ths until the next change of pattern lands (a slot or a song queued, the chain's next entry, the journey's
  * next, the anchor coming back), counted from the step playing; -1 none due, or stopped (the LEDs count it down) */
 int engine_change_in(void);

@@ -83,6 +83,10 @@ void bounce_start(int bars)
             say("BOUNCE CHAIN: THE CHAIN IS OFF");
             return;
         }
+        if (live.journey) { /* (the chain waits while it plays: the bounce would never start) */
+            say("BOUNCE CHAIN: TURN THE JOURNEY OFF FIRST");
+            return;
+        }
         for (int k = 0; k < song.chain_n; k++)
             bars += clampi(song.chain_bars[k], 1, 16);
     }

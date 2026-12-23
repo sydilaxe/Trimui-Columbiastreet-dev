@@ -82,6 +82,7 @@ void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int
 /* ui_perform.c */
 extern int perf_v;            /* the channel last touched on PERFORM (or the page edited): L1 + R1 takes it along */
 int perform_takes(int b);     /* the button is the PERFORM page's (down and up) */
+void perform_release(int b);  /* a channel button let go: a PERFORM hold ends */
 void perform_button(int b, int isdown, int repeats);
 int perfpop_is_open(void);
 void perfpop_open(void);
@@ -120,6 +121,7 @@ void draw_songpop(void);
 void name_button(int b);
 extern int set_pick; /* the set the SET stop has picked */
 
+int bass_on_riff(void); /* the BASS page is on the RIFF stop */
 void bass_action(int b, int repeats);
 void draw_bass(void);
 const char *bass_hint(void);
@@ -128,6 +130,7 @@ void mix_action(int b, int repeats);
 void draw_mix(void);
 const char *mix_hint(void);
 
+int song_clears(void); /* R2 + Y clears what is picked on SONG */
 void song_action(int b, int repeats);
 void draw_song(void);
 const char *song_hint(void);

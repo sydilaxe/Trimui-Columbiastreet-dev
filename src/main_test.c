@@ -1783,11 +1783,24 @@ int main(int argc, char **argv)
         r += fscanf(f, "%15s", clr);
         fclose(f);
         int none = engine_change_in() == -1;
+        /* the chain just turned on (no entry yet): its first entry is due at the bar line; one bar into a 2-bar
+         * entry, not yet */
+        song.chain_on = 1, song.chain_n = 2, song.chain_slot[0] = 0, song.chain_slot[1] = 1;
+        *song_slot_used(&song, 0) = *song_slot_used(&song, 1) = 1;
+        live.chain_pos = -1, live.step = 40;
+        int chain_cue = engine_change_in() == 8;
+        live.chain_pos = 0, live.chain_left = 2;
+        chain_cue &= engine_change_in() == -1;
+        live.chain_left = 1;
+        chain_cue &= engine_change_in() == 8;
+        song.chain_on = 0, song.chain_n = 0, live.chain_pos = -1;
+        *song_slot_used(&song, 0) = *song_slot_used(&song, 1) = 0;
+        none &= chain_cue;
         live.energy = e_was, live.step = 0;
         int hot = !strcmp(cm[0], "FF3C14"), half = !strcmp(cm[1], "187F30"), full = !strcmp(cm[2], "30FF60");
         int land = !strcmp(landm, "FFFFFF") && !strcmp(clr, "FFFFFF");
         printf("leds cues: ENERGY warms the beats %d (%s); the bar before a change counts down green, two beats to go "
-               "%d (%s), the last %d (%s), %d 16ths %d; landing white %d (%s %s), none due after %d (want 1: %d)\n",
+               "%d (%s), the last %d (%s), %d 16ths %d; landing white %d (%s %s), none due after, the chain's next %d (want 1: %d)\n",
                hot, cm[0], half, cm[1], full, cm[2], 4, counted, land, landm, clr, none,
                r == 5 && hot && half && full && counted && land && none);
         leds_stop();
@@ -5852,6 +5865,78 @@ int main(int argc, char **argv)
         printf("button grammar: B tapped mutes, not on SONG %d; B + X / Y big steps %d; MIX's A solos %d; B + START opens, "
                "B closes %d; every hint fits %d (widest %d px: %s) (want 1: %d)\n",
                taps, big, solo, pops, fit, widest, wide, taps && big && solo && pops && fit);
+    }
+
+    /* ---- the review's fixes: a chain entry out takes its scene with it (the one playing kept); a sync start plays
+     * step 0's bar line (the chain's first entry in); a nudge back over a bar line doesn't run it twice; a song
+     * switching in drops the old one's anchor; R2 + Y where there's nothing to clear doesn't fall through to Y; a
+     * PERFORM hold ends when it's let go with B held; START plays in a pop-up, which stays open */
+    {
+        static int16_t rp[2 * 64];
+        song_default();
+        engine_set_playing(0);
+        for (int k = 0; k < 3; k++)
+            song.chain_slot[k] = (uint8_t)k, song.chain_bars[k] = 1, slot_save(k);
+        song.chain_scene[0] = 0, song.chain_scene[1] = 1, song.chain_scene[2] = 0;
+        song.chain_n = 3;
+        live.chain_pos = 2;
+        chain_remove(0);
+        int entry_out = song.chain_n == 2 && song.chain_slot[0] == 1 && song.chain_scene[0] == 1 && song.chain_scene[1] == 0 &&
+                  !song.chain_scene[2] && live.chain_pos == 1;
+        /* sync start: playing, then the position just past 0 (as a leader's packet puts it) */
+        song.chain_on = 1;
+        engine_set_playing(1);
+        engine_set_position(0.05);
+        int start = live.chain_pos == 0;
+        while (live.step < 16)
+            engine_render(rp, 64);
+        int at16 = live.chain_pos == 1;
+        engine_set_position(15.6); /* a follower's nudge back */
+        while (live.step < 17)
+            engine_render(rp, 64);
+        int nudge = at16 && live.chain_pos == 1; /* (twice would be back on entry 0) */
+        engine_set_playing(0);
+        song.chain_on = 0, song.chain_n = 0, live.chain_pos = -1;
+        /* a song switching in: the anchor dropped in the old one goes */
+        char sp[700];
+        snprintf(sp, sizeof sp, "%s/review.sav", out);
+        int sv = song_file_save(sp, song.bpm);
+        engine_anchor_drop();
+        engine_set_playing(1);
+        int ld = song_file_load(sp); /* queued: in at the next switch (the bar line) */
+        for (int i = 0; i < 2000 && live.queued_song; i++) /* (in at the bar line) */
+            engine_render(rp, 64);
+        int anchor_gone = sv && ld && !live.anchor && !live.queued_song;
+        remove(sp);
+        engine_set_playing(0);
+        /* R2 + Y on PERFORM: not ENERGY down */
+        ui_set_page(PAGE_PERFORM);
+        live.energy = 0.5f;
+        ui_button(BTN_R2, 1), ui_button(BTN_Y, 1), ui_button(BTN_Y, 0), ui_button(BTN_R2, 0);
+        int r2y = live.energy == 0.5f;
+        live.energy = 0.f;
+        /* a hold of < (BRK1), B pressed during it, < let go first */
+        song.pat.mute[0] = 0;
+        ui_button(BTN_LEFT, 1);
+        ui_tick(400);
+        int held_mute = song.pat.mute[0] || live.mute_due[0] == 2;
+        ui_button(BTN_B, 1), ui_button(BTN_LEFT, 0), ui_button(BTN_B, 0);
+        int hold = held_mute && !song.pat.mute[0] && live.mute_due[0] != 2;
+        /* START in the JOURNEY pop-up */
+        ui_button(BTN_B, 1), ui_button(BTN_START, 1), ui_button(BTN_START, 0), ui_button(BTN_B, 0);
+        int was_open = perfpop_is_open();
+        ui_button(BTN_START, 1), ui_button(BTN_START, 0);
+        int start_pop = was_open && perfpop_is_open() && live.playing;
+        engine_set_playing(0);
+        ui_button(BTN_B, 1), ui_button(BTN_B, 0); /* (closes it) */
+        ui_set_page(PAGE_PATTERN);
+        for (int k = 0; k < 3; k++)
+            slot_clear(k);
+        printf("review fixes: chain entry out with its scene %d; sync start plays the bar line %d, a nudge back not "
+               "twice %d; a song in drops the anchor %d; R2+Y not Y %d; a hold ends with B held %d; START in a pop-up "
+               "%d (want 1: %d)\n",
+               entry_out, start, nudge, anchor_gone, r2y, hold, start_pop,
+               entry_out && start && nudge && anchor_gone && r2y && hold && start_pop);
     }
     /* brickio's shared controls time the repeats: held Y on MIX steps once, again at 320 ms (not before), then
      * every 70 ms (320, 390 ... 600: six in all); A (MIX's solo) never repeats */

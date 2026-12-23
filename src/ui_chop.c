@@ -143,7 +143,7 @@ static void sample_action(int b, int repeats)
             return;
         }
         if (rec_src[v] == SRC_IN && !(ui_audio_input && ui_audio_input())) {
-            say("NO INPUT: PLUG IN A USB INTERFACE, OR B: RESAMPLE");
+            say("NO INPUT: PLUG IN A USB INTERFACE, OR B+X/Y: RESAMPLE");
             return;
         }
         if (rec_src[v] == SRC_LINK && !midi_link_audio(NULL)) {
@@ -165,11 +165,16 @@ static void sample_action(int b, int repeats)
  * break of one of your own sets: a name of its own, and the folder (set) it goes in, or a new one. DIRT's own
  * breaks stay where updates put them */
 static int name_bank = -1; /* the bank the pop-up is naming */
+static char name_set[SET_NAME]; /* the set it was in: renamed only if that set is still the one loaded */
 static char name_folders[MAX_SETS][SET_NAME];
 static void name_open(void)
 {
     if (!nbanks)
         return;
+    if (breaks_switch_state() != SWITCH_IDLE) { /* (the banks are about to change under it) */
+        say("A SET IS LOADING: NAME IT ONCE IT'S IN");
+        return;
+    }
     int bi = song.pat.param[chop_v][B_BANK], what = 0;
     char path[1100];
     if (bi < 0 || bi >= nbanks || !breaks_bank_file(bi, path, sizeof path, &what)) {
@@ -206,6 +211,7 @@ static void name_open(void)
     NpOpen o = {title, nm, fl, nf, at >= 0 ? at : nf, 1, fresh};
     np_open(&o);
     name_bank = bi;
+    snprintf(name_set, sizeof name_set, "%s", breaks_set_name(breaks_set_current()));
 }
 
 static void name_saved(void)
@@ -216,8 +222,10 @@ static void name_saved(void)
     const char *to = fo >= 0 ? name_folders[fo] : nf;
     int bi = name_bank;
     name_bank = -1;
-    if (bi < 0 || bi >= nbanks) /* (the set changed meanwhile) */
+    if (bi < 0 || bi >= nbanks || strcmp(name_set, breaks_set_name(breaks_set_current()))) {
+        say("THE SET CHANGED MEANWHILE: NOTHING RENAMED");
         return;
+    }
     char was[8];
     snprintf(was, sizeof was, "%s", banks[bi].name);
     if (!breaks_bank_move(bi, nm, to, label, err, sizeof err)) {

@@ -1532,6 +1532,7 @@ static inline void fx_read(float *L, float *R)
 /* --------------------------------------------------------------- transport */
 
 static double step_phase, sync_rate = 1.0;
+static int fired_hi = -1; /* the furthest step fire_step has done the bar line's work for */
 static int next_step;
 static float meter_acc[NV + 1];
 static Comp glue;
@@ -1807,10 +1808,47 @@ static void cr_open(int at, int slot, int scene)
     }
     cr_from = at, cr_slot[cr_n] = (uint8_t)slot, cr_sc[cr_n] = (uint8_t)(scene + 1);
 }
+/* a chain entry's fields, each an array of NCHAIN: every one an entry has, so an edit moves them all */
+static uint8_t *const chain_cols[] = {song.chain_slot, song.chain_bars, song.chain_end,
+                                      song.chain_bpm,  song.chain_ramp, song.chain_scene};
+#define NCHAIN_COLS ((int)(sizeof chain_cols / sizeof chain_cols[0]))
+
+void chain_clear_entry(int k)
+{
+    if (k < 0 || k >= NCHAIN)
+        return;
+    for (int c = 0; c < NCHAIN_COLS; c++)
+        chain_cols[c][k] = 0; /* (CHAIN_END_NONE, KEEP, CHANGE_JUMP, no scene) */
+    song.chain_bars[k] = 4;
+}
+
+void chain_remove(int k)
+{
+    int n = clampi(song.chain_n, 0, NCHAIN);
+    if (k < 0 || k >= n)
+        return;
+    for (int c = 0; c < NCHAIN_COLS; c++)
+        memmove(&chain_cols[c][k], &chain_cols[c][k + 1], (size_t)(n - k - 1));
+    chain_clear_entry(n - 1);
+    song.chain_n = (uint8_t)--n;
+    if (live.chain_pos > k)
+        live.chain_pos--; /* the same entry plays on */
+    else if (live.chain_pos == k)
+        live.chain_pos = k - 1, live.chain_left = 1; /* the one that followed it, at the next bar line */
+    if (chain_next > k)
+        chain_next--; /* the entry asked for, where it is now */
+    else if (chain_next == k && k >= n)
+        chain_next = -1; /* it was the last: from the top */
+    if (!n)
+        song.chain_on = 0, live.chain_pos = -1, chain_next = -1;
+}
+
 static void cr_finish(void)
 {
     if (!cr_n)
         return;
+    for (int k = cr_n; k < NCHAIN; k++) /* (what an earlier CHAIN REC left past the entries) */
+        cr_slot[k] = cr_bars[k] = cr_sc[k] = 0;
     memcpy(song.chain_slot, cr_slot, sizeof cr_slot);
     memcpy(song.chain_bars, cr_bars, sizeof cr_bars);
     memcpy(song.chain_scene, cr_sc, sizeof cr_sc);
@@ -2024,6 +2062,20 @@ static int jr_rand(int n)
     return n > 0 ? (int)((jr_seed >> 8) % (unsigned)n) : 0;
 }
 
+/* the next bar line moves the chain to an entry whose slot is saved (as chain_bar does it) */
+static int chain_switches(void)
+{
+    int n = clampi(song.chain_n, 0, NCHAIN);
+    if (!n)
+        return 0;
+    int pos = live.chain_pos;
+    if (chain_next < 0 && pos >= 0 && pos < n && live.chain_left > 1)
+        return 0;
+    int k = chain_next >= 0 ? chain_next : pos < 0 || pos >= n ? 0 : (pos + 1) % n;
+    int sl = song.chain_slot[k];
+    return sl < NSLOT && *song_slot_used(&song, sl);
+}
+
 int engine_change_in(void)
 {
     if (!live.playing)
@@ -2032,8 +2084,7 @@ int engine_change_in(void)
     int to_bar = 16 - (s & 15);
     if (live.anchor_due || (live.journey && live.jr_due))
         best = to_bar;
-    else if (!live.journey && song.chain_on && song.chain_n > 0 &&
-             (chain_next >= 0 || (live.chain_left == 1 && song.chain_n > 1)))
+    else if (!live.journey && song.chain_on && chain_switches())
         best = to_bar;
     if (live.queued_song || (live.queued_slot >= 0 && !song.chain_on && !live.journey)) {
         int sw = switch_steps(song.switch_div), t = sw - s % sw;
@@ -2346,10 +2397,15 @@ static void rep_step(int s)
 static void fire_step(void)
 {
     int s = next_step++;
+    /* a step played again after the position went back (engine_set_position): its bar line's work (the switches,
+     * the chain's and the journey's bar counts, the bounce) was done the first time */
+    int again = s <= fired_hi;
+    if (!again)
+        fired_hi = s;
     live.step = s;
     chop_bar0 = (double)in_w - ((s % 16 + 16) % 16 + 16) * (double)sps; /* the bar before this one, in the ring */
     step_wpos = wpos;
-    if (s % switch_steps(song.switch_div) == 0) {
+    if (!again && s % switch_steps(song.switch_div) == 0) {
         if (live.queued_song) {
             song_switch_in(live.queued_song);
             live.queued_song = NULL;
@@ -2360,25 +2416,28 @@ static void fire_step(void)
             live.queued_slot = -1;
         }
     }
-    glide_step();
+    if (!again)
+        glide_step();
     if ((s & 3) == 0)
         mutes_due(); /* the PERFORM page's mutes on the beat */
-    if (live.anchor_due && (s & 15) == 0)
-        anchor_bar();
-    if (cr_state == CR_ARMED && (s & 15) == 0) { /* CHAIN REC from this bar line, with the slot playing */
-        cr_state = CR_REC;
-        cr_open(s, live.cur_slot >= 0 ? live.cur_slot : 0, cr_scene);
-    }
-    if (live.journey && (s & 15) == 0)
-        journey_bar(s); /* (the chain waits while it plays) */
-    else if (song.chain_on && (s & 15) == 0) {
-        chain_bar();
-        chain_end_bar(s);
+    if (!again && (s & 15) == 0) {
+        if (live.anchor_due)
+            anchor_bar();
+        if (cr_state == CR_ARMED) { /* CHAIN REC from this bar line, with the slot playing */
+            cr_state = CR_REC;
+            cr_open(s, live.cur_slot >= 0 ? live.cur_slot : 0, cr_scene);
+        }
+        if (live.journey)
+            journey_bar(s); /* (the chain waits while it plays) */
+        else if (song.chain_on) {
+            chain_bar();
+            chain_end_bar(s);
+        }
+        if (bnc_state == BNC_ARMED || bnc_state == BNC_REC)
+            bounce_bar();
     }
     if (s % 32 == 0)
         bass.riff_pos = 0;
-    if ((s & 15) == 0 && (bnc_state == BNC_ARMED || bnc_state == BNC_REC))
-        bounce_bar();
     int mode = live.fill_to > 0 && s >= live.fill_from && s < live.fill_to       ? STEP_FILL
                : live.remix_to > 0 && s >= live.remix_from && s < live.remix_to ? STEP_REMIX
                                                                                  : STEP_PLAIN;
@@ -2616,8 +2675,10 @@ void engine_set_playing(int on)
     if (on && !live.playing) {
         step_phase = 0.0;
         next_step = 0;
+        fired_hi = -1;
         bass.riff_pos = 0;
         live.chain_pos = -1; /* the chain from the top (or the entry asked for) */
+        glide_len = 0;       /* (a glide cut off by the stop doesn't drag the tempo set since) */
         for (int v = 0; v < NBRK; v++)
             brk[v].walk = 0;
     }
@@ -2769,13 +2830,20 @@ static volatile uint32_t noteq[NOTEQ];
 static volatile unsigned noteq_w, noteq_r;
 static int bass_key = -1; /* the key the bass is holding, or -1 */
 
+/* the writers (the MIDI reader, the PADS pop-up on the main thread) take turns; the audio thread reads */
+static volatile char noteq_busy;
 void engine_note(int ch, int note, int vel)
 {
-    if (ch < 0 || ch >= NV || noteq_w - noteq_r >= NOTEQ)
+    if (ch < 0 || ch >= NV)
         return;
-    noteq[noteq_w % NOTEQ] = (uint32_t)ch << 16 | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127);
-    __sync_synchronize();
-    noteq_w++;
+    while (__atomic_test_and_set(&noteq_busy, __ATOMIC_ACQUIRE))
+        ;
+    if (noteq_w - noteq_r < NOTEQ) {
+        noteq[noteq_w % NOTEQ] = (uint32_t)ch << 16 | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127);
+        __sync_synchronize();
+        noteq_w++;
+    }
+    __atomic_clear(&noteq_busy, __ATOMIC_RELEASE);
 }
 
 static void notes_play(void)
@@ -2823,11 +2891,18 @@ void engine_set_position(double steps)
     double was = engine_position();
     if (steps < 0.0)
         steps = 0.0;
-    int s = (int)steps;
-    double frac = steps - s;
-    live.step = s;
+    int s = (int)steps, due = next_step;
+    if (live.playing && s >= due && s - due < 16) {
+        /* forward onto a step not played yet (a sync start's first, a follower catching up over a bar line): play
+         * it now, so its bar line's switches, chain, journey and bounce aren't lost (the ones jumped over are) */
+        next_step = s;
+        fire_step();
+    }
+    if (s + 2 < due) /* a relocation (song position), not a follower's nudge: from there afresh */
+        fired_hi = s - 1;
+    live.step = s; /* (a nudge back over a step played: fire_step plays it again, but not its bar line's work) */
     next_step = s + 1;
-    step_phase = sps * (1.0 - frac);
+    step_phase = sps * (1.0 - (steps - s));
     if (step_phase < 1.0)
         step_phase = 1.0;
     aclock_shift(engine_position() - was);
@@ -3643,6 +3718,8 @@ void slot_clear(int i)
         live.cur_slot = -1;
     if (live.queued_slot == i)
         live.queued_slot = -1;
+    if (live.jr_target == i) /* (BLEND would go on toward what it held) */
+        live.jr_target = -1;
 }
 
 /* Banks and bass samples are saved by name, so adding files to breaks/
@@ -3988,6 +4065,13 @@ static void song_switch_in(const Song *in)
         if (!song.scene_used[k])
             scene_default(k);
     live.cur_slot = live.queued_slot = -1;
+    /* what was the old song's: a glide toward its tempo, the journey's next (made from its slots), the anchor
+     * (its pattern), CHAIN REC (its slot numbers); the journey goes on from the new song's slots */
+    glide_len = 0;
+    cr_state = CR_OFF;
+    live.anchor = live.away = live.anchor_due = 0;
+    jr_ready = 0, jr_chain = -1;
+    live.jr_due = live.jr_left = 0, live.jr_target = live.jr_fill = -1;
     live.songs_loaded++;
     live.pat_gen++;
 }

@@ -144,6 +144,8 @@ void ui_set_bass_row(int p)
     riff_k = 0;
 }
 
+int bass_on_riff(void) { return bass_p == RIFF_STOP; }
+
 void bass_action(int b, int repeats)
 {
     int half = (NBASS_P + 1) / 2;
