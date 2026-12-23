@@ -526,7 +526,7 @@ static void *stress_reader(void *ud)
         for (int v = 0; v < RT_NSRC; v++)
             if (r.l[v].out != a || (v < RT_NREC && r.l[v].in != (a == UAR_OUT_PAIR + 1 ? UAR_IN_PAIR + 1 : UAR_IN_PAIR + 3)))
                 stress_torn++;
-        stress_reads++;
+        __atomic_add_fetch(&stress_reads, 1, __ATOMIC_RELAXED);
     }
     return NULL;
 }
@@ -708,9 +708,14 @@ static void test_routing(void)
     uar_box_publish(&stress_box, &s34);
     pthread_t th;
     pthread_create(&th, NULL, stress_reader, NULL);
+    /* 20000 or more, until the reader has taken 100 beside them (it may start late on a busy machine); 10 s at most */
     int pubs = 0;
-    for (; pubs < 20000; pubs++)
-        uar_box_publish(&stress_box, pubs & 1 ? &s34 : &s78);
+    time_t give_up = time(NULL) + 10;
+    while (pubs < 20000 || (__atomic_load_n(&stress_reads, __ATOMIC_RELAXED) < 100 && time(NULL) < give_up)) {
+        uar_box_publish(&stress_box, &s78);
+        uar_box_publish(&stress_box, &s34);
+        pubs += 2;
+    }
     __atomic_store_n(&stress_stop, 1, __ATOMIC_RELAXED);
     pthread_join(th, NULL);
     UarFollow fol;
@@ -726,7 +731,7 @@ static void test_routing(void)
     }
     int dip = lo == 0.f && g1 == 1.f && fol.cur.l[0].out == UAR_OUT_PAIR + 3;
     printf("route hand-over: %d published, %ld read, %ld torn, a change dips %d (want 1: %d)\n", pubs, stress_reads,
-           stress_torn, dip, stress_torn == 0 && stress_reads > 0 && dip);
+           stress_torn, dip, stress_torn == 0 && stress_reads >= 100 && dip);
     { /* the page as main_trimui.c's pop_draw draws it: STEMS, break 2's sampler on 5-6 */
         static uint32_t pfb[SCREEN_W * SCREEN_H];
         const UapDraw d = {page_fill, page_text, gfx_text_w("M", FONT_SMALL), gfx_font_h(FONT_SMALL), 0, 0x15171e,
