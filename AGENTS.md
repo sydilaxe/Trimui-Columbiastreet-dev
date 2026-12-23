@@ -194,7 +194,8 @@ table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).
 
 The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through
-Mbed TLS, fetched at a pinned release like the samples): each build fetches its own
+Mbed TLS, fetched at a pinned release like the samples; the CA certificates `dist/ColumbiaStreet/cacert.pem`
+compiled in as `build/cacert.h` by `tools/mkcacert.py`, and HTTPS refuses to connect without them): each build fetches its own
 `.muxapp` (`ColumbiaStreet-mustardos-brick.muxapp` or `-brickpro.muxapp`). Only MustardOS is
 built for: no TrimUI OS or Knulli packages. Releases take their version from the tag (CI
 builds with `make VERSION=<tag without v>`, compiled in as `CS_VERSION`); `CS_VERSION` in

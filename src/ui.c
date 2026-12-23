@@ -866,6 +866,7 @@ void ui_button(int b, int down)
     undo_end(0);
     update_fx();
     ui_unlock();
+    song_io_run(); /* a song file to read or write: now, with the sound unlocked */
 }
 
 

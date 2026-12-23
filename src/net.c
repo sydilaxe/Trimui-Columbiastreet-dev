@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "cacert.h" /* cacert_pem: built from dist/ColumbiaStreet/cacert.pem (tools/mkcacert.py) */
 #include "engine.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
@@ -38,15 +39,26 @@ static pthread_once_t g_psa_once = PTHREAD_ONCE_INIT;
 
 static void psa_init_once(void) { psa_crypto_init(); }
 
-int net_init(const char *ca_bundle_path)
+int net_init(void)
 {
     pthread_once(&g_psa_once, psa_init_once);
+    if (g_ca_loaded)
+        return 0;
     mbedtls_x509_crt_init(&g_ca);
-    int rc = mbedtls_x509_crt_parse_file(&g_ca, ca_bundle_path);
+    /* (a positive answer: some of the bundle's certificates didn't parse, the rest did) */
+    int rc = mbedtls_x509_crt_parse(&g_ca, cacert_pem, sizeof cacert_pem);
     g_ca_loaded = rc >= 0 && g_ca.version != 0;
     if (!g_ca_loaded)
-        fprintf(stderr, "net: could not load the CA bundle %s (HTTPS is off without it)\n", ca_bundle_path);
+        fprintf(stderr, "net: the CA certificates wouldn't load (-0x%04x): no HTTPS\n", rc < 0 ? -rc : rc);
     return g_ca_loaded ? 0 : -1;
+}
+
+int net_ca_count(void)
+{
+    int n = 0;
+    for (const mbedtls_x509_crt *c = g_ca_loaded ? &g_ca : NULL; c && c->version; c = c->next)
+        n++;
+    return n;
 }
 
 /* Handhelds often boot with a wrong clock, so certificate dates are ignored. */
@@ -92,7 +104,7 @@ static int tls_start(HttpConn *c, const char *host, char *err, size_t errlen)
 {
     /* what comes down is run: never from a server that can't be checked */
     if (!g_ca_loaded) {
-        snprintf(err, errlen, "TLS: no CA certificates (cacert.pem)");
+        snprintf(err, errlen, "TLS: no CA certificates to check the server with");
         return -1;
     }
     pthread_once(&g_psa_once, psa_init_once);

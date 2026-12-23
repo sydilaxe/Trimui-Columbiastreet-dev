@@ -21,6 +21,7 @@ Their source code is in kmod/ at:
 Also in the program or this folder:
   Mbed TLS        Apache-2.0 or GPL-2.0-or-later (LICENSE-mbedtls.txt)
   Noto Sans Mono  the font's letters, SIL OFL 1.1
-  cacert.pem      Mozilla's CA certificates, MPL 2.0
+  CA certificates Mozilla's (curl's cacert.pem), compiled into the program, MPL 2.0;
+                  the file is in dist/ColumbiaStreet/ at the source link above
 
 The samples are not covered by these licences.

@@ -18,8 +18,10 @@ typedef struct {
     long content_length;  /* -1 if the server didn't say */
 } HttpConn;
 
-/* Load the CA certificates (a PEM bundle). Without them every https:// open fails. */
-int net_init(const char *ca_bundle_path);
+/* Load the CA certificates compiled into the app (build/cacert.h); 0 if they loaded. Without them HTTPS refuses to
+ * connect: it is never unverified. */
+int net_init(void);
+int net_ca_count(void); /* how many certificates loaded */
 
 /* Open url, following up to 5 redirects (never from https to http). 0 on a 2xx answer, -1 with err filled. */
 int http_open(HttpConn *c, const char *url, char *err, size_t errlen);

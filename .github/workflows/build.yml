@@ -54,8 +54,8 @@ jobs:
             unzip -l $z | grep -q "Columbia Street/wake_screen.sh$"
             unzip -l $z | grep -q "Columbia Street/glyph/columbiastreet.svg$"
             unzip -l $z | grep -q "Columbia Street/breaks/DIRT/AMEN_153bpm.wav"
-            # the self-updater needs these: the CA bundle for HTTPS, and VERSION and DEVICE for install.sh
-            unzip -l $z | grep -q "Columbia Street/cacert.pem"
+            # the self-updater needs VERSION and DEVICE for install.sh (its CA certificates are compiled in)
+            ! unzip -l $z | grep -q "Columbia Street/cacert.pem"
             test "$(unzip -p $z "Columbia Street/VERSION")" = "$v"
             test "$(unzip -p $z "Columbia Street/DEVICE")" = $d
             unzip -p $z "Columbia Street/columbia" | cmp -s - build/$d/columbia
@@ -170,6 +170,7 @@ jobs:
           grep -q "^leds cues: .*(want 1: 1)" $r
           grep -q "^leds frame countdown: .*(want 1: 1)" $r
           grep -q "^review fixes: .*(want 1: 1)" $r
+          grep -q "^song files unlocked: .*(want 1: 1)" $r
           grep -q "^clock out: 2 PPQN at 120 BPM on the right -> 16 pulses in 4 s, mean gap 250.00 ms, width 5.00 ms, other values 0" $r
           grep -q "^clock out: 24 PPQN at 120 BPM on the right -> 192 pulses in 4 s, mean gap 20.83 ms, width 5.00 ms, other values 0" $r
           grep -q "^clock out: 2 PPQN at 120 BPM on the left -> 16 pulses .* other values 0" $r

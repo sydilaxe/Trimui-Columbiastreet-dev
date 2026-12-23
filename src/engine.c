@@ -3798,10 +3798,12 @@ static void song_fail(const char *what, const char *path, int err)
 
 static int song_read(const char *path, Song *s);
 
+static int song_read_file(const char *path, Song *s, Names *nm);
 int song_file_set(const char *path, char *out, int n)
 {
     static Song s;
-    if (!song_read(path, &s))
+    static Names nm[1 + NSLOT];
+    if (!song_read_file(path, &s, nm))
         return 0;
     snprintf(out, n, "%s", s.break_set);
     return 1;
@@ -3822,7 +3824,25 @@ int song_folder_ready(const char *dir)
     return 0;
 }
 
-static int song_write(const char *path, const Song *src)
+/* a song as it goes into its file: the song, then the names of A..H's banks straight after it, where older versions
+ * look for them, then those of I and J. Made with the sound locked (the banks' names, the set), written without */
+static Song pack;
+static Names pack_nm[1 + NSLOT];
+
+static void song_pack(const Song *src)
+{
+    pack = *src;
+    names_of(&pack.pat, &pack_nm[0]);
+    for (int i = 0; i < NSLOT; i++)
+        names_of(song_slot(&pack, i), &pack_nm[1 + i]);
+    pack.magic = SONG_MAGIC;
+    pack.size = sizeof pack;
+    /* the set of breaks in now, which the song's bank names belong to */
+    snprintf(pack.break_set, sizeof pack.break_set, "%s",
+             breaks_set_current() >= 0 ? breaks_set_name(breaks_set_current()) : "");
+}
+
+static int song_pack_write(const char *path)
 {
     char tmp[512];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -3831,20 +3851,7 @@ static int song_write(const char *path, const Song *src)
         song_fail("save", path, errno);
         return 0;
     }
-    static Song out;
-    out = *src;
-    /* the names of A..H straight after the song, where older versions look
-     * for them, then those of I and J */
-    Names nm[1 + NSLOT];
-    names_of(&out.pat, &nm[0]);
-    for (int i = 0; i < NSLOT; i++)
-        names_of(song_slot(&out, i), &nm[1 + i]);
-    out.magic = SONG_MAGIC;
-    out.size = sizeof out;
-    /* the set of breaks in now, which the song's bank names belong to */
-    snprintf(out.break_set, sizeof out.break_set, "%s",
-             breaks_set_current() >= 0 ? breaks_set_name(breaks_set_current()) : "");
-    int ok = fwrite(&out, sizeof out, 1, f) == 1 && fwrite(nm, sizeof nm, 1, f) == 1, err = ok ? 0 : errno;
+    int ok = fwrite(&pack, sizeof pack, 1, f) == 1 && fwrite(pack_nm, sizeof pack_nm, 1, f) == 1, err = ok ? 0 : errno;
     if (fclose(f) != 0 && ok)
         ok = 0, err = errno;
     if (ok && rename(tmp, path) != 0)
@@ -3855,6 +3862,20 @@ static int song_write(const char *path, const Song *src)
     }
     return ok;
 }
+
+static int song_write(const char *path, const Song *src)
+{
+    song_pack(src);
+    return song_pack_write(path);
+}
+
+void song_save_prepare(float bpm)
+{
+    song_pack(&song);
+    pack.bpm = bpm;
+}
+
+int song_save_write(const char *path) { return song_pack_write(path); }
 
 int song_save(const char *path)
 {
@@ -3919,17 +3940,18 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 }
 
 /* a song file into s, checked and in range; 0 if it isn't one */
-static int song_read(const char *path, Song *s)
+/* the song at path into s, its banks' names into nm[1 + NSLOT] (to find in the banks loaded: song_resolve); the
+ * file alone, so nothing here needs the sound locked */
+static int song_read_file(const char *path, Song *s, Names *nm)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         song_fail("load", path, errno);
         return 0;
     }
-    Names nm[1 + NSLOT];
     uint32_t hdr[2] = {0, 0};
     memset(s, 0, sizeof *s);
-    memset(nm, 0, sizeof nm);
+    memset(nm, 0, sizeof(Names) * (1 + NSLOT));
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
     if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4)) {
         /* up to v0.9.0: read as it was saved, then each pattern widened */
@@ -3971,9 +3993,6 @@ static int song_read(const char *path, Song *s)
     s->break_set[sizeof s->break_set - 1] = 0;
     if (!(s->bpm >= 40.f && s->bpm <= 250.f))
         s->bpm = 170.f;
-    resolve(&s->pat, &nm[0]);
-    for (int i = 0; i < NSLOT; i++)
-        resolve(song_slot(s, i), &nm[1 + i]);
     for (int v = 0; v < NV; v++) {
         s->vol[v] = clampi(s->vol[v], 0, 100);
         s->pan[v] = clampi(s->pan[v], -100, 100);
@@ -4059,6 +4078,23 @@ static int song_read(const char *path, Song *s)
     return 1;
 }
 
+/* its banks found by name in the ones loaded (needs the sound locked while a set or a recording can swap in) */
+static void song_resolve(Song *s, const Names *nm)
+{
+    resolve(&s->pat, &nm[0]);
+    for (int i = 0; i < NSLOT; i++)
+        resolve(song_slot(s, i), &nm[1 + i]);
+}
+
+static int song_read(const char *path, Song *s)
+{
+    Names nm[1 + NSLOT];
+    if (!song_read_file(path, s, nm))
+        return 0;
+    song_resolve(s, nm);
+    return 1;
+}
+
 int song_load(const char *path)
 {
     static Song s;
@@ -4109,18 +4145,39 @@ int song_file_save(const char *path, float bpm)
     return song_write(path, &s);
 }
 
-int song_file_load(const char *path)
+/* a song read (song_file_read), waiting to be taken in (song_file_take): the one queued stays put while the next is
+ * read */
+static Song incoming[2];
+static Names incoming_nm[1 + NSLOT];
+static int incoming_k, incoming_ok;
+
+int song_file_read(const char *path)
 {
-    static Song incoming[2]; /* the one queued stays put while the next is read */
-    static int k;
-    Song *s = &incoming[k];
-    if (!song_read(path, s))
-        return 0;
-    k ^= 1;
+    incoming_ok = song_read_file(path, &incoming[incoming_k], incoming_nm);
+    return incoming_ok;
+}
+
+const char *song_file_read_set(void) { return incoming_ok ? incoming[incoming_k].break_set : ""; }
+
+void song_file_take(void)
+{
+    if (!incoming_ok)
+        return;
+    incoming_ok = 0;
+    Song *s = &incoming[incoming_k];
+    song_resolve(s, incoming_nm);
+    incoming_k ^= 1;
     if (live.playing)
         live.queued_song = s;
     else
         song_switch_in(s);
+}
+
+int song_file_load(const char *path)
+{
+    if (!song_file_read(path))
+        return 0;
+    song_file_take();
     return 1;
 }
 
