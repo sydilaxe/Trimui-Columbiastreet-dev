@@ -32,6 +32,7 @@
 #include "midi.h"
 #include "perflog.h"
 #include "net.h"
+#include "shown.h"
 #include "sync.h"
 #include "ui.h"
 #include "update.h"
@@ -988,6 +989,7 @@ static void make_texture(void)
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
 }
 
+static int tex_whole = 1; /* the texture is new, or its last upload failed: all of the picture goes up */
 static void screen_rebuild(int renderer, const char *why)
 {
     if (tex)
@@ -1000,6 +1002,7 @@ static void screen_rebuild(int renderer, const char *why)
         make_renderer();
     }
     make_texture();
+    tex_whole = 1;
     last_rebuild = SDL_GetTicks();
     fprintf(stderr, "screen: %s made again (%s)%s%s\n", renderer ? "renderer and picture" : "picture", why,
             tex ? "" : ": failed, ", tex ? "" : SDL_GetError());
@@ -1047,21 +1050,31 @@ static void present(void)
         screen_rebuild(screen_reset == 2, "SDL reset it");
         screen_reset = 0;
     }
-    int bad = !tex || SDL_UpdateTexture(tex, NULL, fb, SCREEN_W * 4) < 0;
-    if (ren) {
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        bad |= !tex || SDL_RenderCopyEx(ren, tex, NULL, &dst, rot, NULL, SDL_FLIP_NONE) < 0;
-        SDL_RenderPresent(ren);
-    }
-    else
-        bad = 1;
-    if (bad) {
-        if (draw_fails++ < 5)
-            fprintf(stderr, "screen: drawing failed: %s\n", SDL_GetError());
-        /* at most once a second: the texture first, then everything */
-        if (SDL_GetTicks() - last_rebuild > 1000)
-            screen_rebuild(draw_fails > 2 || !ren, "drawing failed");
+    /* sent only if it changed, except through the screen wake and its rebuild, and every 2 s in case the display lost it */
+    static uint32_t shown[SCREEN_W * SCREEN_H];
+    static Uint32 shown_at;
+    Uint32 now = SDL_GetTicks();
+    int y0, y1, whole = tex_whole || frames < SCREEN_WAKE_FRAME + SCREEN_REBUILD_AFTER + 10 || now - shown_at > 2000;
+    if (shown_rows(shown, fb, SCREEN_W, SCREEN_H, whole, &y0, &y1)) {
+        shown_at = now;
+        SDL_Rect rows = {0, y0, SCREEN_W, y1 - y0 + 1};
+        int bad = !tex || SDL_UpdateTexture(tex, &rows, fb + y0 * SCREEN_W, SCREEN_W * 4) < 0;
+        if (ren) {
+            SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+            SDL_RenderClear(ren);
+            bad |= !tex || SDL_RenderCopyEx(ren, tex, NULL, &dst, rot, NULL, SDL_FLIP_NONE) < 0;
+            SDL_RenderPresent(ren);
+        }
+        else
+            bad = 1;
+        if (bad) {
+            if (draw_fails++ < 5)
+                fprintf(stderr, "screen: drawing failed: %s\n", SDL_GetError());
+            /* at most once a second: the texture first, then everything */
+            if (SDL_GetTicks() - last_rebuild > 1000)
+                screen_rebuild(draw_fails > 2 || !ren, "drawing failed");
+        }
+        tex_whole = bad;
     }
     if (++frames == SCREEN_WAKE_FRAME)
         screen_wake();
