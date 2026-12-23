@@ -4248,7 +4248,7 @@ int main(int argc, char **argv)
         p->cell[1][ROW_HIT].on = 0; /* (its steps quiet) let go: no more repeats */
         int t2 = live.trig_count[1];
         BARS(1);
-        int stopped = live.trig_count[1] == t2;
+        int stopped = (int)live.trig_count[1] == t2;
         p->cell[1][ROW_HIT].on = 1;
         ui_draw(fb);
         snprintf(cpth, sizeof cpth, "%s/pads_repeat.ppm", out);
@@ -4262,6 +4262,136 @@ int main(int argc, char **argv)
                "in the pop-up roll %d, cond %d; pad repeat %d hits, %d steps recorded %d rolled, stops %d (want 1: %d)\n",
                c12, c22, c34, first, notfirst, fill, in_fill, after, ons, ons_off, alt, ui_roll, ui_cond, reps, set, rolled, stopped,
                conds && rolls && alt && ui_roll && ui_cond && reps >= 16 && reps <= 18 && set >= 14 && rolled == set && stopped);
+    }
+    /* ---- CHAIN REC (the slots and scenes played become the chain), choke groups, a step's locks copied and pasted */
+    {
+        song_default();
+        undo_forget();
+        engine_set_playing(0);
+        static int16_t qb[2 * 64];
+        song.switch_div = SW_BAR;
+        slot_save(0), slot_save(1);
+        slot_load(0);
+        memset(song.scene_mute[0], 0, NV);
+        song.scene_mute[0][0] = 1; /* M1 mutes BRK1 */
+        memset(song.scene_solo[0], 0, NV);
+        song.scene_used[0] = 1;
+        ui_set_page(PAGE_SONG);
+        for (int b = 0; b < BTN_COUNT; b++)
+            ui_button(b, 0);
+        ui_set_song_row(NSLOT);
+        TAP(BTN_X); /* CHAIN REC armed */
+        int armed = engine_chain_rec_state(NULL) == 1;
+        engine_set_playing(1);
+        live.step = -1;
+#define TO(st)                                                                                                         \
+    while (live.step < (st))                                                                                           \
+    engine_render(qb, 64)
+        TO(1);
+        int recording = engine_chain_rec_state(NULL) == 2;
+        TO(20);
+        slot_load(1); /* B from bar 2 */
+        TO(81);
+        TAP(BTN_F1); /* M1 on from bar 5 */
+        TO(99);
+        undo_forget();
+        TAP(BTN_X); /* ended at bar 7 */
+        int got = song.chain_on && song.chain_n == 3 && song.chain_slot[0] == 0 && song.chain_bars[0] == 2 &&
+                  song.chain_slot[1] == 1 && song.chain_bars[1] == 3 && song.chain_scene[1] == 0 &&
+                  song.chain_slot[2] == 1 && song.chain_bars[2] == 2 && song.chain_scene[2] == 1;
+        ui_draw(fb);
+        char qp[600];
+        snprintf(qp, sizeof qp, "%s/chain_rec.ppm", out);
+        write_ppm(qp, fb);
+        /* played back from the top: A, then B, then B with M1 on */
+        engine_set_playing(0), engine_set_playing(1);
+        live.step = -1;
+        TO(1);
+        int e1 = live.cur_slot == 0 && !song.pat.mute[0];
+        TO(33);
+        int e2 = live.cur_slot == 1 && !song.pat.mute[0];
+        TO(81);
+        int e3 = live.cur_slot == 1 && song.pat.mute[0];
+        ui_tick(1);
+        int shown = ui_scene_on() == 0;
+        engine_set_playing(0);
+        WITH(BTN_R2, BTN_SELECT); /* one undo: the chain as it was */
+        int undone = song.chain_n == 0;
+        WITH(BTN_R2, BTN_START);
+        int redone = song.chain_n == 3;
+#undef TO
+        /* choke: BRK1 runs its break (GRID, a hit on step 0), BRK2 hits on step 4; in one group BRK1 stops there */
+        float lvl[2];
+        for (int ck = 0; ck < 2; ck++) {
+            song_default();
+            Pattern *p = &song.pat;
+            for (int v = 0; v < NBRK; v++) {
+                pattern_set_step(p, v, 1);
+                p->cell[v][ROW_HIT].steps = 16;
+                p->step_mask[v][ROW_HIT] = 0;
+                p->cell[v][ROW_ROLL].on = p->cell[v][ROW_ALT].on = 0;
+                cell_step_sync(p, v, ROW_HIT);
+            }
+            p->param[0][B_MODE] = MODE_GRID, p->param[0][B_SLICE] = 0;
+            p->step_mask[0][ROW_HIT] = 1u, p->step_mask[1][ROW_HIT] = 1u << 4;
+            cell_step_sync(p, 0, ROW_HIT), cell_step_sync(p, 1, ROW_HIT);
+            song.choke[0] = song.choke[1] = (uint8_t)ck;
+            for (int v = 1; v < NV; v++) /* only BRK1 heard (BRK2 still hits: muted, it plays on unheard) */
+                p->mute[v] = 1;
+            engine_set_playing(0), engine_set_playing(1);
+            live.step = -1;
+            while (live.step < 6)
+                engine_render(qb, 64);
+            float e = 0.f;
+            for (int k = 0; k < 8; k++) {
+                engine_render(qb, 64);
+                for (int f = 0; f < 128; f++)
+                    e += fabsf(qb[f] / 32768.f);
+            }
+            lvl[ck] = e;
+            engine_set_playing(0);
+        }
+        int choked = lvl[0] > 0.1f && lvl[1] < lvl[0] * 0.05f;
+        /* the pop-up: step 0's locks (slice 3, x4) copied with R2 + A, pasted on step 2 (R2 + X), then on every
+         * step set (R2 + Y) */
+        song_default();
+        undo_forget();
+        ui_set_page(PAGE_PATTERN);
+        Pattern *p = &song.pat;
+        pattern_set_step(p, 0, 1);
+        p->cell[0][ROW_HIT].steps = 16;
+        p->step_mask[0][ROW_HIT] = 1u | 1u << 8 | 1u << 12;
+        cell_step_sync(p, 0, ROW_HIT);
+        p->lock[0][0].slice = 4, p->lock[0][0].roll = LOCK_OFF + 3;
+        while (pattern_channel() != 0)
+            TAP(BTN_DOWN);
+        WITH(BTN_B, BTN_START);
+        TAP(BTN_DOWN);
+        WITH(BTN_R2, BTN_A);
+        TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        WITH(BTN_R2, BTN_X);
+        int b2 = cell_step_bit(p, 0, ROW_HIT, 2);
+        int pasted = (p->step_mask[0][ROW_HIT] >> b2 & 1u) && p->lock[0][b2].slice == 4 &&
+                     p->lock[0][b2].roll == LOCK_OFF + 3;
+        ui_button(BTN_R2, 1);
+        ui_draw(fb);
+        snprintf(qp, sizeof qp, "%s/lock_paste.ppm", out);
+        write_ppm(qp, fb);
+        TAP(BTN_Y);
+        ui_button(BTN_R2, 0);
+        int all = 1;
+        for (int k = 0; k < 16; k++)
+            if (cell_hit(p, 0, ROW_HIT, k))
+                all &= p->lock[0][cell_step_bit(p, 0, ROW_HIT, k)].slice == 4;
+        WITH(BTN_R2, BTN_SELECT);
+        int pundo = p->lock[0][cell_step_bit(p, 0, ROW_HIT, 8)].slice == 0;
+        TAP(BTN_B);
+        printf("chain rec: armed %d, recording %d, the chain %d, played back %d %d %d, scene shown %d, "
+               "undone %d, redone %d; choke %d (%.1f to %.2f); locks pasted %d, on all %d, undone %d (want 1: %d)\n",
+               armed, recording, got, e1, e2, e3, shown, undone, redone, choked, lvl[0], lvl[1], pasted,
+               all, pundo,
+               armed && recording && got && e1 && e2 && e3 && shown && undone && redone && choked && pasted && all &&
+                   pundo);
     }
 #undef TAP
 #undef WITH

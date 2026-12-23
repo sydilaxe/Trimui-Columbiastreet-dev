@@ -821,6 +821,13 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
     const Bank *b = chan_bank(v);
     if (!b || b->nslices < 1)
         return;
+    if (song.choke[v]) /* its choke group: the others' hits let go (and their rolls stop) */
+        for (int w = 0; w < NBRK; w++)
+            if (w != v && song.choke[w] == song.choke[v]) {
+                head_release(&brk[w].h[0]);
+                head_release(&brk[w].h[1]);
+                brk[w].rat_left = 0;
+            }
     slice = ((slice % b->nslices) + b->nslices) % b->nslices;
     note_out(v, slice, vel, 1.0);
     const int *P = song.pat.param[v];
@@ -1701,6 +1708,96 @@ static void glide_step(void)
         song.bpm = glide_to, glide_len = 0;
 }
 
+/* CHAIN REC (engine_chain_rec): the entries so far, kept aside until it ends (then the chain, one edit to undo) */
+enum { CR_OFF, CR_ARMED, CR_REC };
+static int cr_state, cr_n, cr_from, cr_scene;
+static uint8_t cr_slot[NCHAIN], cr_bars[NCHAIN], cr_sc[NCHAIN];
+static void cr_close(int at) /* the entry open ends at step at (whole bars, 16 at most each: longer, it repeats) */
+{
+    int bars = (at - cr_from + 8) / 16;
+    if (bars < 1)
+        bars = 1;
+    int sl = cr_slot[cr_n], sc = cr_sc[cr_n];
+    while (bars > 0 && cr_n < NCHAIN) {
+        cr_slot[cr_n] = (uint8_t)sl, cr_sc[cr_n] = (uint8_t)sc;
+        cr_bars[cr_n++] = (uint8_t)(bars > 16 ? 16 : bars);
+        bars -= 16;
+    }
+}
+static void cr_finish(void);
+static void cr_open(int at, int slot, int scene)
+{
+    if (cr_n >= NCHAIN) { /* full: what it has is the chain */
+        cr_finish();
+        cr_state = CR_OFF;
+        return;
+    }
+    cr_from = at, cr_slot[cr_n] = (uint8_t)slot, cr_sc[cr_n] = (uint8_t)(scene + 1);
+}
+static void cr_finish(void)
+{
+    if (!cr_n)
+        return;
+    memcpy(song.chain_slot, cr_slot, sizeof cr_slot);
+    memcpy(song.chain_bars, cr_bars, sizeof cr_bars);
+    memcpy(song.chain_scene, cr_sc, sizeof cr_sc);
+    memset(song.chain_end, 0, sizeof song.chain_end);
+    memset(song.chain_bpm, 0, sizeof song.chain_bpm);
+    memset(song.chain_ramp, 0, sizeof song.chain_ramp);
+    song.chain_n = (uint8_t)cr_n;
+    song.chain_on = 1;
+    live.chain_pos = -1;
+    chain_next = 0; /* from the first entry at the next bar line */
+}
+void engine_chain_rec(int on, int scene)
+{
+    if (on && cr_state == CR_OFF) {
+        cr_state = CR_ARMED, cr_n = 0, cr_scene = scene;
+        song.chain_on = 0; /* (the slots played make it, not the chain) */
+        return;
+    }
+    if (!on && cr_state != CR_OFF) {
+        if (cr_state == CR_REC) {
+            int s = live.playing ? live.step + 1 : live.step;
+            cr_close(((s - cr_from) + 15) / 16 * 16 + cr_from); /* to the bar line it is in */
+            cr_finish();
+        }
+        cr_state = CR_OFF;
+    }
+}
+void engine_chain_rec_scene(int scene)
+{
+    cr_scene = scene;
+    if (cr_state != CR_REC)
+        return;
+    int at = cr_from + ((live.step - cr_from + 8) / 16) * 16; /* the nearest bar line */
+    if (at <= cr_from) {
+        cr_sc[cr_n] = (uint8_t)(scene + 1);
+        return;
+    }
+    int sl = cr_slot[cr_n];
+    cr_close(at);
+    cr_open(at, sl, scene);
+}
+int engine_chain_rec_state(int *entries)
+{
+    if (entries)
+        *entries = cr_n;
+    return cr_state;
+}
+/* a slot loaded while CHAIN REC records: one more entry from step s */
+static void cr_slot_loaded(int s, int slot)
+{
+    if (cr_state != CR_REC)
+        return;
+    if (s <= cr_from) {
+        cr_slot[cr_n] = (uint8_t)slot;
+        return;
+    }
+    cr_close(s);
+    cr_open(s, slot, cr_scene);
+}
+
 static void chain_bar(void)
 {
     int n = clampi(song.chain_n, 0, NCHAIN);
@@ -1717,6 +1814,11 @@ static void chain_bar(void)
     if (sl < NSLOT && *song_slot_used(&song, sl))
         pattern_load_now(sl); /* an empty slot: the pattern plays on */
     live.queued_slot = -1;
+    int sc = song.chain_scene[k];
+    if (sc >= 1 && sc <= NSCENE && song.scene_used[sc - 1]) { /* its mute scene on as it starts */
+        memcpy(song.pat.mute, song.scene_mute[sc - 1], NV);
+        memcpy(song.solo, song.scene_solo[sc - 1], NV);
+    }
 }
 
 /* the bounce (engine_bounce): written by the caller only while IDLE or DONE, then by the audio */
@@ -1817,10 +1919,15 @@ static void fire_step(void)
         }
         else if (live.queued_slot >= 0 && !song.chain_on) {
             pattern_load_now(live.queued_slot);
+            cr_slot_loaded(s, live.queued_slot);
             live.queued_slot = -1;
         }
     }
     glide_step();
+    if (cr_state == CR_ARMED && (s & 15) == 0) { /* CHAIN REC from this bar line, with the slot playing */
+        cr_state = CR_REC;
+        cr_open(s, live.cur_slot >= 0 ? live.cur_slot : 0, cr_scene);
+    }
     if (song.chain_on && (s & 15) == 0) {
         chain_bar();
         chain_end_bar(s);
@@ -2067,8 +2174,10 @@ void engine_set_playing(int on)
         for (int v = 0; v < NBRK; v++)
             brk[v].walk = 0;
     }
-    if (!on && live.playing)
+    if (!on && live.playing) {
         notes_release_due(engine_position(), 1); /* the notes out let go */
+        engine_chain_rec(0, -1);                  /* CHAIN REC ends with it */
+    }
     if (!on) {
         live.fill_to = 0;
         live.remix_to = 0;
@@ -3368,11 +3477,14 @@ static int song_read(const char *path, Song *s)
     s->remix_rev = (uint8_t)clampi(s->remix_rev, 0, 2);
     for (int k = 0; k < NCHAIN; k++) {
         s->chain_end[k] = (uint8_t)clampi(s->chain_end[k], 0, NCHAIN_END - 1);
+        s->chain_scene[k] = (uint8_t)clampi(s->chain_scene[k], 0, NSCENE);
         if (s->chain_bpm[k] && s->chain_bpm[k] < 40)
             s->chain_bpm[k] = 0;
         s->chain_bpm[k] = (uint8_t)clampi(s->chain_bpm[k], 0, 250);
         s->chain_ramp[k] = (uint8_t)clampi(s->chain_ramp[k], 0, NCHANGE - 1);
     }
+    for (int v = 0; v < NBRK; v++)
+        s->choke[v] = (uint8_t)clampi(s->choke[v], 0, NCHOKE - 1);
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
         for (int v = 0; v < NV; v++)

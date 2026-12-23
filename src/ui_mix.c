@@ -8,11 +8,13 @@
 
 static int mix_v, mix_r;
 /* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
- * OFF, THRU, GATED, CHOP, DUCK) and TRIM (its level in dB, with its meter); the master column has more */
-enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, MX_TRIM, NMXV };
+ * OFF, THRU, GATED, CHOP, DUCK), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit
+ * cuts the others of its group still sounding); the master column has more */
+enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, MX_TRIM, MX_CHOKE, NMXV };
+static const char *const choke_names[NCHOKE] = {"OFF", "A", "B"};
 enum { MM_LEVEL, MM_GLUE, MM_DRIVE, MM_VERB, MM_TONE, MM_SWEEP, NMXM };
 static int mix_rows(int v) { return v == NV ? NMXM : v < NBRK ? NMXV : MX_INPUT; }
-static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND", "IN", "TRIM"};
+static const char *const mxv_names[NMXV] = {"LEVEL", "PAN", "SEND", "IN", "TRIM", "CHOKE"};
 static const char *const mxm_names[NMXM] = {"LEVEL", "GLUE", "DRIVE", "VERB", "TONE", "L2"};
 
 static const char *in_mode_say(int m)
@@ -59,6 +61,16 @@ static void mix_adjust(int dir, int repeats)
     case MX_TRIM:
         if (mix_v < NBRK)
             song.in_trim[mix_v] = (int8_t)clampi(song.in_trim[mix_v] + dir * (repeats > 12 ? 3 : 1), IN_TRIM_MIN, IN_TRIM_MAX);
+        break;
+    case MX_CHOKE:
+        if (repeats || mix_v >= NBRK)
+            break;
+        song.choke[mix_v] = (uint8_t)wrap(song.choke[mix_v] + dir, NCHOKE);
+        if (song.choke[mix_v])
+            say("%s IN CHOKE GROUP %s: ITS HITS CUT THE OTHERS IN %s", voice_names[mix_v], choke_names[song.choke[mix_v]],
+                choke_names[song.choke[mix_v]]);
+        else
+            say("%s: NO CHOKE GROUP", voice_names[mix_v]);
         break;
     }
 }
@@ -124,6 +136,8 @@ void draw_mix(void)
             char val[16];
             if (v < NV && r == MX_INPUT)
                 snprintf(val, sizeof val, "%s", in_mode_name(song.in_mode[v]));
+            else if (v < NV && r == MX_CHOKE)
+                snprintf(val, sizeof val, "%s", choke_names[song.choke[v]]);
             else if (v < NV && r == MX_TRIM) {
                 snprintf(val, sizeof val, "%+d", song.in_trim[v]);
                 if (song.in_trim[v] == 0)

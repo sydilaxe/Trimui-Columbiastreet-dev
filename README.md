@@ -331,7 +331,9 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     random slice, stop; on the bass an octave, the fifth, slide or rest) or **COND**, when it plays: 1:2 and 2:2
     (every other time round the lane, the first or the second), 1:3 to 3:3, 1:4 to 4:4, in a **FILL** or not, the
     **FIRST** time round since START or not. Locking a step sets it; clearing it clears its locks. The HIT row
-    shows the layer's values (a mark on a locked step with LENGTH picked). On a step lane's cell, A opens the pop-up on
+    shows the layer's values (a mark on a locked step with LENGTH picked). On the HIT row, **R2 + A** copies the
+    step picked's locks, **R2 + X** pastes them on the step picked (setting it) and **R2 + Y** on every HIT step
+    set (holding R2 shows them in the pop-up's last line). On a step lane's cell, A opens the pop-up on
     that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
     / down, B + X / Y and a tap of B work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
     hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.
@@ -417,17 +419,25 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **IN** plays the live input through that break channel: **OFF** (the default), **THRU**, **GATED**,
     **CHOP** or **DUCK**. **TRIM** (-24 to +12 dB) sets the input's level into the channel; the bar under it
     is the level after the trim (red at full scale). See [Live input through a channel](#live-input-through-a-channel).
+  - **CHOKE** puts a break channel in choke group **A** or **B** (OFF by default): a hit on it cuts the others
+    of its group still sounding (and their rolls), as an open hat cut by a closed one, or two breaks taking
+    turns without piling up.
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), X saves the
   pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
   CHAIN, the FILL row, TEMPO and the Wi-Fi SYNC mode (one row), the GROOVE row and the last row,
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
   - **CHAIN** plays the slots as a song: each entry a slot for 1-16 bars, then the next, round
-    again. A on CHAIN turns it on or off. On an entry X / Y pick the slot, B + X / Y the bars, A
+    again. A on CHAIN turns it on or off. **X on CHAIN records it** (CHAIN REC, the field red): from the next bar
+    line, or from START when stopped, the slot playing, each slot you load and each mute scene you switch
+    (F1 / F2) become its entries, each as many bars as it played (a scene from its nearest bar line; longer than
+    16 bars, the entry repeats); X again, or stopping, ends it at the bar line and turns the chain on, replacing
+    the one before (one press of undo brings that back). On an entry X / Y pick the slot, B + X / Y the bars, A
     jumps to it at the next bar line, B + A opens the entry's pop-up: **ENDS IN** how it ends, as it plays, in
     the **FILL** (in its last bar, or two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the
     entry in yellow or green; **TEMPO** its own tempo (KEEP, the tempo playing, or 40-250 BPM; R2 + X / Y in
     10s; a green mark on the entry), and **CHANGE** how it gets there: a **JUMP** at its first bar line or a
-    **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead); R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
+    **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead), and **SCENE**, a mute
+    scene (M1 or M2) switched on as it starts, a red mark on the entry; R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
     the song.
   - **BOUNCE** (on the FILL row) writes the sound as you hear it to `bounce/BOUNCE001.wav` and on: X / Y pick
     4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,

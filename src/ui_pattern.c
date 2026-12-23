@@ -20,6 +20,8 @@ static int sp_open, sp_v, sp_row, sp_k;
 /* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */
 enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, LY_ROLL, LY_ALT, LY_COND, NLAYER };
 static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE", "ROLL", "ALT", "COND"};
+static StepLock lclip; /* a HIT step's locks copied (R2 + A), to paste (R2 + X on one step, R2 + Y on all set) */
+static int lclip_ok;
 static int sp_layer, er_merge; /* er_merge: L1 held has erased this hold (one edit to undo) */
 
 static Cell *cell_at(int v, int r) { return pattern_cell(&song.pat, v, r); }
@@ -319,6 +321,31 @@ void steppop_button(int b)
     }
     int r = sp_row - 1;
     Cell *c = cell_at(v, r);
+    if (held[BTN_R2] && r == ROW_HIT && steps && (b == BTN_A || b == BTN_X || b == BTN_Y)) {
+        /* the HIT step's locks: R2 + A copies them, R2 + X pastes them on the step picked (set), R2 + Y on every
+         * HIT step set */
+        Pattern *p = &song.pat;
+        int k = clampi(sp_k, 0, c->steps - 1);
+        if (b == BTN_A) {
+            lclip = p->lock[v][cell_step_bit(p, v, ROW_HIT, k)];
+            lclip_ok = 1;
+            say("STEP %d'S LOCKS COPIED: R2+X PASTES, R2+Y ON EVERY STEP", k + 1);
+        }
+        else if (!lclip_ok)
+            say("NOTHING COPIED: R2+A ON A STEP COPIES ITS LOCKS");
+        else if (b == BTN_X) {
+            p->lock[v][cell_step_set(p, v, ROW_HIT, k)] = lclip;
+            say("LOCKS PASTED ON STEP %d", k + 1);
+        }
+        else {
+            int n = 0;
+            for (int i = 0; i < c->steps; i++)
+                if (cell_hit(p, v, ROW_HIT, i))
+                    p->lock[v][cell_step_bit(p, v, ROW_HIT, i)] = lclip, n++;
+            say("LOCKS PASTED ON %d STEPS", n);
+        }
+        return;
+    }
     switch (b) {
     case BTN_LEFT:
     case BTN_RIGHT: sp_k = wrap(clampi(sp_k, 0, c->steps - 1) + (b == BTN_RIGHT ? 1 : -1), c->steps); break;
@@ -396,6 +423,7 @@ void draw_steppop(void)
     }
     gfx_text(x + 14, y + h - 26,
              !steps ? "A or <>: EUCLID / STEPS   B: CLOSE"
+             : sp_row == 1 + ROW_HIT && held[BTN_R2] ? "R2+  A:COPY THE LOCKS  X:PASTE  Y:PASTE ON EVERY STEP"
              : sp_row ? "<>:STEP  A:SET  R1:TAP  L1:ERASE  SEL:X/Y  B:CLOSE"
                       : "A or <>: EUCLID / STEPS  R1:TAP  L1:ERASE  B:CLOSE",
              C_DIM, FONT_SMALL);
