@@ -1,4 +1,5 @@
 #include "breaks.h"
+#include "safefile.h" /* lib/brickio: saved whole, or the old file kept */
 #include "samplefs.h" /* lib/brickio: sample names and folders, the same in every app */
 
 #include <ctype.h>
@@ -728,11 +729,11 @@ static void save_choice(void)
 {
     if (!choice_path[0] || set_cur < 0)
         return;
-    FILE *f = fopen(choice_path, "w");
-    if (f) {
+    SafeFile sf;
+    FILE *f = safe_open(&sf, choice_path);
+    if (f)
         fprintf(f, "%s\n", set_names[set_cur]);
-        fclose(f);
-    }
+    safe_close(&sf, 0);
 }
 
 int breaks_load_set(int i)
