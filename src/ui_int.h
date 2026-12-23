@@ -23,7 +23,7 @@
 #define C_PANEL2 0x20232d
 #define C_LINE 0x323644
 #define C_TEXT 0xeceef4
-#define C_DIM 0x6d7286
+#define C_DIM 0x858ba2
 #define C_ACCENT 0xff5a2a /* brick orange */
 #define C_PLAY 0x3cdc78
 #define C_MUTE 0xff3c50

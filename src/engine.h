@@ -26,7 +26,6 @@
 #define NSLOT 10 /* pattern memory A..J */
 #define NSLOT_V4 8 /* A..H, where they were saved up to v0.4; I and J come after */
 #define NSONG 16 /* song files 1..16 in songs/ */
-#define NFXSLOT 4
 #define NCHAIN 16  /* the chain: up to 16 slots played in turn, each for so many bars */
 #define RIFF_MAX 8 /* notes in the bass's own riff (USER) */
 #define RIFF_REST (-128) /* a rest in the USER riff: that hit plays no note */

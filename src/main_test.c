@@ -735,7 +735,7 @@ static void test_routing(void)
     { /* the page as main_trimui.c's pop_draw draws it: STEMS, break 2's sampler on 5-6 */
         static uint32_t pfb[SCREEN_W * SCREEN_H];
         const UapDraw d = {page_fill, page_text, gfx_text_w("M", FONT_SMALL), gfx_font_h(FONT_SMALL), 0, 0x15171e,
-                           0x323644, 0xff5a2a, 0xeceef4, 0x6d7286, 0x20232d, 0x3cdc78, 0xff3c50, NULL};
+                           0x323644, 0xff5a2a, 0xeceef4, 0x858ba2, 0x20232d, 0x3cdc78, 0xff3c50, NULL};
         route_default(&route_r);
         uar_page_apply(&route_page, RT_P_STEMS);
         route_r.l[1].in = UAR_IN_PAIR + 2;

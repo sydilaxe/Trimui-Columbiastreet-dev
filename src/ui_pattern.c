@@ -100,7 +100,6 @@ static int chan_paste(Pattern *p, int v)
     return 1;
 }
 
-int chan_clip_have(void) { return clip.have; }
 int pattern_channel(void) { return pat_v; }
 
 void chan_paste_here(int v)
