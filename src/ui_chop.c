@@ -88,6 +88,8 @@ static void sample_action(int b, int repeats)
 {
     char len[16];
     int v = chop_v, st = sampler_state(v);
+    if (held[BTN_B] && (b == BTN_X || b == BTN_Y))
+        b = BTN_B; /* B + X / Y: the source (its second setting) */
     switch (b) {
     case BTN_X:
     case BTN_Y:
@@ -104,7 +106,12 @@ static void sample_action(int b, int repeats)
         char nm[64];
         int pair = 0, np = 1;
         int have = ui_input_info && ui_input_info(v, nm, sizeof nm, &pair, &np);
-        if (rec_src[v] == SRC_IN && have && np > 1 && ui_input_next_pair) {
+        int back = held[BTN_Y], at = pair;
+        if (back) { /* B + Y: the sources the other way (an interface's pair as it is) */
+            rec_src[v] = (rec_src[v] + NSRC - 2) % NSRC;
+            pair = np;
+        }
+        if (rec_src[v] == SRC_IN && have && np > 1 && ui_input_next_pair && pair < np) {
             ui_input_next_pair(v); /* wraps to 1-2: then on to RESAMPLE */
             if (pair + 1 < np) {
                 say("REC%d SAMPLES %.16s %d-%d", v + 1, nm, 2 * pair + 3, 2 * pair + 4);
@@ -114,7 +121,7 @@ static void sample_action(int b, int repeats)
         rec_src[v] = (rec_src[v] + 1) % NSRC;
         sampler_monitor(v, rec_src[v]);
         if (rec_src[v] == SRC_IN && have && np > 1)
-            say("REC%d SAMPLES %.16s 1-2", v + 1, nm);
+            say("REC%d SAMPLES %.16s %d-%d", v + 1, nm, back ? 2 * at + 1 : 1, back ? 2 * at + 2 : 2);
         else
             say(rec_src[v] == SRC_IN     ? (have ? "SAMPLE THE INPUT" : "SAMPLE THE INPUT (NONE: PLUG IN A USB INTERFACE)")
                 : rec_src[v] == SRC_OUT  ? "RESAMPLE: THE SOUND OF THIS BRICK"
@@ -288,11 +295,6 @@ void chop_action(int b, int repeats)
         sample_action(b, repeats);
         return;
     }
-    if (chop_p == CHOP_TOP + 1 && b == BTN_A) {
-        if (!repeats)
-            name_open();
-        return;
-    }
     if (chop_p == CHOP_TOP + 1 && (b == BTN_X || b == BTN_Y)) {
         if (!repeats)
             recut_action(b);
@@ -315,11 +317,16 @@ void chop_action(int b, int repeats)
     case BTN_X: adjust_param(chop_v, chop_p, +1, repeats); break;
     case BTN_Y: adjust_param(chop_v, chop_p, -1, repeats); break;
     case BTN_A: engine_audition(chop_v); break;
-    case BTN_B:
-        song.pat.mute[chop_v] = !song.pat.mute[chop_v];
-        say("%s %s", voice_names[chop_v], song.pat.mute[chop_v] ? "MUTED" : "ON");
-        break;
     }
+}
+
+/* B + A or B + START on the CHOP stop: the name pop-up (keep the break: named, in a set) */
+int chop_pop(void)
+{
+    if (chop_p != CHOP_TOP + 1)
+        return 0;
+    name_open();
+    return 1;
 }
 
 
@@ -530,10 +537,10 @@ void draw_name(void)
 const char *chop_hint(void)
 {
     if (chop_p == CHOP_TOP)
-        return "X/Y:LENGTH  B:SOURCE  A:REC / STOP";
+        return "X/Y:LENGTH  B+X/Y:SOURCE  A:REC / STOP  B:MUTE";
     if (chop_p == CHOP_TOP + 1)
-        return "X/Y:CUT IT AGAIN, LIVE  A:NAME / MOVE  B:MUTE";
+        return held[BTN_B] ? "B+ A or START:NAME IT, MOVE IT" : "X/Y:CUT IT AGAIN, LIVE  A:PLAY  B+A:NAME / MOVE";
     if (chop_p < 0)
         return "^v:PARAMS  X/Y:PICK A SET (OR + NEW)  A:LOAD IT  B:MUTE";
-    return "<>:CHANNEL  X/Y:+/-  A:PLAY SLICE  B:MUTE";
+    return held[BTN_B] ? "B+ X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "<>:CHANNEL  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
 }

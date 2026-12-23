@@ -146,6 +146,8 @@ jobs:
           grep -q "^energy: .*(want 1: 1)" $r
           grep -q "^anchor and journey: .*(want 1: 1)" $r
           grep -q "^sample modes: .*(want 1: 1)" $r
+          # the button grammar: B tapped mutes, B + the rest, every footer fits
+          grep -q "^button grammar: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r

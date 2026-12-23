@@ -8,7 +8,8 @@
 
 static int mix_v, mix_r;
 int mix_channel(void) { return mix_v; }
-void mix_set_channel(int v) { mix_v = clampi(v, 0, NV - 1); }
+void mix_set_channel(int v) { mix_v = clampi(v, 0, NV); } /* (NV: the master) */
+void mix_set_row(int r) { mix_r = r; } /* (the tests: 0 LEVEL) */
 /* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
  * OFF, THRU, GATED, CHOP, DUCK), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit
  * cuts the others of its group still sounding); the master column has more */
@@ -32,7 +33,7 @@ static const char *in_mode_say(int m)
 
 static void mix_adjust(int dir, int repeats)
 {
-    int st = repeats > 12 ? 4 : 2;
+    int st = held[BTN_B] ? 10 : repeats > 12 ? 4 : 2; /* B + X / Y: in 10s */
     if (mix_v == NV) {
         switch (mix_r) {
         case MM_LEVEL: song.master = clampi(song.master + st * dir, 0, 100); break;
@@ -49,7 +50,7 @@ static void mix_adjust(int dir, int repeats)
     }
     switch (mix_r) {
     case MX_LEVEL: song.vol[mix_v] = clampi(song.vol[mix_v] + st * dir, 0, 100); break;
-    case MX_PAN: song.pan[mix_v] = clampi(song.pan[mix_v] + 5 * dir, -100, 100); break;
+    case MX_PAN: song.pan[mix_v] = clampi(song.pan[mix_v] + (held[BTN_B] ? 25 : 5) * dir, -100, 100); break;
     case MX_SEND: song.send[mix_v] = clampi(song.send[mix_v] + st * dir, 0, 100); break;
     case MX_INPUT:
         if (repeats || mix_v >= NBRK)
@@ -91,13 +92,11 @@ void mix_action(int b, int repeats)
         break;
     case BTN_X: mix_adjust(+1, repeats); break;
     case BTN_Y: mix_adjust(-1, repeats); break;
-    case BTN_A:
-        if (mix_v < NV)
-            song.pat.mute[mix_v] = !song.pat.mute[mix_v];
-        break;
-    case BTN_B:
-        if (mix_v < NV)
+    case BTN_A: /* A solos (B, as on every page, mutes) */
+        if (mix_v < NV && !repeats) {
             song.solo[mix_v] = !song.solo[mix_v];
+            say("%s %s", voice_names[mix_v], song.solo[mix_v] ? "SOLO" : "SOLO OFF");
+        }
         break;
     }
 }
@@ -174,4 +173,9 @@ void draw_mix(void)
 }
 
 
-const char *mix_hint(void) { return "X/Y:+/-  A:MUTE  B:SOLO  R2+L1/R1:SAVE M1/M2"; }
+const char *mix_hint(void)
+{
+    if (held[BTN_R2])
+        return "R2+ L1/R1:SAVE THE MUTES AS M1/M2";
+    return held[BTN_B] ? "B+ X/Y:IN 10s  A:KEEP  L1/R1:COPY/PASTE" : "X/Y:+/-  A:SOLO  B:MUTE  HOLD B:MORE";
+}

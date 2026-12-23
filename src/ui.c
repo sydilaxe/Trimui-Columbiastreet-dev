@@ -449,6 +449,8 @@ void adjust_param(int v, int p, int dir, int repeats)
 {
     int lo = param_min(v, p), hi = param_max(v, p);
     int step = (repeats > 12 && hi - lo > 30) ? 4 : 1;
+    if (held[BTN_B]) /* B + X / Y: big steps, an octave on a pitch */
+        step = v < NBRK && p == B_PITCH ? 12 : hi - lo > 16 ? (hi - lo + 5) / 10 : 1;
     int *pp = &song.pat.param[v][p];
     int x = clampi(*pp + dir * step, lo, hi);
     if (x == *pp)
@@ -587,6 +589,35 @@ static void page_turn(int b)
     }
 }
 
+/* B tapped on its own: on a page, the channel you're on muted or back on (PERFORM's are its d-pad and A) */
+static void b_tap(void)
+{
+    if (page == PAGE_PERFORM || page == PAGE_SONG)
+        return;
+    if (page == PAGE_MIX && mix_channel() >= NV) {
+        say("B MUTES A CHANNEL (THE MASTER HAS NONE)");
+        return;
+    }
+    int v = chan_of(page);
+    song.pat.mute[v] = !song.pat.mute[v];
+    say("%s %s", voice_names[v], song.pat.mute[v] ? "MUTED  (B: BACK ON)" : "ON");
+    changed = 1;
+}
+
+/* a pop-up's buttons: B closes it when let go, used with nothing (held, it is the shift there too) */
+static void pop_route(void (*button)(int), int b, int down)
+{
+    if (b == BTN_B) {
+        if (down)
+            b_used = 0;
+        else if (!b_used)
+            button(BTN_B);
+        return;
+    }
+    if (down)
+        button(b);
+}
+
 static void action(int b, int repeats)
 {
     /* the mute scenes, before L1 / R1 change the page */
@@ -610,6 +641,24 @@ static void action(int b, int repeats)
     }
     if (held[BTN_R2] && is_dpad(b))
         return; /* the d-pad plays the punch-in effects while R2 is held */
+    /* B held is the second layer, the same on every page: + L1 / R1 copy / paste, + SELECT a new rhythm,
+     * + START the pop-up of what's picked, + A keeps it (the page's own, where it has one) */
+    if (held[BTN_B] && (b == BTN_L1 || b == BTN_R1)) {
+        b_used = 1;
+        if (b == BTN_L1)
+            chan_copy_here(page == PAGE_SONG ? -1 : chan_of(page));
+        else
+            chan_paste_here(page == PAGE_SONG || page == PAGE_PERFORM ? -1 : chan_of(page));
+        changed = 1;
+        return;
+    }
+    if (held[BTN_B] && b == BTN_A && page != PAGE_SONG && page != PAGE_PERFORM) {
+        b_used = 1;
+        if (!repeats && !(page == PAGE_CHOP && chop_pop()))
+            pattern_keep();
+        changed = 1;
+        return;
+    }
     if (held[BTN_R2] && b == BTN_X) {
         tap_tempo();
         changed = 1;
@@ -627,14 +676,17 @@ static void action(int b, int repeats)
     case BTN_START:
         if (held[BTN_R2])
             undo_step(1);
-        else if (held[BTN_B] && page == PAGE_PATTERN) { /* B + START: the lane's SEQUENCER pop-up */
+        else if (held[BTN_B]) { /* B + START: the pop-up of what's picked, its deeper settings */
             b_used = 1;
-            pattern_seq_toggle();
             changed = 1;
-        }
-        else if (held[BTN_B] && page == PAGE_PERFORM) { /* B + START: the JOURNEY pop-up */
-            b_used = 1;
-            perfpop_open();
+            if (page == PAGE_PATTERN)
+                pattern_seq_toggle(); /* the lane's SEQUENCER */
+            else if (page == PAGE_PERFORM)
+                perfpop_open(); /* the JOURNEY */
+            else if (!(page == PAGE_CHOP && chop_pop()) && !(page == PAGE_SONG && song_pop()))
+                say(page == PAGE_CHOP   ? "B+START: ON THE CHOP STOP, NAME AND MOVE THE BREAK"
+                    : page == PAGE_SONG ? "B+START: ON FILL, REMIX, MIDI OR A CHAIN ENTRY, ITS SETTINGS"
+                                        : "B+START: NO POP-UP ON %s", page_names[page]);
         }
         else
             engine_set_playing(!live.playing);
@@ -645,9 +697,12 @@ static void action(int b, int repeats)
             undo_step(0);
         else if (held[BTN_L2]) /* L2 + SELECT: a few small changes */
             mutate();
-        else if (held[BTN_B]) { /* B + SELECT: paste the channel copied */
+        else if (held[BTN_B]) { /* B + SELECT: a new rhythm for the cell picked */
             b_used = 1;
-            chan_paste_here();
+            if (page == PAGE_PATTERN)
+                pattern_roll();
+            else
+                say("B+SELECT ON PATTERN: A NEW RHYTHM FOR THE CELL (SELECT: A NEW BEAT)");
         }
         else
             generate();
@@ -705,6 +760,8 @@ void ui_button(int b, int down)
         pad.repeats = PN_BIT(PN_UP) | PN_BIT(PN_DOWN) | PN_BIT(PN_LEFT) | PN_BIT(PN_RIGHT) | PN_BIT(PN_X) | PN_BIT(PN_Y);
         pad_ready = 1;
     }
+    if (down && b != BTN_B && held[BTN_B])
+        b_used = 1; /* B was the shift: letting it go is no tap */
     PnAction pa;
     pn_button(&pad, b, down, (unsigned)now_ms, &pa); /* F1 / F2 are past padnav's buttons: it lets them be */
     ui_lock();
@@ -750,24 +807,12 @@ void ui_button(int b, int down)
         if (b == BTN_B)
             b_used = 1;
     }
-    else if (steppop_is_open()) {
-        if (down)
-            steppop_button(b);
-        if (b == BTN_B)
-            b_used = 1;
-    }
-    else if (perfpop_is_open()) {
-        if (down)
-            perfpop_button(b);
-        if (b == BTN_B)
-            b_used = 1;
-    }
-    else if (songpop_is_open()) {
-        if (down)
-            songpop_button(b);
-        if (b == BTN_B)
-            b_used = 1;
-    }
+    else if (steppop_is_open())
+        pop_route(steppop_button, b, down);
+    else if (perfpop_is_open())
+        pop_route(perfpop_button, b, down);
+    else if (songpop_is_open())
+        pop_route(songpop_button, b, down);
     else if (upd_open) {
         if (down)
             update_action(b);
@@ -788,16 +833,14 @@ void ui_button(int b, int down)
             groove_clear(), b_used = 1;
         changed = 1;
     }
-    else if (page == PAGE_PERFORM && perform_takes(b))
-        perform_button(b, down, 0); /* its buttons down and up: a hold mutes only while held */
-    else if (b == BTN_B && page == PAGE_PATTERN) {
+    else if (b == BTN_B) { /* B tapped (let go, used with nothing): the channel muted */
         if (down)
             b_used = 0;
-        else if (!held[BTN_R2]) {
-            pattern_b_released();
-            changed = 1;
-        }
+        else if (!b_used && !held[BTN_R2] && !held[BTN_L2])
+            b_tap();
     }
+    else if (page == PAGE_PERFORM && perform_takes(b))
+        perform_button(b, down, 0); /* its buttons down and up: a hold mutes only while held */
     else if (down)
         action(b, 0);
     undo_end(0);
@@ -979,9 +1022,19 @@ static void draw_header(void)
     }
 }
 
+static const char *(*const hints[PAGE_COUNT])(void) = {perform_hint, pattern_hint, chop_hint, bass_hint, mix_hint, song_hint};
+
+/* the footer's hint as it is now, and its width (the tests check every one fits) */
+const char *ui_hint(int *w)
+{
+    const char *h = hints[page]();
+    if (w)
+        *w = gfx_text_w(h, FONT_SMALL);
+    return h;
+}
+
 static void draw_footer(void)
 {
-    static const char *(*const hints[PAGE_COUNT])(void) = {perform_hint, pattern_hint, chop_hint, bass_hint, mix_hint, song_hint};
     const char *hint = hints[page]();
     gfx_fill(0, FOOTER_Y, SCREEN_W, SCREEN_H - FOOTER_Y, C_PANEL);
     gfx_text(10, FOOTER_Y + 3, hint, C_DIM, FONT_SMALL);

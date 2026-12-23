@@ -35,6 +35,7 @@ void ui_notice(const char *msg); /* a message on screen (main thread only): USB 
 /* MIDI CC: the important settings, by CC number (any channel); 1 if it was
  * one. Main thread. ui_midi_chart writes the CC table of the MIDI chart. */
 int ui_midi_cc(int ch, int cc, int v);
+const char *ui_hint(int *w); /* the footer's hint now, and its width in pixels */
 void ui_midi_chart(FILE *f);
 /* the Brick Pro's sticks: a punch-in effect (FX_*) while the right stick is
  * pushed, or -1 */
@@ -104,6 +105,10 @@ void undo_forget(void);
 int undo_count(int redo);
 int pattern_channel(void);
 void pattern_set_channel(int v);
+void mix_set_channel(int v);
+int perfpop_is_open(void);
+int mix_channel(void);
+void mix_set_row(int r);
 int chop_channel(void);          /* the CHOP page's channel */
 int ui_modal(void);              /* a pop-up has the buttons */ /* (the PATTERN page's channel; the test harness too) */
 void ui_set_song_row(int i);

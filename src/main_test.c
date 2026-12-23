@@ -80,8 +80,8 @@ static const Ev script[] = {
     PRESS(18800, BTN_X), PRESS(18900, BTN_X),
     SHOT(20000, "mix"),
     /* SONG page: save to A, a new beat, save to B, queue A */
-    PRESS(20500, BTN_R1), PRESS(20600, BTN_X),
-    PRESS(21000, BTN_SELECT), PRESS(21100, BTN_RIGHT), PRESS(21200, BTN_X),
+    PRESS(20500, BTN_R1), {20580, BTN_B, 1, NULL}, PRESS(20600, BTN_A), {20700, BTN_B, 0, NULL},
+    PRESS(21000, BTN_SELECT), PRESS(21100, BTN_RIGHT), {21180, BTN_B, 1, NULL}, PRESS(21200, BTN_A), {21300, BTN_B, 0, NULL},
     PRESS(21400, BTN_LEFT), PRESS(21500, BTN_A),
     SHOT(21600, "song"),
     /* the generated beat on the pattern page (past PERFORM, the first page on the TrimUI) */
@@ -2495,7 +2495,7 @@ int main(int argc, char **argv)
         slot_save(9);
         song.groove_lock = 30;
         song.switch_div = SW_HALF;
-        ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+        ui_button(BTN_B, 1), ui_button(BTN_A, 1), ui_button(BTN_A, 0), ui_button(BTN_B, 0);
         int saved = access(f3, R_OK) == 0;
         song_default();
         song.out_mode = OUT_MONO_CLOCK;
@@ -2506,13 +2506,13 @@ int main(int argc, char **argv)
                      song.groove_lock == 30 && song.switch_div == SW_HALF;
         int device = song.out_mode == OUT_MONO_CLOCK && song.sync_mode == SYNC_OFF;
         song.bpm = 120.f;
-        ui_button(BTN_B, 1), ui_button(BTN_B, 0); /* asks */
+        ui_button(BTN_B, 1), ui_button(BTN_A, 1), ui_button(BTN_A, 0), ui_button(BTN_B, 0); /* asks */
         song.bpm = 99.f;
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
         int asks = song.bpm == 150.f;
         song.bpm = 120.f;
         for (int k = 0; k < 2; k++)
-            ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+            ui_button(BTN_B, 1), ui_button(BTN_A, 1), ui_button(BTN_A, 0), ui_button(BTN_B, 0);
         song.bpm = 99.f;
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
         int over = song.bpm == 120.f;
@@ -2548,7 +2548,7 @@ int main(int argc, char **argv)
         song.bpm = 140.f;
         ui_set_half_time(1);
         for (int k = 0; k < 2; k++)
-            ui_button(BTN_B, 1), ui_button(BTN_B, 0); /* saved over, in half time */
+            ui_button(BTN_B, 1), ui_button(BTN_A, 1), ui_button(BTN_A, 0), ui_button(BTN_B, 0); /* saved over, in half time */
         ui_set_half_time(0);
         song.bpm = 99.f;
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
@@ -3416,7 +3416,7 @@ int main(int argc, char **argv)
         engine_init(RATE);
         ui_set_page(PAGE_SONG);
         PRESS(BTN_UP), PRESS(BTN_UP), PRESS(BTN_UP); /* the FILL row */
-        PRESS(BTN_A);
+        ui_button(BTN_B, 1), PRESS(BTN_START), ui_button(BTN_B, 0); /* B + START: its pop-up */
         int fill_open = songpop_is_open();
         PRESS(BTN_DOWN), PRESS(BTN_X); /* STYLE: CHOPS, and with it its SHAPE and CLIMB */
         PRESS(BTN_DOWN), PRESS(BTN_X); /* SHAPE 1 */
@@ -3428,7 +3428,7 @@ int main(int argc, char **argv)
         write_ppm(pp, fb);
         PRESS(BTN_B);
         int fill_closed = !songpop_is_open();
-        PRESS(BTN_RIGHT), PRESS(BTN_A); /* REMIX */
+        PRESS(BTN_RIGHT), ui_button(BTN_B, 1), PRESS(BTN_START), ui_button(BTN_B, 0); /* REMIX */
         int remix_open = songpop_is_open();
         PRESS(BTN_X);                   /* STYLE: CHOPS, and its CUT UP */
         PRESS(BTN_DOWN), PRESS(BTN_Y); /* 90% of the hits cut up */
@@ -3762,16 +3762,16 @@ int main(int argc, char **argv)
         Cell *c = &song.pat.cell[0][ROW_HIT];
         c->on = 1, c->hits = 7, c->steps = 13, c->rot = 2;
         song.pat.param[0][B_PITCH] = 5;
-        WITH(BTN_B, BTN_A);
+        WITH(BTN_B, BTN_L1); /* copied */
         TAP(BTN_DOWN);
-        WITH(BTN_B, BTN_SELECT);
+        WITH(BTN_B, BTN_R1);
         int brk = !memcmp(&song.pat.cell[1], &song.pat.cell[0], sizeof song.pat.cell[0]) &&
                   song.pat.param[1][B_PITCH] == 5;
         while (pattern_channel() != V_BASS)
             TAP(BTN_DOWN);
         static int bp[NP];
         memcpy(bp, song.pat.param[V_BASS], sizeof bp);
-        WITH(BTN_B, BTN_SELECT);
+        WITH(BTN_B, BTN_R1);
         int bass = !memcmp(&song.pat.cell[V_BASS], &song.pat.cell[0], sizeof song.pat.cell[0]) &&
                    !memcmp(bp, song.pat.param[V_BASS], sizeof bp);
         WITH(BTN_R2, BTN_SELECT);
@@ -3779,11 +3779,37 @@ int main(int argc, char **argv)
         ui_set_page(PAGE_SONG);
         ui_set_song_row(6);
         *song_slot_used(&song, 6) = 0;
-        WITH(BTN_B, BTN_SELECT);
+        WITH(BTN_B, BTN_R1);
         int slot = *song_slot_used(&song, 6) && song_slot(&song, 6)->cell[0][ROW_HIT].hits == 7;
+        /* on the CHOP page too: BRK3's onto BRK4 */
+        ui_set_page(PAGE_CHOP);
+        ui_set_chop_row(0);
+        ui_set_chop_channel(2);
+        song.pat.param[2][B_SLICE] = 9;
+        WITH(BTN_B, BTN_L1);
+        ui_set_chop_channel(3);
+        WITH(BTN_B, BTN_R1);
+        int chop = song.pat.param[3][B_SLICE] == 9;
+        /* B + SELECT on PATTERN: a new rhythm for the cell picked (only it); B + A: the pattern kept in the slot playing */
+        ui_set_page(PAGE_PATTERN);
+        while (pattern_channel() != 0)
+            TAP(BTN_DOWN);
+        Pattern pre = song.pat;
+        int rolled = 0;
+        for (int k = 0; k < 8 && !rolled; k++) {
+            WITH(BTN_B, BTN_SELECT);
+            rolled = memcmp(song.pat.cell[0], pre.cell[0], sizeof pre.cell[0]) != 0;
+        }
+        rolled &= !memcmp(song.pat.cell[1], pre.cell[1], sizeof pre.cell[1]) && !song.pat.mute[0];
+        live.cur_slot = 3;
+        WITH(BTN_B, BTN_A);
+        int kept = *song_slot_used(&song, 3) && !memcmp(song_slot(&song, 3)->cell, song.pat.cell, sizeof song.pat.cell);
+        live.cur_slot = -1;
+        ui_set_page(PAGE_SONG);
         ui_draw(fb);
-        printf("copy and paste: a break whole %d, the bass its cells %d, undone %d, into an empty slot %d (want 1: %d)\n",
-               brk, bass, undone, slot, brk && bass && undone && slot);
+        printf("copy and paste: a break whole %d, the bass its cells %d, undone %d, into an empty slot %d, on CHOP %d; "
+               "B+SELECT a new rhythm %d, B+A kept %d (want 1: %d)\n",
+               brk, bass, undone, slot, chop, rolled, kept, brk && bass && undone && slot && chop && rolled && kept);
         ui_set_song_row(NSLOT + 1); /* the FILL row, BOUNCE picked, for the screenshot */
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         ui_draw(fb);
@@ -4120,14 +4146,17 @@ int main(int argc, char **argv)
             engine_render(lp, 64);
         int glide = near(song.bpm, 160.f);
         engine_set_playing(0);
-        /* the entry's pop-up: B + A on entry 2, TEMPO from 120 down one */
+        /* the entry's pop-up: B + START on entry 2, TEMPO from 120 down one, B + X up 10 */
         ui_set_page(PAGE_SONG);
         ui_set_song_row(NSLOT);
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
-        WITH(BTN_B, BTN_A);
+        WITH(BTN_B, BTN_START);
         song.chain_bpm[1] = 120;
         TAP(BTN_DOWN), TAP(BTN_Y);
         int popt = song.chain_bpm[1] == 119;
+        WITH(BTN_B, BTN_X);
+        popt &= song.chain_bpm[1] == 129 && songpop_is_open();
+        WITH(BTN_B, BTN_Y);
         ui_draw(fb);
         snprintf(lpth, sizeof lpth, "%s/chain_entry.ppm", out);
         write_ppm(lpth, fb);
@@ -4311,7 +4340,7 @@ int main(int argc, char **argv)
         for (int b = 0; b < BTN_COUNT; b++)
             ui_button(b, 0);
         ui_set_song_row(NSLOT);
-        TAP(BTN_X); /* CHAIN REC armed */
+        WITH(BTN_B, BTN_A); /* CHAIN REC armed */
         int armed = engine_chain_rec_state(NULL) == 1;
         engine_set_playing(1);
         live.step = -1;
@@ -4326,7 +4355,7 @@ int main(int argc, char **argv)
         TAP(BTN_F1); /* M1 on from bar 5 */
         TO(99);
         undo_forget();
-        TAP(BTN_X); /* ended at bar 7 */
+        WITH(BTN_B, BTN_A); /* ended at bar 7 */
         int got = song.chain_on && song.chain_n == 3 && song.chain_slot[0] == 0 && song.chain_bars[0] == 2 &&
                   song.chain_slot[1] == 1 && song.chain_bars[1] == 3 && song.chain_scene[1] == 0 &&
                   song.chain_slot[2] == 1 && song.chain_bars[2] == 2 && song.chain_scene[2] == 1;
@@ -4398,25 +4427,29 @@ int main(int argc, char **argv)
             TAP(BTN_DOWN);
         WITH(BTN_B, BTN_START);
         TAP(BTN_DOWN);
-        WITH(BTN_R2, BTN_A);
+        WITH(BTN_B, BTN_L1); /* the step's locks copied */
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
-        WITH(BTN_R2, BTN_X);
+        WITH(BTN_B, BTN_R1); /* pasted on step 3 */
         int b2 = cell_step_bit(p, 0, ROW_HIT, 2);
         int pasted = (p->step_mask[0][ROW_HIT] >> b2 & 1u) && p->lock[0][b2].slice == 4 &&
                      p->lock[0][b2].roll == LOCK_OFF + 3;
-        ui_button(BTN_R2, 1);
+        ui_button(BTN_B, 1);
         ui_draw(fb);
         snprintf(qp, sizeof qp, "%s/lock_paste.ppm", out);
         write_ppm(qp, fb);
-        TAP(BTN_Y);
-        ui_button(BTN_R2, 0);
+        TAP(BTN_R1); /* again: on every step set */
+        ui_button(BTN_B, 0);
+        int still = steppop_is_open(); /* (B let go after it: no tap, the pop-up stays) */
         int all = 1;
         for (int k = 0; k < 16; k++)
             if (cell_hit(p, 0, ROW_HIT, k))
                 all &= p->lock[0][cell_step_bit(p, 0, ROW_HIT, k)].slice == 4;
         WITH(BTN_R2, BTN_SELECT);
         int pundo = p->lock[0][cell_step_bit(p, 0, ROW_HIT, 8)].slice == 0;
+        WITH(BTN_R2, BTN_Y); /* R2 + Y: step 3's locks cleared, the step set */
+        int lclear = p->lock[0][b2].slice == 0 && (p->step_mask[0][ROW_HIT] >> b2 & 1u);
         TAP(BTN_B);
+        lclear &= still && !steppop_is_open();
         /* the footer: a kept groove beside a long hint (the PATTERN page's) never over it */
         song_default();
         song.groove_lock = 80, song.groove_ghost = 39, song.swing = 58, song.breath = 30;
@@ -4435,11 +4468,12 @@ int main(int argc, char **argv)
         song_default();
         ui_set_page(PAGE_PATTERN);
         printf("chain rec: armed %d, recording %d, the chain %d, played back %d %d %d, scene shown %d, "
-               "undone %d, redone %d; choke %d (%.1f to %.2f); locks pasted %d, on all %d, undone %d (want 1: %d)\n",
+               "undone %d, redone %d; choke %d (%.1f to %.2f); locks pasted %d, on all %d, undone %d, "
+               "cleared %d (want 1: %d)\n",
                armed, recording, got, e1, e2, e3, shown, undone, redone, choked, lvl[0], lvl[1], pasted,
-               all, pundo,
+               all, pundo, lclear,
                armed && recording && got && e1 && e2 && e3 && shown && undone && redone && choked && pasted && all &&
-                   pundo);
+                   pundo && lclear);
     }
 #define TO_(st)                                                                                                        \
     while (live.step < (st))                                                                                           \
@@ -5352,7 +5386,7 @@ int main(int argc, char **argv)
         ui_set_chop_row(-3);
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
         int refused = sampler_state(0) == REC_IDLE;
-        ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+        ui_button(BTN_B, 1), ui_button(BTN_X, 1), ui_button(BTN_X, 0), ui_button(BTN_B, 0); /* B + X: the source */
         ui_button(BTN_A, 1), ui_button(BTN_A, 0);
         int armed = sampler_state(0) == REC_ARMED;
         for (int k = 0; k < 4; k++) { /* a little way in, so the screen shows it */
@@ -5589,7 +5623,7 @@ int main(int argc, char **argv)
                    armed, nin, m[0], m[1], m[2], c[0], c[1], c[2], c1[0], c1[1], c1[2], cross, ok);
             sampler_set_latency(0);
         }
-        /* the CHOP stop's A: the name pop-up. REC1 (in rec/, on DIRT) named FLIP into a new folder, SAMPLES2: its file
+        /* the CHOP stop's B + A: the name pop-up. REC1 (in rec/, on DIRT) named FLIP into a new folder, SAMPLES2: its file
          * moved there as FLIP_2BAR.wav (its bars kept), the bank FLIP now, the new set listed, DIRT still in. DIRT's own
          * breaks refused. B cancels with nothing renamed. Then in SAMPLES2, FLIP renamed FLIP-2 where it is */
         {
@@ -5599,7 +5633,7 @@ int main(int argc, char **argv)
             ui_set_chop_row(-2);
             int bi = song.pat.param[0][B_BANK];
             int was_rec = bi >= 0 && bi < nbanks && !strcmp(banks[bi].name, "REC1");
-            tap(BTN_A, 1);
+            ui_button(BTN_B, 1), tap(BTN_A, 1), ui_button(BTN_B, 0); /* B + A: the name pop-up */
             int opened = ui_naming();
             int r = 0, c = 0;
             tap(BTN_A, 1); /* NAME: the keyboard */
@@ -5623,12 +5657,12 @@ int main(int argc, char **argv)
             /* DIRT's own: refused, nothing opens */
             ui_set_chop_channel(3);
             int b3 = song.pat.param[3][B_BANK];
-            tap(BTN_A, 1);
+            ui_button(BTN_B, 1), tap(BTN_A, 1), ui_button(BTN_B, 0); /* B + A: the name pop-up */
             int dirt_kept = !ui_naming() && strncmp(banks[b3].name, "REC", 3) != 0;
             /* B cancels */
             ui_set_chop_channel(1);
             int b1 = song.pat.param[1][B_BANK];
-            tap(BTN_A, 1);
+            ui_button(BTN_B, 1), tap(BTN_A, 1), ui_button(BTN_B, 0); /* B + A: the name pop-up */
             int opened2 = ui_naming();
             tap(BTN_B, 1);
             int cancelled = opened2 && !ui_naming() && !strcmp(banks[b1].name, "REC2");
@@ -5641,7 +5675,7 @@ int main(int argc, char **argv)
             if (fi >= 0) {
                 ui_set_chop_channel(0);
                 song.pat.param[0][B_BANK] = fi;
-                tap(BTN_A, 1);
+                ui_button(BTN_B, 1), tap(BTN_A, 1), ui_button(BTN_B, 0); /* B + A: the name pop-up */
                 r = c = 0;
                 tap(BTN_A, 1);
                 np_type("-2", &r, &c);
@@ -5659,8 +5693,100 @@ int main(int argc, char **argv)
         }
         engine_set_playing(0);
     }
+    /* ---- the button grammar: B tapped mutes the channel you're on (PATTERN, CHOP, BASS, MIX; SONG and PERFORM
+     * nothing), B used as the shift mutes nothing, B closes a pop-up when let go; B + X / Y in big steps; every
+     * footer fits beside its margin, plain and with B held */
+    {
+        Song was = song;
+        song_default();
+        undo_forget();
+        int mix_was = mix_channel();
+        int taps = 1;
+        static const int pg[] = {PAGE_PATTERN, PAGE_CHOP, PAGE_BASS, PAGE_MIX};
+        for (int i = 0; i < 4; i++) {
+            ui_set_page(pg[i]);
+            if (pg[i] == PAGE_MIX)
+                mix_set_channel(1);
+            if (pg[i] == PAGE_CHOP)
+                ui_set_chop_row(0), ui_set_chop_channel(1);
+            if (pg[i] == PAGE_PATTERN)
+                pattern_set_channel(1);
+            int v = pg[i] == PAGE_BASS ? V_BASS : 1;
+            ui_button(BTN_B, 1);
+            taps &= !song.pat.mute[v]; /* (not on the press) */
+            ui_button(BTN_B, 0);
+            taps &= song.pat.mute[v];
+            ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+            taps &= !song.pat.mute[v];
+        }
+        ui_set_page(PAGE_SONG);
+        Song s0 = song;
+        ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+        taps &= !memcmp(&s0, &song, sizeof song);
+        /* the shift: B + X on CHOP's PITCH, an octave; letting go of B after mutes nothing */
+        ui_set_page(PAGE_CHOP);
+        ui_set_chop_channel(0);
+        ui_set_chop_row(B_PITCH);
+        int p0 = song.pat.param[0][B_PITCH];
+        ui_button(BTN_B, 1), ui_button(BTN_X, 1), ui_button(BTN_X, 0), ui_button(BTN_B, 0);
+        int big = song.pat.param[0][B_PITCH] == p0 + 12 && !song.pat.mute[0];
+        ui_set_page(PAGE_MIX);
+        mix_set_channel(0);
+        mix_set_row(0);
+        int l0 = song.vol[0];
+        ui_button(BTN_B, 1), ui_button(BTN_Y, 1), ui_button(BTN_Y, 0), ui_button(BTN_B, 0);
+        big &= song.vol[0] == l0 - 10 && !song.pat.mute[0];
+        /* MIX: A solos */
+        ui_button(BTN_A, 1), ui_button(BTN_A, 0);
+        int solo = song.solo[0] && !song.pat.mute[0];
+        ui_button(BTN_A, 1), ui_button(BTN_A, 0);
+        solo &= !song.solo[0];
+        /* pop-ups: B + START opens, B tapped closes (and mutes nothing) */
+        ui_set_page(PAGE_PATTERN);
+        pattern_set_channel(0);
+        ui_button(BTN_B, 1), ui_button(BTN_START, 1), ui_button(BTN_START, 0), ui_button(BTN_B, 0);
+        int pops = steppop_is_open();
+        ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+        pops &= !steppop_is_open() && !song.pat.mute[0];
+        ui_set_page(PAGE_PERFORM);
+        ui_button(BTN_B, 1), ui_button(BTN_START, 1), ui_button(BTN_START, 0), ui_button(BTN_B, 0);
+        pops &= perfpop_is_open();
+        ui_button(BTN_B, 1), ui_button(BTN_B, 0);
+        pops &= !perfpop_is_open();
+        /* the footers: on every page and CHOP's stops and SONG's rows, plain and with B held, inside the screen */
+        int fit = 1, widest = 0;
+        char wide[120] = "";
+        for (int b = 0; b < 2; b++) {
+            if (b)
+                ui_button(BTN_B, 1);
+            for (int p = 0; p < PAGE_COUNT; p++) {
+                ui_set_page(p);
+                int rows = p == PAGE_CHOP ? 4 : p == PAGE_SONG ? NSLOT + 6 : 1;
+                for (int r = 0; r < rows; r++) {
+                    if (p == PAGE_CHOP)
+                        ui_set_chop_row(r - 3);
+                    if (p == PAGE_SONG)
+                        ui_set_song_row(r);
+                    int w;
+                    const char *h = ui_hint(&w);
+                    if (w > widest)
+                        widest = w, snprintf(wide, sizeof wide, "%s", h);
+                    fit &= w <= SCREEN_W - 20;
+                }
+            }
+            if (b)
+                ui_button(BTN_B, 0);
+        }
+        ui_set_chop_row(0);
+        mix_set_channel(mix_was);
+        ui_set_page(PAGE_PATTERN);
+        song = was;
+        printf("button grammar: B tapped mutes, not on SONG %d; B + X / Y big steps %d; MIX's A solos %d; B + START opens, "
+               "B closes %d; every hint fits %d (widest %d px: %s) (want 1: %d)\n",
+               taps, big, solo, pops, fit, widest, wide, taps && big && solo && pops && fit);
+    }
     /* brickio's shared controls time the repeats: held Y on MIX steps once, again at 320 ms (not before), then
-     * every 70 ms (320, 390 ... 600: six in all); B (Columbia's shift / solo) never repeats */
+     * every 70 ms (320, 390 ... 600: six in all); A (MIX's solo) never repeats */
     {
         Song was = song;
         ui_set_page(PAGE_MIX);
@@ -5677,14 +5803,14 @@ int main(int argc, char **argv)
         }
         ui_button(BTN_Y, 0);
         memset(song.solo, 0, NV);
-        ui_button(BTN_B, 1);
+        ui_button(BTN_A, 1);
         for (int t = 0; t < 1000; t += 10)
             ui_tick(10);
-        ui_button(BTN_B, 0);
+        ui_button(BTN_A, 0);
         int solos = 0;
         for (int v = 0; v < NV; v++)
             solos += song.solo[v];
-        printf("shared controls: Y held 600 ms %d steps (want 6), by 310 ms %d (want 1), B held solos %d (want 1 at most: %d)\n",
+        printf("shared controls: Y held 600 ms %d steps (want 6), by 310 ms %d (want 1), A held solos %d (want 1 at most: %d)\n",
                steps, at310, solos, steps == 6 && at310 == 1 && solos <= 1);
         song = was;
     }

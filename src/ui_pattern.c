@@ -21,8 +21,8 @@ static int sp_open, sp_v, sp_row, sp_k;
 /* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */
 enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, LY_ROLL, LY_ALT, LY_COND, NLAYER };
 static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE", "ROLL", "ALT", "COND"};
-static StepLock lclip; /* a HIT step's locks copied (R2 + A), to paste (R2 + X on one step, R2 + Y on all set) */
-static int lclip_ok;
+static StepLock lclip; /* a HIT step's locks copied (B + L1), to paste (B + R1 on one step; again, on every one set) */
+static int lclip_ok, lpaste_at; /* lpaste_at: the step just pasted on + 1, so B + R1 again pastes on all */
 static int sp_layer, er_merge; /* er_merge: L1 held has erased this hold (one edit to undo) */
 
 static Cell *cell_at(int v, int r) { return pattern_cell(&song.pat, v, r); }
@@ -69,7 +69,15 @@ static void chan_copy(int v)
     clip.steps = p->step_seq[v];
     memcpy(clip.mask, p->step_mask[v], sizeof clip.mask);
     memcpy(clip.lock, p->lock[v], sizeof clip.lock);
-    say("%s COPIED  B+SELECT: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
+    say("%s COPIED  B+R1: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
+}
+
+void chan_copy_here(int v)
+{
+    if (v < 0 || v >= NV)
+        say("B+L1 COPIES THE CHANNEL YOU'RE ON (B+R1 PASTES)");
+    else
+        chan_copy(v);
 }
 
 /* into channel v of p: 1 all of it, 2 the cells only */
@@ -94,10 +102,10 @@ static int chan_paste(Pattern *p, int v)
 int chan_clip_have(void) { return clip.have; }
 int pattern_channel(void) { return pat_v; }
 
-void chan_paste_here(void)
+void chan_paste_here(int v)
 {
     if (!clip.have) {
-        say("NOTHING COPIED: B+A ON THE PATTERN PAGE COPIES A CHANNEL");
+        say("NOTHING COPIED: B+L1 COPIES THE CHANNEL YOU'RE ON");
         return;
     }
     int r, sl = page == PAGE_SONG ? song_slot_picked() : -1;
@@ -107,13 +115,13 @@ void chan_paste_here(void)
         r = chan_paste(song_slot(&song, sl), clip.v);
         say("%s PASTED INTO SLOT %c%s", voice_names[clip.v], 'A' + sl, r == 2 ? ": ITS CELLS" : "");
     }
-    else if (page == PAGE_PATTERN) {
-        r = chan_paste(&song.pat, pat_v);
+    else if (v >= 0 && v < NV) {
+        r = chan_paste(&song.pat, v);
         song_clamp();
-        say("%s PASTED ON %s%s", voice_names[clip.v], voice_names[pat_v], r == 2 ? ": ITS CELLS" : "");
+        say("%s PASTED ON %s%s", voice_names[clip.v], voice_names[v], r == 2 ? ": ITS CELLS" : "");
     }
     else
-        say("PASTE ON THE PATTERN PAGE OR ON A SLOT");
+        say("B+R1 PASTES ON THE CHANNEL YOU'RE ON, OR INTO A SLOT ON SONG");
 }
 
 /* B + START: the lane's SEQUENCER pop-up, on its sequencer; A on a step lane's cell: on that cell */
@@ -277,11 +285,62 @@ void steppop_tick(void)
         undo_end(1); /* nothing changed: nothing kept */
 }
 
+/* the HIT step picked's locks copied (paste 0), or pasted on it (set); pasted again right after, on every HIT
+ * step set (pasted: the step pasted on + 1, or 0) */
+static void lock_clip(int v, int paste, int pasted)
+{
+    Pattern *p = &song.pat;
+    if (!p->step_seq[v] || sp_row != 1 + ROW_HIT) {
+        say("B+L1 / R1: A HIT STEP'S LOCKS, ON THE HIT ROW");
+        return;
+    }
+    Cell *c = cell_at(v, ROW_HIT);
+    int k = clampi(sp_k, 0, c->steps - 1);
+    changed = 1;
+    if (!paste) {
+        lclip = p->lock[v][cell_step_bit(p, v, ROW_HIT, k)];
+        lclip_ok = 1;
+        say("STEP %d'S LOCKS COPIED: B+R1 PASTES (AGAIN: ON EVERY STEP)", k + 1);
+    }
+    else if (!lclip_ok)
+        say("NOTHING COPIED: B+L1 ON A STEP COPIES ITS LOCKS");
+    else if (pasted == k + 1) {
+        int n = 0;
+        for (int i = 0; i < c->steps; i++)
+            if (cell_hit(p, v, ROW_HIT, i))
+                p->lock[v][cell_step_bit(p, v, ROW_HIT, i)] = lclip, n++;
+        say("LOCKS PASTED ON %d STEPS", n);
+    }
+    else {
+        p->lock[v][cell_step_set(p, v, ROW_HIT, k)] = lclip;
+        lpaste_at = k + 1;
+        say("LOCKS PASTED ON STEP %d  (B+R1 AGAIN: ON EVERY STEP)", k + 1);
+    }
+}
+
 void steppop_button(int b)
 {
     int v = sp_v, steps = song.pat.step_seq[v];
     if (b == BTN_B || b == BTN_MENU) {
         sp_open = 0;
+        return;
+    }
+    int pasted = lpaste_at;
+    lpaste_at = 0;
+    if (held[BTN_B] && (b == BTN_L1 || b == BTN_R1)) { /* the HIT step's locks: B + L1 copies, B + R1 pastes */
+        lock_clip(v, b == BTN_R1, pasted);
+        return;
+    }
+    if (held[BTN_R2] && b == BTN_Y) { /* R2 + Y: the HIT step's locks cleared (the step stays) */
+        if (steps && sp_row == 1 + ROW_HIT) {
+            Cell *c = cell_at(v, ROW_HIT);
+            int k = clampi(sp_k, 0, c->steps - 1);
+            if (cell_hit(&song.pat, v, ROW_HIT, k)) {
+                song.pat.lock[v][cell_step_bit(&song.pat, v, ROW_HIT, k)] = (StepLock){0};
+                changed = 1;
+                say("STEP %d: NO LOCKS", k + 1);
+            }
+        }
         return;
     }
     if (b == BTN_L1) {
@@ -322,31 +381,6 @@ void steppop_button(int b)
     }
     int r = sp_row - 1;
     Cell *c = cell_at(v, r);
-    if (held[BTN_R2] && r == ROW_HIT && steps && (b == BTN_A || b == BTN_X || b == BTN_Y)) {
-        /* the HIT step's locks: R2 + A copies them, R2 + X pastes them on the step picked (set), R2 + Y on every
-         * HIT step set */
-        Pattern *p = &song.pat;
-        int k = clampi(sp_k, 0, c->steps - 1);
-        if (b == BTN_A) {
-            lclip = p->lock[v][cell_step_bit(p, v, ROW_HIT, k)];
-            lclip_ok = 1;
-            say("STEP %d'S LOCKS COPIED: R2+X PASTES, R2+Y ON EVERY STEP", k + 1);
-        }
-        else if (!lclip_ok)
-            say("NOTHING COPIED: R2+A ON A STEP COPIES ITS LOCKS");
-        else if (b == BTN_X) {
-            p->lock[v][cell_step_set(p, v, ROW_HIT, k)] = lclip;
-            say("LOCKS PASTED ON STEP %d", k + 1);
-        }
-        else {
-            int n = 0;
-            for (int i = 0; i < c->steps; i++)
-                if (cell_hit(p, v, ROW_HIT, i))
-                    p->lock[v][cell_step_bit(p, v, ROW_HIT, i)] = lclip, n++;
-            say("LOCKS PASTED ON %d STEPS", n);
-        }
-        return;
-    }
     switch (b) {
     case BTN_LEFT:
     case BTN_RIGHT: sp_k = wrap(clampi(sp_k, 0, c->steps - 1) + (b == BTN_RIGHT ? 1 : -1), c->steps); break;
@@ -424,7 +458,8 @@ void draw_steppop(void)
     }
     gfx_text(x + 14, y + h - 26,
              !steps ? "A or <>: EUCLID / STEPS   B: CLOSE"
-             : sp_row == 1 + ROW_HIT && held[BTN_R2] ? "R2+  A:COPY THE LOCKS  X:PASTE  Y:PASTE ON EVERY STEP"
+             : sp_row == 1 + ROW_HIT && held[BTN_B] ? "B+  L1:COPY THE LOCKS  R1:PASTE (AGAIN: EVERY STEP)"
+             : sp_row == 1 + ROW_HIT && held[BTN_R2] ? "R2+Y: THE STEP'S LOCKS CLEARED"
              : sp_row ? "<>:STEP  A:SET  R1:TAP  L1:ERASE  SEL:X/Y  B:CLOSE"
                       : "A or <>: EUCLID / STEPS  R1:TAP  L1:ERASE  B:CLOSE",
              C_DIM, FONT_SMALL);
@@ -435,12 +470,6 @@ void pattern_action(int b, int repeats)
     (void)repeats;
     Cell *c = cell_at(pat_v, pat_r);
     int steps = song.pat.step_seq[pat_v];
-    if (held[BTN_B] && b == BTN_A) {
-        b_used = 1;
-        if (!repeats)
-            chan_copy(pat_v);
-        return;
-    }
     if (held[BTN_B] && (b == BTN_X || b == BTN_Y)) {
         b_used = 1;
         chance_adjust(b == BTN_X ? 1 : -1);
@@ -506,10 +535,16 @@ void pattern_action(int b, int repeats)
     }
 }
 
-void pattern_b_released(void)
+/* B + A: the pattern kept in the slot playing (A if none has played), as X on the SONG page's slot did */
+void pattern_keep(void)
 {
-    if (b_used)
-        return;
+    int i = live.cur_slot >= 0 ? live.cur_slot : 0;
+    slot_save(i);
+    say("PATTERN KEPT IN SLOT %c  (SONG: A LOADS IT BACK)", 'A' + i);
+}
+
+void pattern_roll(void)
+{
     Cell *c = cell_at(pat_v, pat_r);
     int was = c->on;
     euclid_permute(c);
@@ -618,8 +653,14 @@ void draw_pattern(void)
 
 const char *pattern_hint(void)
 {
-    if (song.pat.step_seq[pat_v])
-        return "A:STEPS  X/Y:SPREAD  B+^v/<>:LEN/TURN  B+START:SEQ";
-    return pat_r == COL_ACC ? "A:ON  X/Y:HITS  B+X/Y:DEPTH  B+^v/<>:LEN/ROT  B+START:SEQ"
-                            : "A:ON  X/Y:HITS  B+X/Y:PROB  B+^v/<>:LEN/ROT  B+START:SEQ";
+    int steps = song.pat.step_seq[pat_v];
+    if (sp_open) /* the SEQUENCER pop-up */
+        return held[BTN_B]           ? "B+ L1:COPY A STEP'S LOCKS  R1:PASTE (AGAIN: EVERY STEP)"
+               : held[BTN_R2]        ? "R2+ Y:THE STEP'S LOCKS CLEARED  SEL/START:UNDO/REDO"
+                                     : "^v:ROW  <>:STEP  A:SET  X/Y:CHANGE  B:CLOSE  HOLD B:MORE";
+    if (held[BTN_B])
+        return steps                ? "B+ X/Y:PROB  ^v<>:LEN/TURN  SEL:NEW  START:SEQ  A:KEEP"
+               : pat_r == COL_ACC ? "B+ X/Y:DEPTH  ^v<>:LEN/ROT  SEL:NEW  START:SEQ  A:KEEP"
+                                  : "B+ X/Y:PROB  ^v<>:LEN/ROT  SEL:NEW  START:SEQ  A:KEEP";
+    return steps ? "A:STEPS  X/Y:SPREAD  B:MUTE  HOLD B:MORE" : "A:ON / OFF  X/Y:HITS  B:MUTE  HOLD B:MORE";
 }

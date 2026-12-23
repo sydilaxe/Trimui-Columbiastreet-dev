@@ -170,6 +170,15 @@ BOUNCE, SHUF (`BrkCh.deck`), BEAT and KIT (by the slices' tags), after the four 
 Miyoo harness's) starts on PATTERN (`ui_set_page`); `make test` checks the rest (`perform`, `energy`, `anchor and
 journey`, `sample modes`).
 
+The buttons follow one grammar on every page and pop-up (README's "The buttons"; `ui_button` / `action` in `src/ui.c`):
+the d-pad picks, X / Y change, A does, B tapped mutes the channel you're on (`b_tap`, on B's release when nothing used
+it as the shift: `b_used`; in a pop-up it closes it, `pop_route`), B + X / Y the second setting or big steps, B + d-pad
+the shape, B + A keeps (`pattern_keep`, the slot or song saved, CHAIN REC, the anchor, `chop_pop`'s name pop-up),
+B + L1 / R1 copy / paste (`chan_copy_here` / `chan_paste_here`, the SEQUENCER's step locks), B + SELECT a new rhythm
+for the cell (`pattern_roll`), B + START the pop-up of what's picked (`song_pop`, `chop_pop`), R2 + Y clears. A new
+control should fit it; each page's hint shows its B layer while B is held, and `make test` checks every hint fits
+(`button grammar`, `ui_hint`).
+
 Each release attaches a PDF manual, `ColumbiaStreet-manual.pdf`: `tools/manual.py` prints README.md (up to Building)
 and `docs/MIDI.md` with the screens `make test` renders (its `PAGES`, `SECTION_SHOTS` and `POPUPS` name them) through
 headless Chrome, as the tag's version; CI makes it on every run (`make manual` here). Keep the README right and the manual

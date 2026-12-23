@@ -116,7 +116,9 @@ static void grv_action(int b, int repeats)
 {
     if (b != BTN_X && b != BTN_Y && b != BTN_A)
         return;
-    int d = b == BTN_Y ? -1 : 1, st = repeats > 12 ? 5 : 1;
+    if (held[BTN_R2] && b == BTN_Y)
+        b = BTN_A; /* R2 + Y clears it, as A does */
+    int d = b == BTN_Y ? -1 : 1, st = held[BTN_B] ? 10 : repeats > 12 ? 5 : 1;
     switch (grv_f) {
     case 0: song.groove_lock = (int8_t)(b == BTN_A ? 0 : clampi(song.groove_lock + d * st, -100, 100)); break;
     case 1: song.groove_ghost = (int8_t)(b == BTN_A ? 0 : clampi(song.groove_ghost + d * st, -100, 100)); break;
@@ -195,6 +197,26 @@ int ui_song_open(int n)
     return 1;
 }
 
+/* B + A on SONG: everything kept in the song picked (twice to save over one) */
+static void song_save_here(void)
+{
+    char p[512];
+    song_path(song_no, p, sizeof p);
+    if (songs_there >> song_no & 1 && song_confirm != song_no) {
+        song_confirm = song_no;
+        say("B+A AGAIN TO SAVE OVER SONG %d", song_no + 1);
+        return;
+    }
+    song_confirm = -1;
+    if (song_folder_ready(song_dir) && song_file_save(p, ui_full_bpm())) {
+        songs_there |= 1u << song_no;
+        song_cur_no = song_no;
+        say("SAVED SONG %d", song_no + 1);
+    }
+    else
+        say("SONG %d NOT SAVED: %s", song_no + 1, song_error());
+}
+
 static void play_action(int b, int repeats)
 {
     if (play_f == 3) { /* START: follow the clock's START / STOP, or the clock only */
@@ -205,7 +227,7 @@ static void play_action(int b, int repeats)
         return;
     }
     if (play_f == 2) { /* MIDI: which way the clock goes over USB; A the MIDI pop-up */
-        if (b == BTN_A && !repeats) {
+        if (b == BTN_A && !repeats) { /* (or B + START) */
             mp_open = POP_MIDI, mp_f = 0;
             return;
         }
@@ -235,29 +257,17 @@ static void play_action(int b, int repeats)
     case BTN_A:
         if (repeats)
             break;
+        if (held[BTN_B]) {
+            song_save_here();
+            break;
+        }
         if (!(songs_there >> song_no & 1)) {
             say("SONG %d IS EMPTY", song_no + 1);
             break;
         }
         song_open(song_no);
         break;
-    case BTN_B:
-        if (repeats)
-            break;
-        if (songs_there >> song_no & 1 && song_confirm != song_no) {
-            song_confirm = song_no;
-            say("B AGAIN TO SAVE OVER SONG %d", song_no + 1);
-            break;
-        }
-        song_confirm = -1;
-        if (song_folder_ready(song_dir) && song_file_save(p, ui_full_bpm())) {
-            songs_there |= 1u << song_no;
-            song_cur_no = song_no;
-            say("SAVED SONG %d", song_no + 1);
-        }
-        else
-            say("SONG %d NOT SAVED: %s", song_no + 1, song_error());
-        break;
+
     }
 }
 
@@ -284,8 +294,8 @@ static void chain_rec_toggle(void)
         return;
     }
     engine_chain_rec(1, scene_on);
-    say(live.playing ? "CHAIN REC FROM THE NEXT BAR: LOAD SLOTS, SWITCH SCENES; X ENDS IT"
-                     : "CHAIN REC: START, THEN LOAD SLOTS AND SWITCH SCENES; X ENDS IT");
+    say(live.playing ? "CHAIN REC FROM THE NEXT BAR: LOAD SLOTS, SWITCH SCENES; B+A ENDS IT"
+                     : "CHAIN REC: START, THEN LOAD SLOTS AND SWITCH SCENES; B+A ENDS IT");
 }
 
 void chain_toggle(void)
@@ -310,10 +320,12 @@ static void chain_action(int b, int repeats)
     int n = song.chain_n;
     chain_f = clampi(chain_f, 0, chain_fields() - 1);
     if (chain_f == 0) {
-        if ((b == BTN_A || b == BTN_Y) && !repeats)
-            chain_toggle();
-        else if (b == BTN_X && !repeats)
+        if (repeats)
+            return;
+        if (b == BTN_A && held[BTN_B]) /* B + A: CHAIN REC, the chain kept as you play it */
             chain_rec_toggle();
+        else if (b == BTN_A || b == BTN_X || b == BTN_Y)
+            chain_toggle();
         return;
     }
     int k = chain_f - 1;
@@ -362,12 +374,8 @@ static void chain_action(int b, int repeats)
         return;
     }
     case BTN_A:
-        if (held[BTN_B]) { /* B + A: the entry's pop-up: how it ends, its tempo */
-            b_used = 1;
-            if (!repeats)
-                mp_open = POP_CHAIN, mp_f = 0, chain_pk = k;
+        if (held[BTN_B]) /* (B + START: the entry's pop-up) */
             return;
-        }
         if (!repeats) {
             chain_jump(k);
             say(live.playing ? "CHAIN FROM %d (%c) AT THE NEXT BAR" : "CHAIN FROM %d (%c): START PLAYS IT", k + 1,
@@ -377,10 +385,10 @@ static void chain_action(int b, int repeats)
     }
 }
 
-/* the FILL row: A (or X / Y) opens the FILL & REMIX pop-up on the one picked */
+/* the FILL row: A plays the fill or the remix picked (B + START its pop-up); BOUNCE: X / Y its length, A goes */
 static void fill_action(int b, int repeats)
 {
-    if ((b != BTN_X && b != BTN_Y && b != BTN_A) || repeats)
+    if ((b != BTN_X && b != BTN_Y && b != BTN_A) || repeats || held[BTN_B])
         return;
     if (fill_f == 2) { /* BOUNCE */
         if (b == BTN_A)
@@ -393,8 +401,29 @@ static void fill_action(int b, int repeats)
         }
         return;
     }
-    mp_open = fill_f ? POP_REMIX : POP_FILL;
+    if (b == BTN_A) {
+        if (fill_f)
+            remix_toggle();
+        else
+            fill_toggle();
+    }
+    else
+        say("B+START: THE %s'S SETTINGS  (A PLAYS IT)", fill_f ? "REMIX" : "FILL");
+}
+
+/* B + START: the pop-up of what's picked: the FILL's, the REMIX's, MIDI's, a chain entry's */
+int song_pop(void)
+{
+    if (song_cur == SG_FILL && fill_f < 2)
+        mp_open = fill_f ? POP_REMIX : POP_FILL;
+    else if (song_cur == SG_PLAY && play_f == 2)
+        mp_open = POP_MIDI;
+    else if (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n)
+        mp_open = POP_CHAIN, chain_pk = chain_f - 1;
+    else
+        return 0;
     mp_f = 0;
+    return 1;
 }
 
 static void fill_name(int k, char *val, int n)
@@ -531,7 +560,7 @@ void songpop_button(int b)
         case CP_TEMPO: { /* KEEP, then 40..250 (from KEEP: the tempo now) */
             int t = song.chain_bpm[k];
             int now = (int)lroundf(song.half_time ? song.bpm * 2.f : song.bpm);
-            t = !t ? clampi(now, 40, 250) : t + d * (held[BTN_R2] ? 10 : 1);
+            t = !t ? clampi(now, 40, 250) : t + d * (held[BTN_B] ? 10 : 1);
             song.chain_bpm[k] = (uint8_t)(t < 40 ? 0 : clampi(t, 40, 250));
             break;
         }
@@ -694,7 +723,7 @@ void song_action(int b, int repeats)
     }
     if (song_cur == SG_TEMPO && ts_f == 0) {
         if (b == BTN_X || b == BTN_Y) {
-            float st = repeats > 12 ? 2.f : repeats ? 1.f : 0.5f;
+            float st = held[BTN_B] ? 10.f : repeats > 12 ? 2.f : repeats ? 1.f : 0.5f;
             song.bpm = fminf(250.f, fmaxf(40.f, song.bpm + (b == BTN_X ? st : -st)));
         }
         return;
@@ -713,15 +742,17 @@ void song_action(int b, int repeats)
     int i = song_cur;
     switch (b) {
     case BTN_A:
-        if (!*song_slot_used(&song, i))
-            say("SLOT %c IS EMPTY", 'A' + i);
-        else {
-            slot_load_say(i);
+        if (held[BTN_B]) { /* B + A: the pattern kept here */
+            slot_save(i);
+            say("SAVED PATTERN TO %c", 'A' + i);
         }
+        else if (!*song_slot_used(&song, i))
+            say("SLOT %c IS EMPTY  (B+A SAVES THE PATTERN HERE)", 'A' + i);
+        else
+            slot_load_say(i);
         break;
     case BTN_X:
-        slot_save(i);
-        say("SAVED PATTERN TO %c", 'A' + i);
+        say("SLOT %c: A LOADS, B+A SAVES, R2+Y CLEARS", 'A' + i);
         break;
     case BTN_Y:
         if (held[BTN_R2]) {
@@ -729,7 +760,7 @@ void song_action(int b, int repeats)
             say("CLEARED %c", 'A' + i);
         }
         else
-            say("R2+Y CLEARS %c", 'A' + i);
+            say("SLOT %c: A LOADS, B+A SAVES, R2+Y CLEARS", 'A' + i);
         break;
     }
 }
@@ -945,21 +976,21 @@ const char *song_hint(void)
     if (mp_open)
         return "^v:SETTING  X/Y:CHANGE  A/B:CLOSE";
     if (song_cur < NSLOT)
-        return "A:LOAD  X:SAVE  R2+Y:CLEAR  HOLD MENU:AUDIO";
+        return "A:LOAD  B+A:SAVE  R2+Y:CLEAR  B+R1:PASTE";
     if (song_cur == SG_TEMPO)
-        return ts_f == 0 ? "<>:SETTING  X/Y:TEMPO  R2+X:TAP" : "<>:SETTING  X/Y:SYNC MODE";
+        return ts_f == 0 ? "<>:SETTING  X/Y:TEMPO  B+X/Y:10s  R2+X:TAP" : "<>:SETTING  X/Y:SYNC MODE";
     if (song_cur == SG_GRV)
-        return "<>:SETTING  X/Y:+/-  A:OFF";
+        return "<>:SETTING  X/Y:+/-  B+X/Y:10s  A:OFF";
     if (song_cur == SG_FILL)
-        return fill_f == 2 ? "<>:SETTING  X/Y:LENGTH  A:BOUNCE / STOP" : "<>:SETTING  A:SETTINGS";
+        return fill_f == 2 ? "<>:SETTING  X/Y:LENGTH  A:BOUNCE / STOP" : "<>:SETTING  A:PLAY IT  B+START:SETTINGS";
     if (song_cur == SG_CHAIN) {
         if (chain_f == 0)
-            return engine_chain_rec_state(NULL) ? "X:END CHAIN REC  A:CHAIN ON" : "<>:ENTRY  A:CHAIN ON / OFF  X:REC";
+            return engine_chain_rec_state(NULL) ? "B+A:END CHAIN REC" : "<>:ENTRY  A:CHAIN ON / OFF  B+A:REC";
         if (chain_f > song.chain_n)
             return "<>:ENTRY  A:ADD A SLOT";
-        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:MORE  R2+Y:OUT";
+        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+START:MORE  R2+Y:OUT";
     }
-    static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B:SAVE",
+    static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE",
                                         "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};
     return play[play_f];
 }

@@ -57,7 +57,8 @@ void chain_toggle(void); /* the SONG page's chain on or off, said on screen */
 void remix_toggle(void); /* the one-touch remix on or off, said on screen */
 void fill_toggle(void);  /* the one-touch fill on or off, said on screen */
 void mutate(void);       /* L2 + SELECT: a few small changes to the pattern, said on screen */
-void chan_paste_here(void); /* B + SELECT: the channel copied, on the PATTERN page's channel or the SONG page's slot */
+void chan_copy_here(int v);  /* B + L1: the channel v copied (-1: none here) */
+void chan_paste_here(int v); /* B + R1: the channel copied, on channel v, or into the SONG page's slot picked */
 int song_slot_picked(void); /* the SONG page's slot picked, or -1 */
 /* BOUNCE (src/bounce.c, the rest in ui.h): again while it catches stops it */
 int bounce_busy(void);
@@ -91,7 +92,10 @@ int mix_channel(void);
 void mix_set_channel(int v);
 
 void pattern_action(int b, int repeats);
-void pattern_b_released(void);
+void pattern_roll(void);   /* B + SELECT: a new rhythm for the cell picked */
+void pattern_keep(void);   /* B + A: the pattern kept in the slot playing */
+int chop_pop(void);        /* B + START / B + A on the CHOP stop: the name pop-up (0: not there) */
+int song_pop(void);        /* B + START on the SONG page: the pop-up of what's picked (0: none) */
 void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */
 void steppop_button(int b);
 void steppop_tick(void); /* L1 held in it while it plays: the steps erased as they pass */
