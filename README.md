@@ -165,7 +165,7 @@ These work on every page:
 | L1 / R1 | Previous / next page |
 | START | Play / stop |
 | SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer |
-| R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
+| R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page and in the pop-ups (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
 | L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
 | B + SELECT | Paste the channel copied (B + A on the PATTERN page) on the PATTERN page's channel, or into the SONG page's slot picked |
 | L2 + R1 | **PADS**: the d-pad and the face buttons as eight pads playing a channel live (a break's slices from its SLICE on, the bass a minor scale from its root); L1 / R1 the channel, SELECT **REC**, START plays, MENU (or L2 + R1) closes. With REC on, while it plays, what the pads play and the notes coming in over MIDI (channels 1-5) go into the channel's steps where they were heard, each with its slice or note locked (a Euclidean channel switches to steps). The footer shows REC while it is on |

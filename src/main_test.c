@@ -3984,13 +3984,13 @@ int main(int argc, char **argv)
         cell_step_sync(p, 0, ROW_HIT);
         p->param[0][B_MODE] = MODE_FIX, p->param[0][B_SLICE] = 0;
         p->cell[0][ROW_ROLL].on = p->cell[0][ROW_ALT].on = 0;
-        p->lock_slice[0][4] = 3 + 1;
+        p->lock[0][4].slice = 3 + 1;
         pattern_set_step(p, V_BASS, 1);
         p->cell[V_BASS][ROW_HIT].steps = 16;
         p->step_mask[V_BASS][ROW_HIT] = 1u;
         cell_step_sync(p, V_BASS, ROW_HIT);
         p->cell[V_BASS][ROW_ALT].on = 0;
-        p->lock_pitch[V_BASS][0] = LOCK_PITCH0 + 7;
+        p->lock[V_BASS][0].pitch = LOCK_PITCH0 + 7;
         int root = 12 * (p->param[V_BASS][S_OCT] + 1) + p->param[V_BASS][S_ROOT];
         engine_set_playing(1);
         live.step = 0;
@@ -4005,12 +4005,12 @@ int main(int argc, char **argv)
         /* step 0's chance 5%: far fewer hits over 32 bars */
         p->step_mask[0][ROW_HIT] = 1u;
         cell_step_sync(p, 0, ROW_HIT);
-        p->lock_skip[0][0] = 95;
+        p->lock[0][0].skip = 95;
         int t0 = live.trig_count[0];
         while (live.step < 16 * 33)
             engine_render(lp, 64);
         int fewer = live.trig_count[0] - t0 < 12;
-        p->lock_skip[0][0] = 0;
+        p->lock[0][0].skip = 0;
         /* the pop-up: SELECT to SLICE, X on HIT step 2 locks slice 1 (the channel's own) and sets the step */
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
@@ -4018,7 +4018,7 @@ int main(int argc, char **argv)
         TAP(BTN_DOWN), TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         TAP(BTN_SELECT);
         TAP(BTN_X), TAP(BTN_X);
-        int lock = p->lock_slice[0][2] == 2 && (p->step_mask[0][ROW_HIT] >> 2 & 1u);
+        int lock = p->lock[0][2].slice == 2 && (p->step_mask[0][ROW_HIT] >> 2 & 1u);
         ui_draw(fb);
         char lpth[600];
         snprintf(lpth, sizeof lpth, "%s/step_locks.ppm", out);
@@ -4036,9 +4036,9 @@ int main(int argc, char **argv)
         }
         ui_button(BTN_L1, 0);
         int erased = (p->step_mask[0][ROW_HIT] & 0xffffu) == 0;
-        TAP(BTN_B); /* closed, then undone */
-        WITH(BTN_R2, BTN_SELECT);
-        int er_undo = (p->step_mask[0][ROW_HIT] & 0xffffu) == 0x1111u;
+        WITH(BTN_R2, BTN_SELECT); /* undone in the pop-up */
+        int er_undo = (p->step_mask[0][ROW_HIT] & 0xffffu) == 0x1111u && steppop_is_open();
+        TAP(BTN_B);
         /* PADS: L2 + R1; REC on; pad A on BRK3 (a Euclidean lane: to steps) as it plays; a MIDI note on BRK2 too */
         while (pattern_channel() != 2)
             TAP(BTN_DOWN);
@@ -4047,15 +4047,13 @@ int main(int argc, char **argv)
         TAP(BTN_SELECT);
         int recon = ui_rec();
         p->step_seq[2] = 0;
-        engine_set_playing(1); /* (a clock thread left from before may have stopped it) */
         TAP(BTN_A);
         int pad_sl = (p->param[2][B_SLICE] + 7) % (param_max(2, B_SLICE) + 1), padrec = 0, midirec = 0;
         for (int k = 0; k < MAX_STEPS; k++)
-            padrec |= p->step_seq[2] && (p->step_mask[2][ROW_HIT] >> k & 1u) && p->lock_slice[2][k] == pad_sl + 1;
-        engine_set_playing(1);
+            padrec |= p->step_seq[2] && (p->step_mask[2][ROW_HIT] >> k & 1u) && p->lock[2][k].slice == pad_sl + 1;
         ui_rec_note(1, NOTE_SLICE0 + 5);
         for (int k = 0; k < MAX_STEPS; k++)
-            midirec |= p->step_seq[1] && (p->step_mask[1][ROW_HIT] >> k & 1u) && p->lock_slice[1][k] == 6;
+            midirec |= p->step_seq[1] && (p->step_mask[1][ROW_HIT] >> k & 1u) && p->lock[1][k].slice == 6;
         ui_draw(fb);
         snprintf(lpth, sizeof lpth, "%s/pads.ppm", out);
         write_ppm(lpth, fb);

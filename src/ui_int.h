@@ -71,6 +71,8 @@ int groove_kept(void);
 void text_c(int cx, int y, const char *s, uint32_t c, int font);
 void text_r(int rx, int y, const char *s, uint32_t c, int font);
 /* order: the params in the order they're laid out, or NULL for 0..n-1 */
+void pop_frame(int x, int y, int w, int h, uint32_t ring);
+void ui_field(int x, int y, int w, int h, int sel, uint32_t ring, const char *name, const char *val, uint32_t vc);
 void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh);
 
 /* the pages */

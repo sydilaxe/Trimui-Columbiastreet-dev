@@ -84,6 +84,14 @@ typedef struct {
 
 #define NSCENE 2 /* mute scenes M1, M2 */
 
+/* a step lane's HIT step's own settings, all 0 (none) as it starts:
+ *   slice  a break's slice for that step, + 1
+ *   pitch  LOCK_PITCH0 + semitones: added to a break's PITCH; the bass's note from its root (the riff left out)
+ *   skip   the chance (in %) that step is left out, as a cell's PROB */
+typedef struct {
+    uint8_t slice, pitch, skip;
+} StepLock;
+
 /* one pattern: what the slots A..J store and recall */
 typedef struct {
     Cell cell[NV][NROW];
@@ -108,13 +116,7 @@ typedef struct {
      *              (the rotation goes into the steps, which then turn themselves: cell_step_turn) */
     uint32_t step_mask[NV][NROW + 1];
     uint8_t step_seq[NV];
-    /* each HIT step's locks on a step lane (by its bit in step_mask), all 0 (none) as it starts:
-     *   lock_slice  a break's slice for that step, + 1
-     *   lock_pitch  LOCK_PITCH0 + semitones: added to a break's PITCH; the bass's note from its root (the riff left out)
-     *   lock_skip   the chance (in %) that step is left out, as a cell's PROB */
-    uint8_t lock_slice[NV][MAX_STEPS];
-    uint8_t lock_pitch[NV][MAX_STEPS];
-    uint8_t lock_skip[NV][MAX_STEPS];
+    StepLock lock[NV][MAX_STEPS]; /* each HIT step's locks on a step lane, by its bit in step_mask */
 } Pattern;
 #define LOCK_PITCH0 64
 #define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */

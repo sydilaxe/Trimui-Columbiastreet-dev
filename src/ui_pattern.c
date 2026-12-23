@@ -49,7 +49,7 @@ static struct {
     uint8_t riff_n;
     int steps;                 /* from the step sequencer: its steps */
     uint32_t mask[NROW + 1];
-    uint8_t lslice[MAX_STEPS], lpitch[MAX_STEPS], lskip[MAX_STEPS]; /* its steps' locks */
+    StepLock lock[MAX_STEPS]; /* its steps' locks */
 } clip;
 
 static void chan_copy(int v)
@@ -65,9 +65,7 @@ static void chan_copy(int v)
     clip.riff_n = p->riff_n;
     clip.steps = p->step_seq[v];
     memcpy(clip.mask, p->step_mask[v], sizeof clip.mask);
-    memcpy(clip.lslice, p->lock_slice[v], sizeof clip.lslice);
-    memcpy(clip.lpitch, p->lock_pitch[v], sizeof clip.lpitch);
-    memcpy(clip.lskip, p->lock_skip[v], sizeof clip.lskip);
+    memcpy(clip.lock, p->lock[v], sizeof clip.lock);
     say("%s COPIED  B+SELECT: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
 }
 
@@ -81,9 +79,7 @@ static int chan_paste(Pattern *p, int v)
     /* the lane comes with its sequencer, and its steps */
     p->step_seq[v] = (uint8_t)clip.steps;
     memcpy(p->step_mask[v], clip.mask, sizeof clip.mask);
-    memcpy(p->lock_slice[v], clip.lslice, sizeof clip.lslice);
-    memcpy(p->lock_pitch[v], clip.lpitch, sizeof clip.lpitch);
-    memcpy(p->lock_skip[v], clip.lskip, sizeof clip.lskip);
+    memcpy(p->lock[v], clip.lock, sizeof clip.lock);
     if ((v == V_BASS) != (clip.v == V_BASS))
         return 2;
     memcpy(p->param[v], clip.param, sizeof clip.param);
@@ -175,14 +171,20 @@ static void step_tap(int v)
 /* a step's lock as text ("" none): SLICE 1-based, PITCH +n, CHANCE n% */
 static void lock_text(int v, int bit, int layer, char *s, int n)
 {
-    const Pattern *p = &song.pat;
+    const StepLock *L = &song.pat.lock[v][bit];
     s[0] = 0;
-    if (layer == LY_SLICE && p->lock_slice[v][bit])
-        snprintf(s, (size_t)n, "%d", p->lock_slice[v][bit]);
-    else if (layer == LY_PITCH && p->lock_pitch[v][bit])
-        snprintf(s, (size_t)n, "%+d", p->lock_pitch[v][bit] - LOCK_PITCH0);
-    else if (layer == LY_CHANCE && p->lock_skip[v][bit])
-        snprintf(s, (size_t)n, "%d", 100 - p->lock_skip[v][bit]);
+    if (layer == LY_SLICE && L->slice)
+        snprintf(s, (size_t)n, "%d", L->slice);
+    else if (layer == LY_PITCH && L->pitch)
+        snprintf(s, (size_t)n, "%+d", L->pitch - LOCK_PITCH0);
+    else if (layer == LY_CHANCE && L->skip)
+        snprintf(s, (size_t)n, "%d", 100 - L->skip);
+}
+
+static int step_locked(const Pattern *p, int v, int bit)
+{
+    const StepLock *L = &p->lock[v][bit];
+    return L->slice || L->pitch || L->skip;
 }
 
 /* X / Y on the HIT row's step k with a lock layer: the step set, and its lock changed */
@@ -193,13 +195,13 @@ static void lock_adjust(int v, int k, int d)
     char t[16];
     switch (sp_layer) {
     case LY_SLICE: {
-        int x = p->lock_slice[v][i], hi = param_max(v, B_SLICE) + 1;
+        int x = p->lock[v][i].slice, hi = param_max(v, B_SLICE) + 1;
         x = x ? x + d : d > 0 ? p->param[v][B_SLICE] + 1 : 0; /* from none: the channel's own slice */
-        p->lock_slice[v][i] = (uint8_t)clampi(x, 0, hi);
+        p->lock[v][i].slice = (uint8_t)clampi(x, 0, hi);
         break;
     }
     case LY_PITCH: {
-        int x = p->lock_pitch[v][i];
+        int x = p->lock[v][i].pitch;
         if (v == V_BASS) /* the bass: none, then a note from the root (none below the lowest) */
             x = !x ? LOCK_PITCH0 : x + d < LOCK_PITCH0 + RIFF_LO ? 0 : clampi(x + d, 0, LOCK_PITCH0 + RIFF_HI);
         else { /* a break: + semitones, 0 none */
@@ -207,10 +209,10 @@ static void lock_adjust(int v, int k, int d)
             st = clampi(st, RIFF_LO, RIFF_HI);
             x = st ? LOCK_PITCH0 + st : 0;
         }
-        p->lock_pitch[v][i] = (uint8_t)x;
+        p->lock[v][i].pitch = (uint8_t)x;
         break;
     }
-    default: p->lock_skip[v][i] = (uint8_t)clampi(p->lock_skip[v][i] - 5 * d, 0, 95); break; /* X: likelier */
+    default: p->lock[v][i].skip = (uint8_t)clampi(p->lock[v][i].skip - 5 * d, 0, 95); break; /* X: likelier */
     }
     lock_text(v, i, sp_layer, t, sizeof t);
     say("%s STEP %d  %s %s%s", voice_names[v], k + 1, layer_names[sp_layer], t[0] ? t : "AS SET",
@@ -324,9 +326,7 @@ void draw_steppop(void)
     int v = sp_v, steps = song.pat.step_seq[v];
     int x = 16, y = 58, w = SCREEN_W - 32, rh = 56, h = 116 + NCOL * rh;
     uint32_t col = vcol[v];
-    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
-    gfx_fill(x, y, w, h, C_PANEL);
-    gfx_rect(x, y, w, h, 2, col);
+    pop_frame(x, y, w, h, col);
     char s[48];
     snprintf(s, sizeof s, "%s SEQUENCER", voice_names[v]);
     gfx_text(x + 14, y + 10, s, C_TEXT, FONT_SMALL);
@@ -336,9 +336,7 @@ void draw_steppop(void)
     }
     /* the sequencer: either, the one in use lit */
     int fy = y + 38, sel = sp_row == 0;
-    gfx_fill(x + 12, fy, w - 24, 32, sel ? C_PANEL2 : C_PANEL);
-    gfx_rect(x + 12, fy, w - 24, 32, sel ? 2 : 1, sel ? col : C_LINE);
-    gfx_text(x + 20, fy + 5, "SEQ", sel ? C_TEXT : C_DIM, FONT_SMALL);
+    ui_field(x + 12, fy, w - 24, 32, sel, col, "SEQ", NULL, 0);
     text_r(x + w / 2 + 40, fy + 5, "EUCLID", steps ? C_DIM : col, FONT_SMALL);
     text_r(x + w - 24, fy + 5, "STEPS", steps ? col : C_DIM, FONT_SMALL);
     for (int r = 0; r < NCOL; r++) {
@@ -365,8 +363,7 @@ void draw_steppop(void)
                 lock_text(v, bit, sp_layer, t, sizeof t);
                 if (t[0] && gfx_text_w(t, FONT_SMALL) <= x1 - x0)
                     text_c((x0 + x1) / 2, gy + gh / 2 - 11, t, 0x000000, FONT_SMALL);
-                else if (t[0] || (sp_layer == LY_LEN && (song.pat.lock_slice[v][bit] || song.pat.lock_pitch[v][bit] ||
-                                                         song.pat.lock_skip[v][bit])))
+                else if (t[0] || (sp_layer == LY_LEN && step_locked(&song.pat, v, bit)))
                     gfx_fill(x0 + 2, gy + 2, 5, 5, 0x000000);
             }
             if (i == k)

@@ -668,6 +668,9 @@ void ui_button(int b, int down)
         if (b == BTN_B)
             b_used = 1;
     }
+    else if (down && held[BTN_R2] && (b == BTN_SELECT || b == BTN_START) &&
+             (padpop_is_open() || steppop_is_open() || songpop_is_open()))
+        undo_step(b == BTN_START); /* undo and redo work in the pop-ups as on the pages */
     else if (padpop_is_open()) { /* the pads take every button, up and down */
         padpop_button(b, down);
         if (b == BTN_B)
@@ -904,6 +907,25 @@ static void draw_toast(void)
     text_c(SCREEN_W / 2, y + 6, toast, C_TEXT, FONT_SMALL);
 }
 
+/* a pop-up's frame: the page dimmed behind it, its panel and its border */
+void pop_frame(int x, int y, int w, int h, uint32_t ring)
+{
+    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
+    gfx_fill(x, y, w, h, C_PANEL);
+    gfx_rect(x, y, w, h, 2, ring);
+}
+
+/* a row's field: its box (ringed when picked), its name and its value (none: NULL) */
+void ui_field(int x, int y, int w, int h, int sel, uint32_t ring, const char *name, const char *val, uint32_t vc)
+{
+    int ty = y + (h - 22) / 2; /* (the small font is 22 high) */
+    gfx_fill(x, y, w, h, sel ? C_PANEL2 : C_PANEL);
+    gfx_rect(x, y, w, h, sel ? 2 : 1, sel ? ring : C_LINE);
+    gfx_text(x + 8, ty, name, sel ? C_TEXT : C_DIM, FONT_SMALL);
+    if (val)
+        text_r(x + w - 8, ty, val, vc, FONT_SMALL);
+}
+
 void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh)
 {
     for (int i = 0; i < n; i++) {
@@ -947,9 +969,7 @@ static void draw_update(void)
         return;
     int st = upd->state, w = 500, h = 230, x = (SCREEN_W - w) / 2, y = 120;
     char s[200];
-    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
-    gfx_fill(x, y, w, h, C_PANEL);
-    gfx_rect(x, y, w, h, 2, C_ACCENT);
+    pop_frame(x, y, w, h, C_ACCENT);
     snprintf(s, sizeof s, "V%s IS OUT", upd->latest);
     text_c(SCREEN_W / 2, y + 16, s, C_ACCENT, FONT_LARGE);
     text_c(SCREEN_W / 2, y + 58, "THIS IS V" CS_VERSION, C_DIM, FONT_SMALL);

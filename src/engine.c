@@ -279,19 +279,16 @@ void cell_step_turn(Pattern *p, int v, int r, int dir)
     Cell *c = pattern_cell(p, v, r);
     int n = c->steps < 1 ? 1 : c->steps;
     uint32_t m = p->step_mask[v][r] & low_bits(n), t = 0;
-    uint8_t ls[MAX_STEPS], lp[MAX_STEPS], lk[MAX_STEPS];
+    StepLock lk[MAX_STEPS];
     for (int i = 0; i < n; i++) {
         int j = ((i + dir) % n + n) % n;
         if (m >> i & 1u)
             t |= 1u << j;
-        ls[j] = p->lock_slice[v][i], lp[j] = p->lock_pitch[v][i], lk[j] = p->lock_skip[v][i];
+        lk[j] = p->lock[v][i];
     }
     p->step_mask[v][r] = (p->step_mask[v][r] & ~low_bits(n)) | t;
-    if (r == ROW_HIT) { /* its locks go round with the steps */
-        memcpy(p->lock_slice[v], ls, (size_t)n);
-        memcpy(p->lock_pitch[v], lp, (size_t)n);
-        memcpy(p->lock_skip[v], lk, (size_t)n);
-    }
+    if (r == ROW_HIT) /* its locks go round with the steps */
+        memcpy(p->lock[v], lk, sizeof lk[0] * (size_t)n);
     cell_step_sync(p, v, r);
 }
 
@@ -306,7 +303,7 @@ void step_locks_clear(Pattern *p, int v, int bit)
 {
     if (bit < 0 || bit >= MAX_STEPS)
         return;
-    p->lock_slice[v][bit] = p->lock_pitch[v][bit] = p->lock_skip[v][bit] = 0;
+    memset(&p->lock[v][bit], 0, sizeof p->lock[v][bit]);
 }
 
 int cell_step_flip(Pattern *p, int v, int r, int pos)
@@ -334,11 +331,8 @@ void pattern_set_step(Pattern *p, int v, int on)
         return;
     for (int r = 0; r <= ROW_ACC; r++) {
             Cell *c = pattern_cell(p, v, r);
-            if (on && r == ROW_HIT) { /* no locks to start with */
-                memset(p->lock_slice[v], 0, sizeof p->lock_slice[v]);
-                memset(p->lock_pitch[v], 0, sizeof p->lock_pitch[v]);
-                memset(p->lock_skip[v], 0, sizeof p->lock_skip[v]);
-            }
+            if (on && r == ROW_HIT) /* no locks to start with */
+                memset(p->lock[v], 0, sizeof p->lock[v]);
             if (on) { /* what it plays now, as steps, turned as it was (a cell off: none) */
                 uint32_t m = 0;
                 for (int i = 0; i < c->steps && c->on; i++)
@@ -1938,9 +1932,9 @@ static void play_step(int s, int mode)
         if (flags)
             flags = chance(v, flags);
         int li = flags ? lock_at(v, ps) : -1;
-        if (li >= 0 && song.pat.lock_skip[v][li]) { /* the step's own chance: the hit and its roll and ALT */
+        if (li >= 0 && song.pat.lock[v][li].skip) { /* the step's own chance: the hit and its roll and ALT */
             prng ^= prng << 13, prng ^= prng >> 17, prng ^= prng << 5;
-            if ((int)(prng % 100u) < song.pat.lock_skip[v][li])
+            if ((int)(prng % 100u) < song.pat.lock[v][li].skip)
                 flags = 0;
         }
         if (chops >> v & 1) {
@@ -1961,8 +1955,10 @@ static void play_step(int s, int mode)
                 brk_ghost(v, gv);
             continue;
         }
-        if (li >= 0)
-            lk_slice = song.pat.lock_slice[v][li] ? song.pat.lock_slice[v][li] - 1 : -1, lk_pitch = song.pat.lock_pitch[v][li];
+        if (li >= 0) {
+            const StepLock *L = &song.pat.lock[v][li];
+            lk_slice = L->slice ? L->slice - 1 : -1, lk_pitch = L->pitch;
+        }
         if (v == V_BASS)
             bass_trigger(flags, s);
         else {
@@ -2825,9 +2821,9 @@ void song_clamp(void)
         }
         p->acc_depth[v] = (uint8_t)clampi(p->acc_depth[v], 0, 100);
         for (int i = 0; i < MAX_STEPS; i++) {
-            p->lock_skip[v][i] = (uint8_t)clampi(p->lock_skip[v][i], 0, 95);
-            if (p->lock_pitch[v][i])
-                p->lock_pitch[v][i] = (uint8_t)clampi(p->lock_pitch[v][i], LOCK_PITCH0 + RIFF_LO, LOCK_PITCH0 + RIFF_HI);
+            p->lock[v][i].skip = (uint8_t)clampi(p->lock[v][i].skip, 0, 95);
+            if (p->lock[v][i].pitch)
+                p->lock[v][i].pitch = (uint8_t)clampi(p->lock[v][i].pitch, LOCK_PITCH0 + RIFF_LO, LOCK_PITCH0 + RIFF_HI);
         }
     }
     p->riff_n = (uint8_t)clampi(p->riff_n, 0, RIFF_MAX);

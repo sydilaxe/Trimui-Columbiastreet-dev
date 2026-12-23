@@ -52,9 +52,9 @@ int rec_hit(int v, int x)
     }
     int i = cell_step_set(p, v, ROW_HIT, (int)floor(ui_heard() + 0.5));
     if (v == V_BASS)
-        p->lock_pitch[v][i] = (uint8_t)(LOCK_PITCH0 + clampi(x - bass_root(), RIFF_LO, RIFF_HI));
+        p->lock[v][i].pitch = (uint8_t)(LOCK_PITCH0 + clampi(x - bass_root(), RIFF_LO, RIFF_HI));
     else
-        p->lock_slice[v][i] = (uint8_t)(x + 1);
+        p->lock[v][i].slice = (uint8_t)(x + 1);
     changed = 1;
     return 1;
 }
@@ -122,9 +122,7 @@ void draw_padpop(void)
         return;
     int v = pp_v, x = 40, y = 70, w = SCREEN_W - 80, h = 320;
     uint32_t col = vcol[v];
-    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
-    gfx_fill(x, y, w, h, C_PANEL);
-    gfx_rect(x, y, w, h, 2, rec ? C_MUTE : col);
+    pop_frame(x, y, w, h, rec ? C_MUTE : col);
     char s[48];
     snprintf(s, sizeof s, "PADS  < %s >", voice_names[v]);
     gfx_text(x + 14, y + 10, s, col, FONT_SMALL);
