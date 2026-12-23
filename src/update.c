@@ -605,9 +605,9 @@ int update_unzip(const unsigned char *zip, long len, const char *dir, char *err,
         }
         snprintf(tmp, sizeof tmp, "%s.new", path);
         if (make_parents(dir, rel, made, &nmade) || write_file(tmp, buf, (long)usize)) {
+            snprintf(err, errlen, "couldn't write %s (%s)", rel, strerror(errno));
             free(buf);
             unlink(tmp);
-            snprintf(err, errlen, "couldn't write %s (%s)", rel, strerror(errno));
             goto out;
         }
         free(buf);
