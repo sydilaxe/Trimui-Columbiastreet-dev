@@ -65,7 +65,7 @@ sample, and three channels at once from two input pairs and the output (`sampler
 and has room (its own 32: `MAX_SET_BANKS`; `MAX_BANKS` keeps four more for REC1-REC4), a recording is one more
 break of the set's (S01, S02..., `breaks_set_add_name`), written into its folder as `Snn_<bars>BAR.wav`; the
 SET stop's + NEW SET makes an empty one (`breaks_new_set`: `breaks/SAMPLESn` with a `.sampleset` mark, listed and
-loaded while empty, with a silent EMPTY bank the first recording replaces). The CHOP stop's A opens brickio's name
+loaded while empty, with a silent EMPTY bank the first recording replaces). The CHOP stop's B + A opens brickio's name
 pop-up (`namepop`, drawn and fed by `src/ui_chop.c`, `ui_modal()` while it is up): the channel's break, a recording in `rec/`
 or a break of a user set (not DIRT), renamed and moved into a set folder or a new one (`breaks_bank_file`,
 `breaks_bank_move`, keeping what followed the old name's first `_`); `make test` checks it (`name pop-up`).
@@ -116,7 +116,7 @@ names and colours (`fill_style_rgb`, also the LEDs' while one plays) are in `src
 follow the counts. Undo and redo (`src/ui_undo.c`) keep the bytes of `song` each press changed (`undo_begin` /
 `undo_end` around every action, the mutes and solos left out), R2 + SELECT / R2 + START; an edit of a pattern that has
 switched since (`live.pat_gen`) leaves `song.pat` alone. Mutate (`pattern_mutate`, L2 + SELECT, CC 83), copy and paste
-of a channel (B + A, B + SELECT, `src/ui_pattern.c`), the riff from MIDI channel 5 on the riff stop (`midi_take_note`,
+of a channel (B + L1, B + R1, `src/ui_pattern.c`), the riff from MIDI channel 5 on the riff stop (`midi_take_note`,
 `ui_midi_note`) and the bounce (`engine_bounce`, frame-exact from a bar line; `src/bounce.c` writes `bounce/BOUNCEnnn.wav`
 on a thread) are checked by `make test` (`undo`, `chain endings`, `more styles`, `mutate`, `riff from keys`,
 `copy and paste`, `bounce`).
@@ -136,16 +136,16 @@ its hits and the MIDI notes in (`midi_take_note` now carries channels 1-5; `ui_r
 or note locked; R2 tapped sets REPEAT, a held pad repeating on the grid from the engine (`engine_pad_repeat`, `rep_step` in
 `fire_step`), recorded by `padpop_tick`. Each chain
 entry's tempo (`Song.chain_bpm`, `chain_ramp`: a jump or a glide over its first bar, `chain_tempo` / `glide_step`) is set
-in its pop-up on the SONG page (B + A, `POP_CHAIN`). The pop-ups draw with `pop_frame` and `ui_field` (`src/ui.c`), and
+in its pop-up on the SONG page (B + START, `POP_CHAIN`). The pop-ups draw with `pop_frame` and `ui_field` (`src/ui.c`), and
 R2 + SELECT / START undo and redo in them as on the pages. With no step lanes, locks or chain tempos the sound is as before;
 `make test` checks them (`step locks`, `step conditions`).
 
 v0.17 appended to `Song` each chain entry's mute scene (`chain_scene`, put on by `chain_bar`; `ui_tick` shows it as on)
 and each break channel's choke group (`choke`, the MIX page's CHOKE: `brk_play_ex` lets go of the others in its group);
-both 0, none, as before. CHAIN REC (X on the SONG page's CHAIN, `engine_chain_rec`) records the slots loaded
+both 0, none, as before. CHAIN REC (B + A on the SONG page's CHAIN, `engine_chain_rec`) records the slots loaded
 (`cr_slot_loaded`, from `fire_step`'s switch) and the scenes switched (`engine_chain_rec_scene`, from `scene_toggle`) into
 entries kept aside (`cr_*`) and written as the chain when it ends (`cr_finish`), so the press that ends it is one edit to
-undo. The SEQUENCER pop-up copies a HIT step's locks (R2 + A) and pastes them (R2 + X, R2 + Y on every step set).
+undo. The SEQUENCER pop-up copies a HIT step's locks (B + L1) and pastes them (B + R1; again, on every step set).
 `make test` checks them (`chain rec`). `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
