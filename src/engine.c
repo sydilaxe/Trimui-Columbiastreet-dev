@@ -11,9 +11,11 @@
 #include "breaks.h"
 
 /* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, "CST3" from v0.13, when they grew the ACC
- * cells, the chances and the bass's own riff, and "CST4" from v0.16, when they grew the step sequencer: older builds
- * then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
-#define SONG_MAGIC 0x34545343u    /* "CST4" */
+ * cells, the chances and the bass's own riff, "CST4" from v0.16 (released as v0.9.0), when they grew the step
+ * sequencer, and "CST5" after it, when the steps grew their locks (and Song the chain's tempos, scenes and the choke
+ * groups after it): older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
+#define SONG_MAGIC 0x35545343u    /* "CST5": the steps' locks */
+#define SONG_MAGIC_V4 0x34545343u /* "CST4": v0.9.0, the steps without their locks */
 #define SONG_MAGIC_V3 0x33545343u /* "CST3": v0.13 .. v0.15 */
 #define SONG_MAGIC_V2 0x32545343u /* "CST2": v0.12 */
 #define SONG_MAGIC_V1 0x31545343u /* "CST1": up to v0.11 */
@@ -3314,7 +3316,10 @@ int song_save(const char *path)
  * what is new off (0). Returns the size the song has in this layout, so the checks for older versions still work */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
-    const size_t old_pat = from == 1 ? sizeof(PatternV11) : from == 2 ? sizeof(PatternV12) : PATTERN_V13_SIZE;
+    const size_t old_pat = from == 1   ? sizeof(PatternV11)
+                           : from == 2 ? sizeof(PatternV12)
+                           : from == 3 ? PATTERN_V13_SIZE
+                                       : PATTERN_V16_SIZE;
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
     size_t ends[1 + NSLOT];  /* where each old pattern ended */
@@ -3338,7 +3343,7 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
             memcpy((dst)->mute, t_.mute, sizeof t_.mute);              \
         }                                                              \
         else if (o + old_pat <= n)                                     \
-            memcpy((dst), in + o, from == 2 ? offsetof(Pattern, acc) : old_pat); \
+            memcpy((dst), in + o, from == 2 ? offsetof(Pattern, acc) : from == 4 ? offsetof(Pattern, lock) : old_pat); \
         o += old_pat, w += sizeof(Pattern);                            \
         ends[np++] = o;                                                \
     } while (0)
@@ -3374,14 +3379,18 @@ static int song_read(const char *path, Song *s)
     memset(s, 0, sizeof *s);
     memset(nm, 0, sizeof nm);
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
-    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3)) {
-        /* up to v0.15: read as it was saved, then each pattern widened */
+    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4)) {
+        /* up to v0.9.0: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
         uint32_t at = hdr[1];
         if (ok)
-            hdr[1] = (uint32_t)song_upgrade(raw, hdr[1], s, hdr[0] == SONG_MAGIC_V1 ? 1 : hdr[0] == SONG_MAGIC_V2 ? 2 : 3);
+            hdr[1] = (uint32_t)song_upgrade(raw, hdr[1], s,
+                                            hdr[0] == SONG_MAGIC_V1   ? 1
+                                            : hdr[0] == SONG_MAGIC_V2 ? 2
+                                            : hdr[0] == SONG_MAGIC_V3 ? 3
+                                                                      : 4);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {

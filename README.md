@@ -6,7 +6,7 @@ A five-channel jungle sequencer for the TrimUI Brick, Brick Hammer and Brick Pro
 Four break channels play slices of sampled drum breaks: the Amen and other loops, chopped at their
 hits. The fifth channel is a bass: a sub, a Reese, an 808, an FM growl, or one of 20 jungle bass
 samples, played through a short riff. Each channel is sequenced by three polymetric Euclidean
-cells (or, a channel at a time, as a step sequencer):
+cells and an accent cell (or, a channel at a time, as a step sequencer):
 
 - **HIT** plays a slice.
 - **ROLL** ratchets it: snare rolls, ×2 up to ×8 in one step.
@@ -20,7 +20,7 @@ songs, and the unit syncs tempo over Wi-Fi with HI5 and
 Jaffedrone, leads other gear from a mono + clock-pulse output, and sends and follows MIDI clock
 over USB.
 
-**Latest release:** [v0.7.0](../../releases/tag/v0.7.0) · [all releases](../../releases)
+**Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases) · each release has this manual as a PDF
 
 ## Install
 
@@ -266,7 +266,8 @@ M1 and R2 + R1 as M2 (R2 + F1 / F2 does the same on any page). F1 switches M1 on
 its mutes and solos. F1 again switches it off, and the mutes and solos come back as they were. F2
 does the same for M2; pressing F2 while M1 is on swaps straight to M2, and off then goes back to how
 things were before either. Without F1 and F2 (the Miyoo, a keyboard), R2 + L1 / R1 switch the
-scenes from any page but MIX. The header shows M1 and M2 once saved, lit while on, and F1's and
+scenes from any page but MIX. The header shows M1 and M2 once saved, lit while on (with the GRV and 1/2 badges; the SYNC badge gives way when they
+leave no room for it), and F1's and
 F2's own LEDs light while their scene is on. The scenes are saved with the song.
 
 Until you save over them, **M1 (F1) is the bass alone** (every break channel muted) and **M2 (F2)
@@ -405,7 +406,8 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB
     and 8:1, 2 ms attack), with make-up gain. The bar under it shows the gain reduction.
 - **BASS**: WAVE, ROOT, OCTAVE and a RIFF (a short note pattern; each hit plays the next note,
-  restarting every two bars): one of the presets, or **USER**, your own. Up from the first row is
+  restarting every two bars): one of the presets (ROOT, OCTAVE, DUB, MINOR, DROP, RISE, SIREN, DREAD, FIFTHS,
+  ROLLER), or **USER**, your own. Up from the first row is
   the riff's notes: left / right picks one, X / Y move it a semitone (below the lowest, two octaves
   down, a rest: --), B + X / Y an octave, A plays it, R2 + Y takes it out; on **+** after them, A adds
   one (up to eight). Editing a preset copies it into USER first, so you start from it. Notes played on
@@ -413,7 +415,7 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   **+**, one more), an octave at a time into its range. LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
-- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN and TRIM) and the master
+- **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN, TRIM and CHOKE) and the master
   (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). A mutes, B solos; R2 + L1 / R1
   saves the mutes and solos as mute scene M1 / M2.
   - **IN** plays the live input through that break channel: **OFF** (the default), **THRU**, **GATED**,
@@ -426,7 +428,7 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
   CHAIN, the FILL row, TEMPO and the Wi-Fi SYNC mode (one row), the GROOVE row and the last row,
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
-  - **CHAIN** plays the slots as a song: each entry a slot for 1-16 bars, then the next, round
+  - **CHAIN** plays the slots as a song: up to 16 entries, each a slot for 1-16 bars, then the next, round
     again. A on CHAIN turns it on or off. **X on CHAIN records it** (CHAIN REC, the field red): from the next bar
     line, or from START when stopped, the slot playing, each slot you load and each mute scene you switch
     (F1 / F2) become its entries, each as many bars as it played (a scene from its nearest bar line; longer than
@@ -540,7 +542,7 @@ the lock and the ghosts on any page (and R2 + A keeps the one playing), and R2 +
 pattern to a slot saves its groove too, so each slot can be a variation of the same beat: the same
 cells with more ghosts, or locked to the clave. The GRV badge lights while a groove plays, and the
 footer shows the kept one: B80 is the lock 80% toward the breakbeats (C the clave), >39 ghost notes
-39% after the hits (< before), SW58 a 58% swing, BR40 the breath at 40. The stick, pushed without R2, plays over the kept groove on the way
+39% after the hits (< before), SW58 a 58% swing, BR40 the breath at 40 (just GRV when the page's keys leave no room for it). The stick, pushed without R2, plays over the kept groove on the way
 it is pushed and goes back to it when let go.
 
 On the **Brick**, which has no sticks, **L2 stands in for them**. L2 tapped alone plays the fill; L2 + the
@@ -840,8 +842,11 @@ compares with the latest release's tag to tell whether it's out of date, so ther
 bump first. A tag must be `v` and dotted numbers. Plain builds use `CS_VERSION` in `src/engine.h`
 (`make version` prints the version a build gets); keep it, and the README's **Latest release** line, at the latest release (CI checks the two match). Releases are full releases marked Latest, since the updater and `install.sh`
 read GitHub's latest release, and that skips pre-releases. They have
-`ColumbiaStreet-mustardos-brick.muxapp` and `ColumbiaStreet-mustardos-brickpro.muxapp` attached and `.github/release-notes.md` as their notes. Running again for the same tag replaces
-the packages.
+`ColumbiaStreet-mustardos-brick.muxapp` and `ColumbiaStreet-mustardos-brickpro.muxapp` attached, and the manual,
+`ColumbiaStreet-manual.pdf`, and `.github/release-notes.md` as their notes. Running again for the same tag replaces
+them. The manual is this README (up to Building) and `docs/MIDI.md` with the screens `make test` renders, printed by
+`tools/manual.py` with headless Chrome as the tag's version (`make manual` makes it here, into `build/`); every CI run
+makes it, so a change to the README is in the next release's manual with nothing else to do.
 
 `build/cs_update APP_DIR [--force]` (built by `make update-test`) checks for a newer release
 and installs it into `APP_DIR`, the way the app does. Point `CS_UPDATE_API` at
@@ -872,6 +877,7 @@ SHA-256) into `third_party/mbedtls/` (not committed) and links in statically.
 | `install.sh` | The one-line installer, over SSH |
 | `tools/fetch_samples.sh` | Fetches the curated breaks and basses |
 | `tools/fake_github.py`, `tools/update_test.sh` | A local GitHub stand-in and the update test |
+| `tools/manual.py` | The PDF manual each release attaches (`make manual`) |
 | `tools/mbedtls.mk` | Builds Mbed TLS for each toolchain |
 | `tools/mksdlstub.py` | The stand-in SDL2 library to link against |
 | `dist/ColumbiaStreet/` | The app folder as installed on the card |

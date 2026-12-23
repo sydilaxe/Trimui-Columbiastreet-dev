@@ -149,6 +149,18 @@ undo. The SEQUENCER pop-up copies a HIT step's locks (R2 + A) and pastes them (R
 `make test` checks them (`chain rec`). `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
+v0.9.0 was released with `"CST4"`: the steps, but not the locks, and `Song` ending at `chain_end` and the styles' settings.
+The locks (`Pattern.lock`) and what followed in `Song` (`chain_bpm` on) came after it, so songs are `"CST5"`:
+`song_upgrade(..., 4)` widens a v0.9.0 song's patterns (`PATTERN_V16_SIZE`, the size the struct was), the locks and the
+fields after it 0; `write_old(path, path, offsetof(Song, chain_bpm), 4)` writes one in the tests (`step sequencer`, "a
+v0.9.0 (CST4) song"). Once a format is in a release, a field added to `Pattern` (not only at `Song`'s end) needs a new
+magic and an upgrade from the released one.
+
+Each release attaches a PDF manual, `ColumbiaStreet-manual.pdf`: `tools/manual.py` prints README.md (up to Building)
+and `docs/MIDI.md` with the screens `make test` renders (its `PAGES`, `SECTION_SHOTS` and `POPUPS` name them) through
+headless Chrome, as the tag's version; CI makes it on every run (`make manual` here). Keep the README right and the manual
+follows; a new pop-up's screen goes in `POPUPS`.
+
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).

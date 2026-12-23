@@ -123,6 +123,10 @@ update-test: build/cs_update
 version:
 	@echo $(VERSION)
 
+# the PDF manual (README.md and docs/MIDI.md with the screens make test renders), as each release attaches it
+manual: test
+	python3 tools/manual.py --version $(VERSION) --shots build/test --out build/ColumbiaStreet-manual.pdf
+
 # MustardOS: a .muxapp is a zip that its Archive Manager unpacks into the application folder
 # (MUOS/application on the card), and the folder's name is the name in the Applications list.
 # The app folder and binary, plus mux_launch.sh (how MustardOS starts an app) and the list glyph.
@@ -163,4 +167,4 @@ install: build/$(DEVICE)/columbia $(APP)/VERSION $(APP)/LICENSE-mbedtls.txt samp
 clean:
 	rm -rf build $(APP)/VERSION $(APP)/LICENSE-mbedtls.txt
 
-.PHONY: FORCE all samples test update-test version package install clean
+.PHONY: FORCE all samples test update-test version manual package install clean

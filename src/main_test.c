@@ -423,7 +423,8 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
 static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE) */
 static size_t old_pat(void)
 {
-    return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : PATTERN_V13_SIZE;
+    return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : old_from == 3 ? PATTERN_V13_SIZE
+                                                                                                  : PATTERN_V16_SIZE;
 }
 static size_t v1_off(size_t at)
 {
@@ -443,6 +444,11 @@ static void v1_pat(unsigned char *o, const Pattern *p)
 {
     if (old_from == 3) { /* v0.13 .. v0.15: this layout up to the steps */
         memcpy(o, p, PATTERN_V13_SIZE);
+        return;
+    }
+    if (old_from == 4) { /* v0.9.0: this layout up to the steps' locks (its padding 0) */
+        memset(o, 0, PATTERN_V16_SIZE);
+        memcpy(o, p, offsetof(Pattern, lock));
         return;
     }
     if (old_from == 2) { /* v0.12: this layout up to the ACC cells */
@@ -488,7 +494,8 @@ static int write_old(const char *src, const char *dst, size_t cut, int from)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : 0x33545343u, (uint32_t)v1_off(cut)};
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : 0x34545343u,
+                       (uint32_t)v1_off(cut)};
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
     if (!f)
@@ -1582,13 +1589,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x34545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x35545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST4 %d, read back %d (want 1: %d)\n",
+               "saved as CST5 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -3928,6 +3935,24 @@ int main(int argc, char **argv)
         int back = song_load(path) && !memcmp(song.pat.step_mask, keep.step_mask, sizeof keep.step_mask) &&
                    !memcmp(song.pat.step_seq, keep.step_seq, sizeof keep.step_seq) &&
                    !memcmp(song.pat.cell, keep.cell, sizeof keep.cell);
+        /* as v0.9.0 saved it ("CST4": the steps, no locks, nothing after the chain endings' styles): the steps kept,
+         * in the pattern and a slot, and the fields after the patterns where they were */
+        char p9[600];
+        snprintf(p9, sizeof p9, "%s/steps_v090.sav", out);
+        slot_save(2);
+        song.pat.lock[0][0].slice = 3; /* (not in a v0.9.0 song: none after) */
+        song.chain_bpm[0] = 120;
+        song_save(p9);
+        write_old(p9, p9, offsetof(Song, chain_bpm), 4);
+        song_default();
+        int v090 = song_load(p9) && !memcmp(song.pat.step_mask, keep.step_mask, sizeof keep.step_mask) &&
+                   !memcmp(song.pat.step_seq, keep.step_seq, sizeof keep.step_seq) &&
+                   !memcmp(song.slot[2].step_mask, keep.step_mask, sizeof keep.step_mask) &&
+                   !memcmp(song.slot[2].cell, keep.cell, sizeof keep.cell) && !song.pat.lock[0][0].slice &&
+                   !song.chain_bpm[0] && song.chain_end[3] == CHAIN_END_REMIX && near(song.bpm, 151.f);
+        song.pat = keep;
+        song.chain_end[3] = CHAIN_END_REMIX, song.bpm = 151.f;
+        song_save(path);
         /* as v0.15 saved it: the same cells, no steps */
         write_old(path, path, sizeof(Song), 3);
         song_default();
@@ -3962,9 +3987,9 @@ int main(int argc, char **argv)
         engine_set_playing(0);
         TAP(BTN_B);
         printf("step sequencer: to steps the same beat %d; the pop-up %d, one lane %d, steps set %d, length %d, closed "
-               "%d; saved %d, a CST3 song Euclidean %d, undone %d, tapped in %d (want 1: %d)\n",
-               same, open, lane, set, len, closed, back, old, undone, tapped,
-               same && open && lane && set && len && closed && back && old && undone && tapped);
+               "%d; saved %d, a v0.9.0 (CST4) song %d, a CST3 song Euclidean %d, undone %d, tapped in %d (want 1: %d)\n",
+               same, open, lane, set, len, closed, back, v090, old, undone, tapped,
+               same && open && lane && set && len && closed && back && v090 && old && undone && tapped);
     }
     /* ---- a step's locks (its slice, pitch and chance), L1 erasing as it plays, the PADS and REC (and MIDI notes
      * recorded), and each chain entry's tempo */
@@ -4386,6 +4411,23 @@ int main(int argc, char **argv)
         WITH(BTN_R2, BTN_SELECT);
         int pundo = p->lock[0][cell_step_bit(p, 0, ROW_HIT, 8)].slice == 0;
         TAP(BTN_B);
+        /* the footer: a kept groove beside a long hint (the PATTERN page's) never over it */
+        song_default();
+        song.groove_lock = 80, song.groove_ghost = 39, song.swing = 58, song.breath = 30;
+        ui_set_page(PAGE_PATTERN);
+        ui_tick(1500);
+        ui_draw(fb);
+        snprintf(qp, sizeof qp, "%s/footer_groove.ppm", out);
+        write_ppm(qp, fb);
+        ui_set_page(PAGE_SONG);
+        ui_set_song_row(NSLOT);
+        song.chain_n = 1;
+        TAP(BTN_RIGHT);
+        ui_draw(fb);
+        snprintf(qp, sizeof qp, "%s/footer_groove_song.ppm", out);
+        write_ppm(qp, fb);
+        song_default();
+        ui_set_page(PAGE_PATTERN);
         printf("chain rec: armed %d, recording %d, the chain %d, played back %d %d %d, scene shown %d, "
                "undone %d, redone %d; choke %d (%.1f to %.2f); locks pasted %d, on all %d, undone %d (want 1: %d)\n",
                armed, recording, got, e1, e2, e3, shown, undone, redone, choked, lvl[0], lvl[1], pasted,
@@ -4698,6 +4740,7 @@ int main(int argc, char **argv)
             ui_button(b, 1), ui_button(b, 0);
             if (!round) {
                 ui_button(b, 1), ui_button(b, 0); /* DIRT -> KITS -> SETA */
+                ui_tick(1500); /* (an earlier check's message gone, for the manual's screen) */
                 ui_draw(sfb);
                 snprintf(p, sizeof p, "%s/sets.ppm", out);
                 write_ppm(p, sfb);

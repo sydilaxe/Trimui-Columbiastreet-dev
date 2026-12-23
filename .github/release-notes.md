@@ -1,6 +1,9 @@
 Columbia Street, a five-channel jungle sequencer for the TrimUI Brick, Brick Hammer and Brick Pro running
 MustardOS.
 
+**The manual:** `ColumbiaStreet-manual.pdf` below is this version's manual (every control, page and pop-up, with
+screens, and the MIDI chart), made from the README at this release.
+
 **Install on MustardOS**
 
 Copy `ColumbiaStreet-mustardos-brick.muxapp` (Brick, Brick Hammer) or `ColumbiaStreet-mustardos-brickpro.muxapp`

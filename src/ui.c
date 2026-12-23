@@ -822,9 +822,12 @@ static void play_icon(int x, int y, int h, uint32_t c)
     }
 }
 
+static int badge_min; /* where the page tabs end: a badge that would cover them is left out */
 static void badge(int *bx, const char *s, uint32_t bg, uint32_t fg)
 {
     int w = gfx_text_w(s, FONT_SMALL) + 10;
+    if (*bx - w < badge_min)
+        return;
     *bx -= w;
     gfx_fill(*bx, 11, w, 22, bg);
     gfx_text(*bx + 5, 11, s, fg, FONT_SMALL);
@@ -849,6 +852,7 @@ static void draw_header(void)
         gfx_text(x + 7, 11, page_names[p], p == page ? 0x000000 : C_DIM, FONT_SMALL);
         x += w + 5;
     }
+    badge_min = x + 1;
 
     char bpm[16];
     snprintf(bpm, sizeof bpm, "%.1f", song.bpm);
@@ -904,17 +908,26 @@ static void draw_footer(void)
     const char *hint = hints[page]();
     gfx_fill(0, FOOTER_Y, SCREEN_W, SCREEN_H - FOOTER_Y, C_PANEL);
     gfx_text(10, FOOTER_Y + 3, hint, C_DIM, FONT_SMALL);
+    /* on the right what is on (REC, the groove kept) or SEL's new beat, as long as it fits beside the hint: else
+     * its short form, else nothing (the hint comes first) */
+    int room = SCREEN_W - 10 - (10 + gfx_text_w(hint, FONT_SMALL) + 18);
+    const char *full, *brief;
+    uint32_t c;
+    char g[40];
     if (ui_rec())
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, "REC  L2+R1:PADS", C_MUTE, FONT_SMALL);
+        full = "REC  L2+R1:PADS", brief = "REC", c = C_MUTE;
     else if (groove_kept()) {
         /* the groove kept with the pattern: B80 >39 (C the clave, < before the hits) */
-        char g[40], k[32];
+        char k[32];
         groove_short(k, sizeof k);
         snprintf(g, sizeof g, "GRV%s", k);
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, g, 0x7ad87a, FONT_SMALL);
+        full = g, brief = "GRV", c = 0x7ad87a;
     }
     else
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, "SEL:NEW BEAT", C_DIM, FONT_SMALL);
+        full = "SEL:NEW BEAT", brief = NULL, c = C_DIM;
+    const char *r = gfx_text_w(full, FONT_SMALL) <= room ? full : brief && gfx_text_w(brief, FONT_SMALL) <= room ? brief : NULL;
+    if (r)
+        text_r(SCREEN_W - 10, FOOTER_Y + 3, r, c, FONT_SMALL);
 }
 
 static void draw_toast(void)

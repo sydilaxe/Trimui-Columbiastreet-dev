@@ -13,7 +13,7 @@
 /* the app offers any release newer than this. Release builds set it from the tag
  * (make VERSION=x.y.z, which CI does); this is the version of a plain build. */
 #ifndef CS_VERSION
-#define CS_VERSION "0.7.0"
+#define CS_VERSION "0.9.0"
 #endif
 
 #define NV 5    /* channels */
@@ -132,6 +132,8 @@ typedef struct {
 #define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */
 #define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
 #define PATTERN_V13_SIZE offsetof(Pattern, step_mask) /* a pattern as saved in v0.13 .. v0.15 ("CST3") */
+/* a pattern as saved by v0.9.0 ("CST4", the steps without their locks), its size rounded as the struct was */
+#define PATTERN_V16_SIZE ((offsetof(Pattern, lock) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
 #define ACC_DEPTH_DEF 40 /* the ACC cell's depth when it is first switched on */
 
 /* a pattern as saved in v0.12 (song files "CST2"): this layout up to acc */
@@ -494,8 +496,8 @@ void engine_bank_replaced(int i);
 int song_save(const char *path);
 int song_load(const char *path);
 /* a song saved by an older version (n bytes of it) into s in this layout, its patterns widened: from "CST1"
- * (up to v0.11, PatternV11, from 1), "CST2" (v0.12, PatternV12, from 2) or "CST3" (v0.13 .. v0.15, PATTERN_V13_SIZE,
- * from 3). The size it has in this layout,
+ * (up to v0.11, PatternV11, from 1), "CST2" (v0.12, PatternV12, from 2) "CST3" (v0.13 .. v0.15, PATTERN_V13_SIZE,
+ * from 3) or "CST4" (v0.9.0, the steps without their locks, PATTERN_V16_SIZE, from 4). The size it has in this layout,
  * so the checks for still older versions work on it */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from);
 
