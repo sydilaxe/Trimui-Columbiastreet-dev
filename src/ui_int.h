@@ -38,6 +38,7 @@ extern const uint32_t vcol[NV]; /* each channel's colour */
 /* ui.c: what every page sees */
 extern int page;
 extern int held[BTN_COUNT]; /* the buttons down now */
+extern unsigned presses;     /* the buttons pressed so far */
 extern int changed;         /* something to save (ui_take_changed) */
 extern uint32_t now_ms;
 extern float meter_disp[NV + 1], flash[NV];
@@ -71,6 +72,8 @@ int groove_kept(void);
 void text_c(int cx, int y, const char *s, uint32_t c, int font);
 void text_r(int rx, int y, const char *s, uint32_t c, int font);
 /* order: the params in the order they're laid out, or NULL for 0..n-1 */
+void pop_frame(int x, int y, int w, int h, uint32_t ring);
+void ui_field(int x, int y, int w, int h, int sel, uint32_t ring, const char *name, const char *val, uint32_t vc);
 void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh);
 
 /* the pages */
@@ -83,6 +86,7 @@ double ui_heard(void);   /* the position heard now, in 16ths (the audio clock's,
 /* ui_pads.c: the PADS pop-up (L2 + R1) and REC */
 void padpop_open(void);
 void padpop_button(int b, int down);
+void padpop_tick(void);
 void draw_padpop(void);
 int rec_hit(int v, int x); /* a slice (a break) or note (the bass) played live, into the steps while REC: 1 if kept */
 void draw_steppop(void);

@@ -128,13 +128,17 @@ before. `pattern_set_step` switches a lane (to steps keeping the sound, the rota
 the PATTERN page's SEQUENCER pop-up (B + START, `steppop_*` in `src/ui_pattern.c`); its R1 taps the step nearest the
 position heard (`ui_heard`: `aclock_position`, else `engine_position`) in while it plays, L1 held erases as it passes
 (`steppop_tick`), and SELECT picks what X / Y change on the HIT row: its length or the step's locks, appended to `Pattern`
-(`lock_slice`, `lock_pitch` from `LOCK_PITCH0`, `lock_skip`, by the step's bit), which the engine reads in `play_step`
-(`lock_at`: the chance there, the slice and pitch through `lk_slice` / `lk_pitch` into `brk_trigger` / `bass_trigger`). The
-PADS pop-up (L2 + R1, `src/ui_pads.c`) plays a channel live and, with REC on, records its hits and the MIDI notes in
-(`midi_take_note` now carries channels 1-5; `ui_rec_note`) into the steps with their slice or note locked. Each chain
+(`lock[v][bit]`, a `StepLock`: `slice`, `pitch` from `LOCK_PITCH0`, `skip`, `cond` (`COND_*`, `cond_ok`: the lane's pass,
+the fill), `roll` and `alt` (`LOCK_OFF` none there, above it a count or an action)), which the engine reads in `play_step`
+(`lock_at`: the condition and the chance there, the rest through `lk_slice` / `lk_pitch` / `lk_roll` / `lk_alt` into
+`brk_trigger` / `bass_trigger`). The PADS pop-up (L2 + R1, `src/ui_pads.c`) plays a channel live and, with REC on, records
+its hits and the MIDI notes in (`midi_take_note` now carries channels 1-5; `ui_rec_note`) into the steps with their slice
+or note locked; R2 tapped sets REPEAT, a held pad repeating on the grid from the engine (`engine_pad_repeat`, `rep_step` in
+`fire_step`), recorded by `padpop_tick`. Each chain
 entry's tempo (`Song.chain_bpm`, `chain_ramp`: a jump or a glide over its first bar, `chain_tempo` / `glide_step`) is set
-in its pop-up on the SONG page (B + A, `POP_CHAIN`). With no step lanes, locks or chain tempos the sound is as before;
-`make test` checks them (`step locks`). `song_upgrade(..., 3)` widens a CST3
+in its pop-up on the SONG page (B + A, `POP_CHAIN`). The pop-ups draw with `pop_frame` and `ui_field` (`src/ui.c`), and
+R2 + SELECT / START undo and redo in them as on the pages. With no step lanes, locks or chain tempos the sound is as before;
+`make test` checks them (`step locks`, `step conditions`). `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro

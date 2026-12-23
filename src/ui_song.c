@@ -12,6 +12,9 @@
 #include "sync.h"
 #include "ui_int.h"
 
+/* a row's field on this page: ROW_H high */
+#define field(x, y, w, sel, ring, name, val, vc) ui_field(x, y, w, ROW_H, sel, ring, name, val, vc)
+
 static const char *const sync_mode_names[NSYNCMODE] = {"OFF", "AUTO", "LEAD", "FOLLOW"};
 static int song_cur;
 int song_pending = -1; /* the song waiting for its set to load */
@@ -39,7 +42,6 @@ static int bnc_len = 2; /* BOUNCE: 0 the chain, 1.. 4, 8, 16, 32 bars */
 static const char *song_dir = "songs";
 static int song_no, song_cur_no = -1, song_confirm = -1;
 static uint32_t songs_there;
-static void field(int x, int y, int w, int sel, uint32_t selc, const char *name, const char *val, uint32_t valc);
 /* the SONG page's pop-ups, the deeper settings: MIDI (A on MIDI), the notes out and the clock out; FILL and REMIX (A on
  * the FILL row's two), each its style and that style's own settings; a chain entry's (B + A on it): how it ends, its
  * tempo and how the tempo changes */
@@ -554,11 +556,10 @@ void draw_songpop(void)
     if (!mp_open)
         return;
     int w = 420, h = 52 + pop_rows() * ROW_STEP, x = (SCREEN_W - w) / 2, y = 70;
-    gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
-    gfx_fill(x, y, w, h, C_PANEL);
+    uint32_t ring = mp_open == POP_FILL ? C_SOLO : mp_open == POP_REMIX ? C_PLAY : C_ACCENT;
+    pop_frame(x, y, w, h, ring);
     if (mp_open == POP_CHAIN) {
         int k = clampi(chain_pk, 0, NCHAIN - 1);
-        gfx_rect(x, y, w, h, 2, C_ACCENT);
         char t[40];
         snprintf(t, sizeof t, "CHAIN %d  (%c, %d BARS)", k + 1, 'A' + song.chain_slot[k], song.chain_bars[k]);
         gfx_text(x + 14, y + 12, t, C_TEXT, FONT_SMALL);
@@ -578,8 +579,7 @@ void draw_songpop(void)
         return;
     }
     if (mp_open != POP_MIDI) {
-        uint32_t c = mp_open == POP_FILL ? C_SOLO : C_PLAY;
-        gfx_rect(x, y, w, h, 2, c);
+        uint32_t c = ring;
         gfx_text(x + 14, y + 12, mp_open == POP_FILL ? "THE FILL" : "THE REMIX", C_TEXT, FONT_SMALL);
         static const char *const nm[] = {[FP_LEN] = "LENGTH", [FP_STYLE] = "STYLE", [FP_SHAPE] = "SHAPE",
                                          [FP_CLIMB] = "CLIMB", [FP_DBASS] = "BASS", [RP_STYLE] = "STYLE",
@@ -595,7 +595,6 @@ void draw_songpop(void)
         }
         return;
     }
-    gfx_rect(x, y, w, h, 2, C_ACCENT);
     gfx_text(x + 14, y + 12, "MIDI AND CLOCK OUT", C_TEXT, FONT_SMALL);
     int clk = song.out_mode == OUT_MONO_CLOCK;
     static const char *const nm[MP_N] = {"NOTES OUT", "OUTPUT", "CLOCK ON", "PPQN", "PULSE"};
@@ -735,14 +734,6 @@ void song_set_poll(void)
     changed = 1;
 }
 
-/* a row's field: its box, its name and its value */
-static void field(int x, int y, int w, int sel, uint32_t ring, const char *name, const char *val, uint32_t vc)
-{
-    gfx_fill(x, y, w, ROW_H, sel ? C_PANEL2 : C_PANEL);
-    gfx_rect(x, y, w, ROW_H, sel ? 2 : 1, sel ? ring : C_LINE);
-    gfx_text(x + 8, y + 7, name, sel ? C_TEXT : C_DIM, FONT_SMALL);
-    text_r(x + w - 8, y + 7, val, vc, FONT_SMALL);
-}
 
 static void draw_chain(int y)
 {
