@@ -116,6 +116,10 @@ static void grv_action(int b, int repeats)
 {
     if (b != BTN_X && b != BTN_Y && b != BTN_A)
         return;
+    if (b == BTN_A && held[BTN_B]) { /* (B + A keeps, everywhere: not a clear) */
+        say("R2+A KEEPS THE GROOVE WITH THE PATTERN; A OR R2+Y CLEARS ONE");
+        return;
+    }
     if (held[BTN_R2] && b == BTN_Y)
         b = BTN_A; /* R2 + Y clears it, as A does */
     int d = b == BTN_Y ? -1 : 1, st = held[BTN_B] ? 10 : repeats > 12 ? 5 : 1;
@@ -332,10 +336,9 @@ static void chain_action(int b, int repeats)
     if (k == n) { /* + */
         if ((b == BTN_A || b == BTN_X) && !repeats) {
             int sl = n ? (song.chain_slot[n - 1] + 1) % NSLOT : live.cur_slot >= 0 ? live.cur_slot : 0;
+            chain_clear_entry(n);
             song.chain_slot[n] = (uint8_t)sl;
             song.chain_bars[n] = n ? song.chain_bars[n - 1] : 4;
-            song.chain_end[n] = CHAIN_END_NONE;
-            song.chain_bpm[n] = 0, song.chain_ramp[n] = CHANGE_JUMP;
             song.chain_n = (uint8_t)(n + 1);
             chain_f = n + 1;
             chain_say(n);
@@ -349,18 +352,7 @@ static void chain_action(int b, int repeats)
         if (held[BTN_R2]) { /* R2 + Y: out of the chain */
             if (b != BTN_Y || repeats)
                 return;
-            memmove(&song.chain_slot[k], &song.chain_slot[k + 1], (size_t)(n - k - 1));
-            memmove(&song.chain_bars[k], &song.chain_bars[k + 1], (size_t)(n - k - 1));
-            memmove(&song.chain_end[k], &song.chain_end[k + 1], (size_t)(n - k - 1));
-            memmove(&song.chain_bpm[k], &song.chain_bpm[k + 1], (size_t)(n - k - 1));
-            memmove(&song.chain_ramp[k], &song.chain_ramp[k + 1], (size_t)(n - k - 1));
-            song.chain_end[n - 1] = CHAIN_END_NONE;
-            song.chain_bpm[n - 1] = 0, song.chain_ramp[n - 1] = CHANGE_JUMP;
-            song.chain_n = (uint8_t)(n - 1);
-            if (live.chain_pos >= song.chain_n)
-                live.chain_pos = -1;
-            if (!song.chain_n && song.chain_on)
-                song.chain_on = 0, live.chain_pos = -1;
+            chain_remove(k);
             say("TAKEN OUT OF THE CHAIN");
             return;
         }
@@ -951,12 +943,20 @@ void ui_set_song_row(int i) { song_cur = clampi(i, 0, SG_N - 1), mp_open = POP_N
 
 int song_slot_picked(void) { return song_cur < NSLOT && !mp_open ? song_cur : -1; }
 
+/* R2 + Y clears what's picked: a slot, a chain entry, the groove */
+int song_clears(void)
+{
+    return song_cur < NSLOT || (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n) || song_cur == SG_GRV;
+}
+
 void slot_load_say(int i)
 {
     if (song.chain_on) { /* a slot by hand: the chain lets go */
         song.chain_on = 0;
         live.chain_pos = -1;
     }
+    if (live.journey) /* and the journey (a slot queued waits for neither) */
+        engine_journey(0);
     slot_load(i);
     if (live.playing)
         say("%c AT THE NEXT %s", 'A' + i, switch_name(song.switch_div));

@@ -10,7 +10,7 @@ set -eu
 T=build/update-test
 PORT=${PORT:-8767}
 rm -rf $T
-mkdir -p "$T/rel/Columbia Street/breaks/CHOP" $T/bad $T/app/breaks
+mkdir -p "$T/rel/Columbia Street/breaks/CHOP" "$T/rel/Columbia Street/breaks/DIRT/JUNGLE" $T/bad $T/app/breaks
 
 # the release: launch.sh, mux_launch.sh and friends, a binary, a loop, a pre-chopped
 # bank, and a columbia.sav that must never reach the user's folder
@@ -20,6 +20,7 @@ cp build/cs_update "$R/columbia"
 echo 9.9.9 > "$R/VERSION"
 head -c 300000 /dev/urandom > "$R/breaks/LOOP_150bpm.wav"
 head -c 20000 /dev/urandom > "$R/breaks/CHOP/001.wav"
+head -c 20000 /dev/urandom > "$R/breaks/DIRT/JUNGLE/001.wav" # a set's pre-chopped bank, a level deeper
 echo theirs > "$R/columbia.sav"
 Z=ColumbiaStreet-mustardos-brick.muxapp
 (cd $T/rel && zip -qr $Z "Columbia Street")
@@ -72,6 +73,7 @@ cmp -s $A/mux_launch.sh "$R/mux_launch.sh" || fail "mux_launch.sh wasn't replace
 test -x $A/mux_launch.sh || fail "mux_launch.sh isn't executable"
 test "$(cat $A/VERSION)" = 9.9.9 || fail "VERSION isn't 9.9.9"
 cmp -s $A/breaks/CHOP/001.wav "$R/breaks/CHOP/001.wav" || fail "the pre-chopped bank's folder wasn't made"
+cmp -s $A/breaks/DIRT/JUNGLE/001.wav "$R/breaks/DIRT/JUNGLE/001.wav" || fail "a set's pre-chopped bank wasn't installed"
 test "$(cat $A/columbia.sav)" = mine || fail "the user's song was overwritten"
 test -f $A/breaks/MINE_120bpm.wav || fail "the user's break is gone"
 test "$(date -r $A/breaks/LOOP_150bpm.wav +%Y)" = 2001 || fail "an unchanged sample was rewritten"

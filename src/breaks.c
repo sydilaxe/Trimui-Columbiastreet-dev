@@ -484,7 +484,8 @@ static int is_sample_set(const char *dir)
 
 /* one set's banks into out[] (from *n on): its .wav files are loops, its
  * folders pre-chopped breaks, files first, then folders, in name order */
-static int load_set_dir(const char *dir, Bank *out, int *n)
+/* folders: its folders are pre-chopped banks (not for the loose set BREAKS, breaks/ itself: its folders are sets) */
+static int load_set_dir(const char *dir, Bank *out, int *n, int folders)
 {
     char *names[MAX_SET_BANKS * 2];
     int added = 0;
@@ -511,7 +512,7 @@ static int load_set_dir(const char *dir, Bank *out, int *n)
             fprintf(stderr, "breaks: skipped %s\n", path);
         free(names[i]);
     }
-    nn = list_dir(dir, names, MAX_SET_BANKS * 2, 1);
+    nn = folders ? list_dir(dir, names, MAX_SET_BANKS * 2, 1) : 0;
     for (int i = 0; i < nn; i++) {
         char path[1100];
         snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -742,7 +743,7 @@ int breaks_load_set(int i)
     set_dir(i, dir, sizeof dir);
     fprintf(stderr, "breaks: set %s\n", set_names[i]);
     set_cur = i;
-    int n = load_set_dir(dir, banks, &nbanks);
+    int n = load_set_dir(dir, banks, &nbanks, i != set_loose);
     load_rec_dir(banks, &nbanks);
     return n;
 }
@@ -970,7 +971,7 @@ static void *switch_main(void *arg)
     char dir[1100];
     set_dir(next_set, dir, sizeof dir);
     nnext = 0;
-    if (load_set_dir(dir, next, &nnext))
+    if (load_set_dir(dir, next, &nnext, next_set != set_loose))
         load_rec_dir(next, &nnext);
     __sync_synchronize();
     sw_state = SWITCH_READY;

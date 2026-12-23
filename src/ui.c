@@ -174,8 +174,12 @@ void ui_left_stick(float x, float up, int groove)
 /* R2 + the left stick held over: the kept groove moves, faster the further over */
 static void groove_edit(int ms)
 {
-    if (l2_sticks || !held[BTN_R2] || ui_modal() || (lstick_x == 0.f && lstick_up == 0.f))
+    static int run; /* one push of the stick, one edit to undo */
+    if (l2_sticks || !held[BTN_R2] || ui_modal() || (lstick_x == 0.f && lstick_up == 0.f)) {
+        run = 0;
         return;
+    }
+    undo_begin();
     float r = GROOVE_EDIT_RATE * ms / 1000.f;
     groove_acc[0] += lstick_up * fabsf(lstick_up) * r;
     groove_acc[1] += lstick_x * fabsf(lstick_x) * r;
@@ -194,6 +198,8 @@ static void groove_edit(int ms)
         groove_say("GROOVE  ");
         changed = 1;
     }
+    undo_end(run);
+    run |= moved;
 }
 
 /* the one-touch fill (R3 on the Brick Pro, a tap of L2 on the Brick) */
@@ -225,6 +231,7 @@ void ui_r3(void)
     if (ui_modal())
         return;
     ui_lock();
+    undo_begin(); /* (the buttons' edits are undone in ui_button; the clicks' here) */
     if (held[BTN_R2]) {
         if (!short_on) {
             for (int v = 0; v < NBRK; v++) {
@@ -244,6 +251,7 @@ void ui_r3(void)
     }
     else
         fill_toggle();
+    undo_end(0);
     ui_unlock();
 }
 
@@ -428,12 +436,14 @@ void ui_l3(void)
     if (ui_modal())
         return;
     ui_lock();
+    undo_begin();
     if (held[BTN_R2]) {
         groove_clear(); /* R2 + L3 */
         changed = 1;
     }
     else
         remix_toggle();
+    undo_end(0);
     ui_unlock();
 }
 
@@ -614,6 +624,10 @@ static void pop_route(void (*button)(int), int b, int down)
             button(BTN_B);
         return;
     }
+    if (down && b == BTN_START) { /* START plays / stops in every pop-up, as on the pages */
+        engine_set_playing(!live.playing);
+        return;
+    }
     if (down)
         button(b);
 }
@@ -709,6 +723,10 @@ static void action(int b, int repeats)
         changed = 1;
         return;
     }
+    if (held[BTN_R2] && b == BTN_Y && !(page == PAGE_BASS && bass_on_riff()) && !(page == PAGE_SONG && song_clears())) {
+        say("R2+Y CLEARS: A SLOT, A CHAIN ENTRY OR THE GROOVE (SONG), A RIFF NOTE (BASS)");
+        return; /* (not Y: nothing here to clear) */
+    }
     changed = 1;
     switch (page) {
     case PAGE_PERFORM: perform_button(b, 1, repeats); break;
@@ -793,6 +811,8 @@ void ui_button(int b, int down)
         left_stick_apply();
     if (down && is_dpad(b) && !ui_modal())
         note_dpad_press(b);
+    if (!down)
+        perform_release(b); /* a PERFORM hold ends on its release, whatever took the button since */
     if (np_is_open()) { /* the name pop-up takes the buttons while it is up; the music keeps playing */
         if (down)
             name_button(b);
@@ -1012,10 +1032,8 @@ static void draw_header(void)
     int cur = live.step % 16, bar = live.step - cur;
     for (int i = 0; i < 16; i++) {
         uint32_t c = i % 4 == 0 ? C_LINE + 0x141414 : C_LINE;
-        if (live.fill_to > 0 && bar + i >= live.fill_from && bar + i < live.fill_to)
-            c = fill_style_rgb(live.fill_style); /* where the fill plays, in its style's colour */
-        else if (live.remix_to > 0 && bar + i >= live.remix_from && bar + i < live.remix_to)
-            c = remix_style_rgb(live.remix_style); /* where the remix plays */
+        if (engine_step_rgb(bar + i))
+            c = engine_step_rgb(bar + i); /* where the fill or the remix plays, in its style's colour */
         if (i == cur && live.playing)
             c = C_ACCENT;
         gfx_fill(i * 40 + 1, HEADER_H + 3, 38, 5, c);

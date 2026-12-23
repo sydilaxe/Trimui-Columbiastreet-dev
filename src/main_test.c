@@ -1114,6 +1114,57 @@ static void test_input_more(void)
            dip, back, duck_ok, trimmed, meter, trim_ok, slot_ok, cc_ok, duck_ok && trim_ok && slot_ok && cc_ok);
 }
 
+/* the LED tests' stand-in for the led_anim driver: its files as a user's settings would have them (frame: the Brick
+ * Pro's frame_hex too) */
+static void led_dir_fill(const char *dir, int frame)
+{
+    static const char *const files[] = {"effect_rgb_hex_f1", "effect_rgb_hex_f2", "effect_rgb_hex_m", "effect_rgb_hex_lr",
+                                        "effect_f1", "effect_f2", "effect_m", "effect_lr", "max_scale", "max_scale_lr",
+                                        "max_scale_f1f2", "effect_enable", "frame_hex"};
+    static const char *const before[] = {"123456", "123456", "123456", "123456", "2", "2", "2", "2",
+                                         "10", "10", "10", "1", "000000"};
+    mkdir(dir, 0755);
+    for (int i = 0; i < 12 + frame; i++) {
+        char p[700];
+        snprintf(p, sizeof p, "%s/%s", dir, files[i]);
+        FILE *f = fopen(p, "w");
+        if (f)
+            fprintf(f, "%s\n", before[i]), fclose(f);
+    }
+}
+
+/* the first word of an LED file (16 bytes at most), "" if none; 1 if there was one */
+static int led_word(const char *dir, const char *name, char *out)
+{
+    char p[700];
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    out[0] = 0;
+    FILE *f = fopen(p, "r");
+    if (!f)
+        return 0;
+    int r = fscanf(f, "%15s", out) == 1;
+    fclose(f);
+    return r;
+}
+
+/* frame_hex's LEDs into v[23] (the rest 0); returns how many were there */
+static int led_frame(const char *dir, unsigned *v)
+{
+    char p[700], frame[400] = "";
+    snprintf(p, sizeof p, "%s/frame_hex", dir);
+    memset(v, 0, 23 * sizeof *v);
+    FILE *f = fopen(p, "r");
+    if (f) {
+        if (!fgets(frame, sizeof frame, f))
+            frame[0] = 0;
+        fclose(f);
+    }
+    int n = 0;
+    for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
+        n++;
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -1679,20 +1730,9 @@ int main(int argc, char **argv)
      * on, the top bar orange on the bar's first beat, lr in the loudest
      * channel's colour; the settings found at start back at the end */
     {
-        char ld[600], fp[700];
+        char ld[600], f1[16], f2[16], m[16], lr[16], want_m[16];
         snprintf(ld, sizeof ld, "%s/led_anim", out);
-        mkdir(ld, 0755);
-        static const char *const files[] = {"effect_rgb_hex_f1", "effect_rgb_hex_f2", "effect_rgb_hex_m",
-                                            "effect_rgb_hex_lr", "effect_f1", "effect_f2", "effect_m", "effect_lr",
-                                            "max_scale", "max_scale_lr", "max_scale_f1f2", "effect_enable"};
-        static const char *const before[] = {"123456", "123456", "123456", "123456", "2", "2", "2", "2",
-                                             "10", "10", "10", "1"};
-        for (int i = 0; i < 12; i++) {
-            snprintf(fp, sizeof fp, "%s/%s", ld, files[i]);
-            FILE *f = fopen(fp, "w");
-            fprintf(f, "%s\n", before[i]);
-            fclose(f);
-        }
+        led_dir_fill(ld, 0);
         setenv("CS_LED_DIR", ld, 1);
         int started = leds_start();
         song_default();
@@ -1703,23 +1743,8 @@ int main(int argc, char **argv)
         live.meter[2] = 0.6f, live.meter[NV] = 0.5f;
         leds_update(0);
         usleep(80000); /* the LED thread writes it */
-        char f1[16], m[16], lr[16], f2[16];
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f1", ld);
-        FILE *f = fopen(fp, "r");
-        int r = fscanf(f, "%15s", f1);
-        fclose(f);
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f2", ld);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", f2);
-        fclose(f);
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_m", ld);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", m);
-        fclose(f);
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_lr", ld);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", lr);
-        fclose(f);
+        int r = led_word(ld, "effect_rgb_hex_f1", f1) + led_word(ld, "effect_rgb_hex_f2", f2) +
+                led_word(ld, "effect_rgb_hex_m", m) + led_word(ld, "effect_rgb_hex_lr", lr);
         int lit = r == 4 && !strcmp(f1, "FF2030") && !strcmp(f2, "000000") && !strcmp(m, "FF6414");
         int level = !strcmp(lr, "388957"); /* 0x5adc8c at 5/8 */
         /* a fill playing: the beat in its style's colour (TAPE's), a remix in its (DUB's) */
@@ -1728,80 +1753,65 @@ int main(int argc, char **argv)
         live.fill_style = FST_TAPE;
         leds_update(0);
         usleep(80000);
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_m", ld);
-        f = fopen(fp, "r");
-        r = fscanf(f, "%15s", m);
-        fclose(f);
-        char want_m[16];
         snprintf(want_m, sizeof want_m, "%06X", (unsigned)fill_style_rgb(FST_TAPE));
-        int fill_col = r == 1 && !strcmp(m, want_m);
+        int fill_col = led_word(ld, "effect_rgb_hex_m", m) && !strcmp(m, want_m);
         live.fill_to = 0;
         live.remix_from = 0, live.remix_to = 16, live.remix_style = RST_DUB, live.step = 8;
         leds_update(0);
         usleep(80000);
-        f = fopen(fp, "r");
-        r = fscanf(f, "%15s", m);
-        fclose(f);
         snprintf(want_m, sizeof want_m, "%06X", (unsigned)remix_style_rgb(RST_DUB));
-        int remix_col = r == 1 && !strcmp(m, want_m);
+        int remix_col = led_word(ld, "effect_rgb_hex_m", m) && !strcmp(m, want_m);
         live.remix_to = 0, live.step = 0;
         /* the cues: ENERGY up warms the beats between the bar's first; a slot queued for the bar line counts the
          * last bar down in green (half lit with two beats to go, full on the last), and a pattern landing flashes
          * the bar and the triggers white */
-        char cm[3][16], clr[16] = "";
+        char cm[3][16], landm[16], clr[16];
         float e_was = live.energy;
         live.energy = 1.f, live.step = 4;
         leds_update(0);
         usleep(80000);
-        f = fopen(fp, "r");
-        r = fscanf(f, "%15s", cm[0]);
-        fclose(f);
+        r = led_word(ld, "effect_rgb_hex_m", cm[0]);
         live.energy = 0.f;
         live.queued_slot = 2, song.switch_div = SW_BAR, song.chain_on = 0, live.journey = 0;
         live.step = 20; /* (a beat of its own: 12 16ths to the bar line) */
         leds_update(0);
         usleep(80000);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", cm[1]);
-        fclose(f);
+        r += led_word(ld, "effect_rgb_hex_m", cm[1]);
         live.step = 28;
         leds_update(0);
         usleep(80000);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", cm[2]);
-        fclose(f);
+        r += led_word(ld, "effect_rgb_hex_m", cm[2]);
         int counted = engine_change_in() == 4;
         live.queued_slot = -1, live.pat_gen++, live.step = 32;
         leds_update(0);
         usleep(80000);
-        char landm[16] = "";
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", landm);
-        fclose(f);
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_lr", ld);
-        f = fopen(fp, "r");
-        r += fscanf(f, "%15s", clr);
-        fclose(f);
+        r += led_word(ld, "effect_rgb_hex_m", landm) + led_word(ld, "effect_rgb_hex_lr", clr);
         int none = engine_change_in() == -1;
+        /* the chain just turned on (no entry yet): its first entry is due at the bar line; one bar into a 2-bar
+         * entry, not yet */
+        song.chain_on = 1, song.chain_n = 2, song.chain_slot[0] = 0, song.chain_slot[1] = 1;
+        *song_slot_used(&song, 0) = *song_slot_used(&song, 1) = 1;
+        live.chain_pos = -1, live.step = 40;
+        int chain_cue = engine_change_in() == 8;
+        live.chain_pos = 0, live.chain_left = 2;
+        chain_cue &= engine_change_in() == -1;
+        live.chain_left = 1;
+        chain_cue &= engine_change_in() == 8;
+        song.chain_on = 0, song.chain_n = 0, live.chain_pos = -1;
+        *song_slot_used(&song, 0) = *song_slot_used(&song, 1) = 0;
+        none &= chain_cue;
         live.energy = e_was, live.step = 0;
         int hot = !strcmp(cm[0], "FF3C14"), half = !strcmp(cm[1], "187F30"), full = !strcmp(cm[2], "30FF60");
         int land = !strcmp(landm, "FFFFFF") && !strcmp(clr, "FFFFFF");
         printf("leds cues: ENERGY warms the beats %d (%s); the bar before a change counts down green, two beats to go "
-               "%d (%s), the last %d (%s), %d 16ths %d; landing white %d (%s %s), none due after %d (want 1: %d)\n",
+               "%d (%s), the last %d (%s), %d 16ths %d; landing white %d (%s %s), none due after, the chain's next %d (want 1: %d)\n",
                hot, cm[0], half, cm[1], full, cm[2], 4, counted, land, landm, clr, none,
                r == 5 && hot && half && full && counted && land && none);
         leds_stop();
         live.playing = 0;
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f1", ld);
-        f = fopen(fp, "r");
-        r = fscanf(f, "%15s", f1);
-        fclose(f);
-        snprintf(fp, sizeof fp, "%s/max_scale_f1f2", ld);
-        f = fopen(fp, "r");
-        int sc = 0;
-        r += fscanf(f, "%d", &sc);
-        fclose(f);
-        int restored = r == 2 && !strcmp(f1, "123456") && sc == 10;
+        char sc[16];
+        int restored = led_word(ld, "effect_rgb_hex_f1", f1) && !strcmp(f1, "123456") &&
+                       led_word(ld, "max_scale_f1f2", sc) && !strcmp(sc, "10");
         unsetenv("CS_LED_DIR");
         printf("leds: driven %d, F1 lit, F2 dark, bar orange %d, level in the loudest channel's colour %d (%s), restored %d; "
                "a fill in its style's colour %d, a remix in its %d\n",
@@ -1812,20 +1822,10 @@ int main(int argc, char **argv)
      * left channel (the right silent), the shoulders the beat, the left ring's upper corners with the left stick
      * up, the right ring's right corners in REPEAT 1/16's colour with the right stick right; given back at the end */
     {
-        char ld[600], fp[700];
+        char ld[600], en[16], f1[16];
+        unsigned v[23];
         snprintf(ld, sizeof ld, "%s/led_frame", out);
-        mkdir(ld, 0755);
-        static const char *const files[] = {"effect_rgb_hex_f1", "effect_rgb_hex_f2", "effect_rgb_hex_m",
-                                            "effect_rgb_hex_lr", "effect_f1", "effect_f2", "effect_m", "effect_lr",
-                                            "max_scale", "max_scale_lr", "max_scale_f1f2", "effect_enable", "frame_hex"};
-        static const char *const before[] = {"123456", "123456", "123456", "123456", "2", "2", "2", "2",
-                                             "10", "10", "10", "1", "000000"};
-        for (int i = 0; i < 13; i++) {
-            snprintf(fp, sizeof fp, "%s/%s", ld, files[i]);
-            FILE *f = fopen(fp, "w");
-            fprintf(f, "%s\n", before[i]);
-            fclose(f);
-        }
+        led_dir_fill(ld, 1);
         setenv("CS_LED_DIR", ld, 1);
         setenv("CS_LED_FRAME", "1", 1);
         int started = leds_start();
@@ -1839,31 +1839,11 @@ int main(int argc, char **argv)
         leds_sticks(0.f, 1.f, 1.f, 0.f);
         leds_update(0);
         /* the LED thread writes it: read until the frame is all there (a slow runner takes longer), at most 2 s */
-        char frame[400] = "", en[16] = "";
-        unsigned v[23] = {0};
         int ok = 0;
-        FILE *f;
         for (int tries = 0; tries < 100 && !ok; tries++) {
             usleep(20000);
-            frame[0] = en[0] = 0;
-            memset(v, 0, sizeof v);
-            snprintf(fp, sizeof fp, "%s/frame_hex", ld);
-            f = fopen(fp, "r");
-            if (f) {
-                if (!fgets(frame, sizeof frame, f))
-                    frame[0] = 0;
-                fclose(f);
-            }
-            snprintf(fp, sizeof fp, "%s/effect_enable", ld);
-            if ((f = fopen(fp, "r"))) {
-                if (!fgets(en, sizeof en, f))
-                    en[0] = 0;
-                fclose(f);
-            }
-            int n = 0;
-            for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
-                n++;
-            ok = started && n == 23 && en[0] == '0' && v[9] == 0xff2030 && !v[8]; /* F1 lit, F2 dark */
+            ok = started && led_frame(ld, v) == 23 && led_word(ld, "effect_enable", en) && en[0] == '0' &&
+                 v[9] == 0xff2030 && !v[8]; /* F1 lit, F2 dark */
             for (int k = 0; k < 4; k++)
                 ok &= v[k] != 0 && v[4 + k] == 0 && v[18 + k] != 0; /* the bar's left half, the shoulders */
             ok &= v[10] && !v[11] && !v[12] && v[13];                 /* the left ring: upper corners */
@@ -1877,18 +1857,8 @@ int main(int argc, char **argv)
         leds_update(0);
         for (int tries = 0; tries < 100 && !cd; tries++) {
             usleep(20000);
-            snprintf(fp, sizeof fp, "%s/frame_hex", ld);
-            frame[0] = 0;
-            if ((f = fopen(fp, "r"))) {
-                if (!fgets(frame, sizeof frame, f))
-                    frame[0] = 0;
-                fclose(f);
-            }
-            int n = 0;
-            for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
-                n++;
-            cd = n == 23 && v[0] == 0x30ff60 && v[1] == 0x30ff60 && v[6] == 0x30ff60 && v[7] == 0x30ff60 && !v[2] &&
-                 !v[3] && !v[4] && !v[5];
+            cd = led_frame(ld, v) == 23 && v[0] == 0x30ff60 && v[1] == 0x30ff60 && v[6] == 0x30ff60 &&
+                 v[7] == 0x30ff60 && !v[2] && !v[3] && !v[4] && !v[5];
         }
         live.queued_slot = -1, live.step = 0;
         printf("leds frame countdown: a slot due in 12 16ths lights the top bar's outer two each side green %d "
@@ -1898,26 +1868,8 @@ int main(int argc, char **argv)
         unsetenv("CS_LED_FRAME");
         unsetenv("CS_LED_DIR");
         leds_sticks(0.f, 0.f, 0.f, 0.f);
-        snprintf(fp, sizeof fp, "%s/frame_hex", ld);
-        if ((f = fopen(fp, "r"))) {
-            if (!fgets(frame, sizeof frame, f))
-                frame[0] = 0;
-            fclose(f);
-        }
-        snprintf(fp, sizeof fp, "%s/effect_enable", ld);
-        if ((f = fopen(fp, "r"))) {
-            if (!fgets(en, sizeof en, f))
-                en[0] = 0;
-            fclose(f);
-        }
-        char f1[16] = "";
-        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f1", ld);
-        if ((f = fopen(fp, "r"))) {
-            if (fscanf(f, "%15s", f1) != 1)
-                f1[0] = 0;
-            fclose(f);
-        }
-        int back = !strncmp(frame, "000000 000000", 13) && en[0] == '1' && !strcmp(f1, "123456");
+        int back = led_frame(ld, v) == 23 && !v[0] && !v[1] && led_word(ld, "effect_enable", en) && en[0] == '1' &&
+                   led_word(ld, "effect_rgb_hex_f1", f1) && !strcmp(f1, "123456");
         printf("leds frame: F1, the level on the bar, the beat on the shoulders, each ring its stick: %d; given back "
                "(dark frame, effects on, colours as found): %d\n", ok, back);
     }
@@ -5852,6 +5804,78 @@ int main(int argc, char **argv)
         printf("button grammar: B tapped mutes, not on SONG %d; B + X / Y big steps %d; MIX's A solos %d; B + START opens, "
                "B closes %d; every hint fits %d (widest %d px: %s) (want 1: %d)\n",
                taps, big, solo, pops, fit, widest, wide, taps && big && solo && pops && fit);
+    }
+
+    /* ---- the review's fixes: a chain entry out takes its scene with it (the one playing kept); a sync start plays
+     * step 0's bar line (the chain's first entry in); a nudge back over a bar line doesn't run it twice; a song
+     * switching in drops the old one's anchor; R2 + Y where there's nothing to clear doesn't fall through to Y; a
+     * PERFORM hold ends when it's let go with B held; START plays in a pop-up, which stays open */
+    {
+        static int16_t rp[2 * 64];
+        song_default();
+        engine_set_playing(0);
+        for (int k = 0; k < 3; k++)
+            song.chain_slot[k] = (uint8_t)k, song.chain_bars[k] = 1, slot_save(k);
+        song.chain_scene[0] = 0, song.chain_scene[1] = 1, song.chain_scene[2] = 0;
+        song.chain_n = 3;
+        live.chain_pos = 2;
+        chain_remove(0);
+        int entry_out = song.chain_n == 2 && song.chain_slot[0] == 1 && song.chain_scene[0] == 1 && song.chain_scene[1] == 0 &&
+                  !song.chain_scene[2] && live.chain_pos == 1;
+        /* sync start: playing, then the position just past 0 (as a leader's packet puts it) */
+        song.chain_on = 1;
+        engine_set_playing(1);
+        engine_set_position(0.05);
+        int start = live.chain_pos == 0;
+        while (live.step < 16)
+            engine_render(rp, 64);
+        int at16 = live.chain_pos == 1;
+        engine_set_position(15.6); /* a follower's nudge back */
+        while (live.step < 17)
+            engine_render(rp, 64);
+        int nudge = at16 && live.chain_pos == 1; /* (twice would be back on entry 0) */
+        engine_set_playing(0);
+        song.chain_on = 0, song.chain_n = 0, live.chain_pos = -1;
+        /* a song switching in: the anchor dropped in the old one goes */
+        char sp[700];
+        snprintf(sp, sizeof sp, "%s/review.sav", out);
+        int sv = song_file_save(sp, song.bpm);
+        engine_anchor_drop();
+        engine_set_playing(1);
+        int ld = song_file_load(sp); /* queued: in at the next switch (the bar line) */
+        for (int i = 0; i < 2000 && live.queued_song; i++) /* (in at the bar line) */
+            engine_render(rp, 64);
+        int anchor_gone = sv && ld && !live.anchor && !live.queued_song;
+        remove(sp);
+        engine_set_playing(0);
+        /* R2 + Y on PERFORM: not ENERGY down */
+        ui_set_page(PAGE_PERFORM);
+        live.energy = 0.5f;
+        ui_button(BTN_R2, 1), ui_button(BTN_Y, 1), ui_button(BTN_Y, 0), ui_button(BTN_R2, 0);
+        int r2y = live.energy == 0.5f;
+        live.energy = 0.f;
+        /* a hold of < (BRK1), B pressed during it, < let go first */
+        song.pat.mute[0] = 0;
+        ui_button(BTN_LEFT, 1);
+        ui_tick(400);
+        int held_mute = song.pat.mute[0] || live.mute_due[0] == 2;
+        ui_button(BTN_B, 1), ui_button(BTN_LEFT, 0), ui_button(BTN_B, 0);
+        int hold = held_mute && !song.pat.mute[0] && live.mute_due[0] != 2;
+        /* START in the JOURNEY pop-up */
+        ui_button(BTN_B, 1), ui_button(BTN_START, 1), ui_button(BTN_START, 0), ui_button(BTN_B, 0);
+        int was_open = perfpop_is_open();
+        ui_button(BTN_START, 1), ui_button(BTN_START, 0);
+        int start_pop = was_open && perfpop_is_open() && live.playing;
+        engine_set_playing(0);
+        ui_button(BTN_B, 1), ui_button(BTN_B, 0); /* (closes it) */
+        ui_set_page(PAGE_PATTERN);
+        for (int k = 0; k < 3; k++)
+            slot_clear(k);
+        printf("review fixes: chain entry out with its scene %d; sync start plays the bar line %d, a nudge back not "
+               "twice %d; a song in drops the anchor %d; R2+Y not Y %d; a hold ends with B held %d; START in a pop-up "
+               "%d (want 1: %d)\n",
+               entry_out, start, nudge, anchor_gone, r2y, hold, start_pop,
+               entry_out && start && nudge && anchor_gone && r2y && hold && start_pop);
     }
     /* brickio's shared controls time the repeats: held Y on MIX steps once, again at 320 ms (not before), then
      * every 70 ms (320, 390 ... 600: six in all); A (MIX's solo) never repeats */

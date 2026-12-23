@@ -468,7 +468,7 @@ static int keep_users(const char *rel)
            !strcmp(rel, "routing.txt") || !strncmp(rel, "rec/", 4) || !strncmp(rel, "bounce/", 7);
 }
 
-/* a path inside the app folder: relative, no "..", no empty parts, at most three deep */
+/* a path inside the app folder: relative, no "..", no empty parts, at most four deep (breaks/<set>/<bank>/<slice>.wav) */
 static int safe_rel(const char *rel)
 {
     int depth = 0;
@@ -476,7 +476,7 @@ static int safe_rel(const char *rel)
         return 0;
     for (const char *p = rel; *p; p++)
         depth += *p == '/';
-    return depth < 3 && strcmp(rel, "..") && strncmp(rel, "../", 3) && !strstr(rel, "/../") &&
+    return depth < 4 && strcmp(rel, "..") && strncmp(rel, "../", 3) && !strstr(rel, "/../") &&
            !(strlen(rel) >= 3 && !strcmp(rel + strlen(rel) - 3, "/.."));
 }
 

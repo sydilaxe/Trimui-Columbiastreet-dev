@@ -83,6 +83,10 @@ void bounce_start(int bars)
             say("BOUNCE CHAIN: THE CHAIN IS OFF");
             return;
         }
+        if (live.journey) { /* (the chain waits while it plays: the bounce would never start) */
+            say("BOUNCE CHAIN: TURN THE JOURNEY OFF FIRST");
+            return;
+        }
         for (int k = 0; k < song.chain_n; k++)
             bars += clampi(song.chain_bars[k], 1, 16);
     }
@@ -90,8 +94,8 @@ void bounce_start(int bars)
     int rate = engine_sample_rate();
     float bpm = song.bpm > 40.f ? song.bpm : 40.f;
     for (int k = 0; chain && k < song.chain_n; k++) /* the chain's slowest entry's tempo, if slower */
-        if (song.chain_bpm[k] >= 40 && song.chain_bpm[k] * (song.half_time ? 0.5f : 1.f) < bpm)
-            bpm = fmaxf(40.f, song.chain_bpm[k] * (song.half_time ? 0.5f : 1.f));
+        if (chain_entry_bpm(k) > 0.f && chain_entry_bpm(k) < bpm)
+            bpm = chain_entry_bpm(k);
     double frames = bars * 16.0 * rate * 15.0 / (bpm * 0.5) + rate;
     if (frames > rate * 300.0)
         frames = rate * 300.0;

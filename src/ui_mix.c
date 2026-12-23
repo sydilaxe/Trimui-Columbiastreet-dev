@@ -8,7 +8,13 @@
 
 static int mix_v, mix_r;
 int mix_channel(void) { return mix_v; }
-void mix_set_channel(int v) { mix_v = clampi(v, 0, NV); } /* (NV: the master) */
+static int mix_rows(int v);
+void mix_set_channel(int v) /* (NV: the master); the row kept to the ones it has */
+{
+    mix_v = clampi(v, 0, NV);
+    if (mix_r >= mix_rows(mix_v))
+        mix_r = mix_rows(mix_v) - 1;
+}
 void mix_set_row(int r) { mix_r = r; } /* (the tests: 0 LEVEL) */
 /* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
  * OFF, THRU, GATED, CHOP, DUCK), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit

@@ -93,6 +93,8 @@ jobs:
       - name: Check the results
         run: |
           r=build/test/results.txt
+          # any check that printed "(want ...: 0)" failed, whether or not a line below names it
+          ! grep -E '\(want [^)]*: 0\)' $r
           grep -q "^samples: 7 banks, 20 bass" $r
           grep -q "0 full-scale samples (want 0)" $r
           grep -q "^grid straight: .*(want all and over 0.99: 1)" $r
@@ -163,6 +165,7 @@ jobs:
           # the LEDs' cues: ENERGY's tint, the countdown to a change of pattern, the flash as it lands
           grep -q "^leds cues: .*(want 1: 1)" $r
           grep -q "^leds frame countdown: .*(want 1: 1)" $r
+          grep -q "^review fixes: .*(want 1: 1)" $r
           grep -q "^clock out: 2 PPQN at 120 BPM on the right -> 16 pulses in 4 s, mean gap 250.00 ms, width 5.00 ms, other values 0" $r
           grep -q "^clock out: 24 PPQN at 120 BPM on the right -> 192 pulses in 4 s, mean gap 20.83 ms, width 5.00 ms, other values 0" $r
           grep -q "^clock out: 2 PPQN at 120 BPM on the left -> 16 pulses .* other values 0" $r

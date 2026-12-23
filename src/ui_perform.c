@@ -48,16 +48,14 @@ static void slot_step(int d)
     for (int i = 0; i < NSLOT; i++)
         n += *song_slot_used(&song, i);
     if (!n) {
-        say("NO SLOTS SAVED YET: SAVE ONE ON THE SONG PAGE (X)");
+        say("NO SLOTS SAVED YET: SAVE ONE WITH B+A ON A SONG SLOT");
         return;
     }
     int k = from < 0 ? (d > 0 ? -1 : NSLOT) : from;
     do
         k = wrap(k + d, NSLOT);
     while (!*song_slot_used(&song, k));
-    if (live.journey)
-        engine_journey(0);
-    slot_load_say(k);
+    slot_load_say(k); /* (the journey off with it) */
 }
 
 static void energy_say(void)
@@ -69,10 +67,26 @@ static void energy_say(void)
         say("ENERGY %+d: %s", e, e > 0 ? "MORE GHOSTS, ROLLS, DRIVE" : "THINNER, DARKER");
 }
 
+/* a channel's button let go: a hold ends (back as it was), whatever is held with it, whatever page or pop-up is up
+ * now (ui_button calls it on every release) */
+void perform_release(int b)
+{
+    int v = btn_chan(b);
+    if (v < 0 || !down[v])
+        return;
+    down[v] = 0;
+    if (now_ms - down_at[v] >= HOLD_MS)
+        engine_perf_mute(v, was[v]);
+}
+
 /* the page's buttons, down and up (the rest go where they always do) */
 void perform_button(int b, int isdown, int repeats)
 {
     int v = btn_chan(b);
+    if (!isdown) {
+        perform_release(b);
+        return;
+    }
     if (held[BTN_B]) {
         if (!isdown)
             return;
@@ -121,16 +135,9 @@ void perform_button(int b, int isdown, int repeats)
     if (v < 0 || repeats)
         return;
     perf_v = v;
-    if (isdown) {
-        down[v] = 1, down_at[v] = now_ms, was[v] = (int8_t)muted_now(v);
-        engine_perf_mute(v, !was[v]);
-        flash[v] = 1.f;
-    }
-    else if (down[v]) {
-        down[v] = 0;
-        if (now_ms - down_at[v] >= HOLD_MS) /* held: back as it was */
-            engine_perf_mute(v, was[v]);
-    }
+    down[v] = 1, down_at[v] = now_ms, was[v] = (int8_t)muted_now(v);
+    engine_perf_mute(v, !was[v]);
+    flash[v] = 1.f;
 }
 
 /* ------- the JOURNEY pop-up */
@@ -138,7 +145,7 @@ int perfpop_is_open(void) { return jp_open; }
 void perfpop_open(void) { jp_open = 1, jp_f = 0; }
 void perfpop_button(int b)
 {
-    if (b == BTN_A || b == BTN_B || b == BTN_MENU || b == BTN_START) {
+    if (b == BTN_A || b == BTN_B || b == BTN_MENU) {
         jp_open = 0;
         return;
     }
