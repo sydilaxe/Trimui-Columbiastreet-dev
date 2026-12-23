@@ -93,6 +93,8 @@ jobs:
       - name: Check the results
         run: |
           r=build/test/results.txt
+          # any check that printed "(want ...: 0)" failed, whether or not a line below names it
+          ! grep -E '\(want [^)]*: 0\)' $r
           grep -q "^samples: 7 banks, 20 bass" $r
           grep -q "0 full-scale samples (want 0)" $r
           grep -q "^grid straight: .*(want all and over 0.99: 1)" $r

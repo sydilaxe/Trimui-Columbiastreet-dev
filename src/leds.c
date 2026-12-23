@@ -390,10 +390,8 @@ void leds_update(int scene_on)
     cue_count = left > 0 && left <= 16 ? 4 - (left - 1) / 4 : 0;
     uint32_t cue_fx = 0; /* a fill or a remix in the bar the countdown has: its colour goes to the triggers */
     /* a fill or a remix playing: the beat in its style's colour, never fully dark */
-    if (live.playing && live.fill_to > 0 && step >= live.fill_from && step < live.fill_to)
-        beat_col = cue_fx = fill_style_rgb(live.fill_style), k = 0.35f + 0.65f * k;
-    else if (live.playing && live.remix_to > 0 && step >= live.remix_from && step < live.remix_to)
-        beat_col = cue_fx = remix_style_rgb(live.remix_style), k = 0.35f + 0.65f * k;
+    if (live.playing && engine_step_rgb(step)) /* a fill or a remix playing */
+        beat_col = cue_fx = engine_step_rgb(step), k = 0.35f + 0.65f * k;
     w[Z_M] = scale(beat_col, k);
     if (cue_land > 0.f) /* the Brick's bar: white as it lands, green building through the bar before */
         w[Z_M] = glow(COL_LAND, cue_land);

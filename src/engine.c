@@ -1548,14 +1548,24 @@ const char *switch_name(int div) { return switch_names[clampi(div, 0, NSWITCH - 
 Pattern *song_slot(Song *s, int i) { return i < NSLOT_V4 ? &s->slot[i] : &s->slot_more[i - NSLOT_V4]; }
 uint8_t *song_slot_used(Song *s, int i) { return i < NSLOT_V4 ? &s->slot_used[i] : &s->slot_more_used[i - NSLOT_V4]; }
 
+/* what a slot keeps with its pattern: its kept groove, its feel (swing, breath) and its channels' IN */
+static void slot_feel_in(int i)
+{
+    song.groove_lock = song.slot_groove[i][0], song.groove_ghost = song.slot_groove[i][1];
+    song.swing = song.slot_feel[i][0], song.breath = song.slot_feel[i][1];
+    memcpy(song.in_mode, song.slot_in[i], sizeof song.in_mode);
+}
+static void slot_feel_out(int i)
+{
+    song.slot_groove[i][0] = song.groove_lock, song.slot_groove[i][1] = song.groove_ghost;
+    song.slot_feel[i][0] = song.swing, song.slot_feel[i][1] = song.breath;
+    memcpy(song.slot_in[i], song.in_mode, sizeof song.in_mode);
+}
+
 static void pattern_load_now(int i)
 {
     song.pat = *song_slot(&song, i);
-    song.groove_lock = song.slot_groove[i][0];
-    song.groove_ghost = song.slot_groove[i][1];
-    song.swing = song.slot_feel[i][0];
-    song.breath = song.slot_feel[i][1];
-    memcpy(song.in_mode, song.slot_in[i], sizeof song.in_mode);
+    slot_feel_in(i);
     song_clamp();
     live.cur_slot = i;
     live.pat_gen++;
@@ -1717,6 +1727,18 @@ static int remix_play(int v, int s, int flags)
 static int defer_s = -1, defer_fill; /* defer_fill: play_step's mode */
 static double defer_cd;
 enum { STEP_PLAIN, STEP_FILL, STEP_REMIX };
+/* what step s plays as: the fill's or the remix's (where they're armed), or the pattern */
+static int step_mode(int s)
+{
+    return live.fill_to > 0 && s >= live.fill_from && s < live.fill_to       ? STEP_FILL
+           : live.remix_to > 0 && s >= live.remix_from && s < live.remix_to ? STEP_REMIX
+                                                                             : STEP_PLAIN;
+}
+uint32_t engine_step_rgb(int s)
+{
+    int m = step_mode(s);
+    return m == STEP_FILL ? fill_style_rgb(live.fill_style) : m == STEP_REMIX ? remix_style_rgb(live.remix_style) : 0;
+}
 static void play_step(int s, int mode);
 
 static double step_delay(int s)
@@ -1759,12 +1781,19 @@ void chain_jump(int k)
 static float glide_from, glide_to;
 static int glide_len, glide_at;
 
+float chain_entry_bpm(int k)
+{
+    int b = k >= 0 && k < NCHAIN ? song.chain_bpm[k] : 0;
+    if (b < 40)
+        return 0.f; /* KEEP */
+    return song.half_time ? fmaxf(40.f, roundf(b * 5.f) / 10.f) : (float)clampi(b, 40, 250);
+}
+
 static void chain_tempo(int k)
 {
-    int b = song.chain_bpm[k];
-    if (b < 40)
+    float to = chain_entry_bpm(k);
+    if (to <= 0.f)
         return; /* KEEP */
-    float to = song.half_time ? fmaxf(40.f, roundf(b * 5.f) / 10.f) : (float)clampi(b, 40, 250);
     if (song.chain_ramp[k] == CHANGE_GLIDE)
         glide_from = song.bpm, glide_to = to, glide_len = 16, glide_at = 0;
     else
@@ -1909,6 +1938,19 @@ static void cr_slot_loaded(int s, int slot)
     cr_open(s, slot, cr_scene);
 }
 
+/* chain entry k starts (its pattern in already): its tempo, its mute scene on, and it's the one playing (the chain's
+ * bar line, or the journey in CHAIN order) */
+static void chain_entry_in(int k)
+{
+    chain_tempo(k);
+    int sc = song.chain_scene[k];
+    if (sc >= 1 && sc <= NSCENE && song.scene_used[sc - 1]) {
+        memcpy(song.pat.mute, song.scene_mute[sc - 1], NV);
+        memcpy(song.solo, song.scene_solo[sc - 1], NV);
+    }
+    live.chain_pos = k;
+}
+
 static void chain_bar(void)
 {
     int n = clampi(song.chain_n, 0, NCHAIN);
@@ -1918,18 +1960,12 @@ static void chain_bar(void)
         return;
     int k = chain_next >= 0 ? chain_next : live.chain_pos < 0 || live.chain_pos >= n ? 0 : (live.chain_pos + 1) % n;
     chain_next = -1;
-    live.chain_pos = k;
     live.chain_left = clampi(song.chain_bars[k], 1, 16);
-    chain_tempo(k);
     int sl = song.chain_slot[k];
     if (sl < NSLOT && *song_slot_used(&song, sl))
         pattern_load_now(sl); /* an empty slot: the pattern plays on */
     live.queued_slot = -1;
-    int sc = song.chain_scene[k];
-    if (sc >= 1 && sc <= NSCENE && song.scene_used[sc - 1]) { /* its mute scene on as it starts */
-        memcpy(song.pat.mute, song.scene_mute[sc - 1], NV);
-        memcpy(song.solo, song.scene_solo[sc - 1], NV);
-    }
+    chain_entry_in(k);
 }
 
 
@@ -2054,7 +2090,7 @@ static void mutes_due(void)
 /* JOURNEY: the next pattern, made from the saved slots a bar before it plays (so the fill going into it can be
  * picked by how much it changes), switched in at the bar line */
 static Pattern jr_pat;
-static int jr_ready, jr_slot, jr_dir = 1, jr_chain = -1, jr_count;
+static int jr_slot, jr_dir = 1, jr_chain = -1, jr_count; /* (live.jr_due: jr_pat made, in at the bar line) */
 static unsigned jr_seed = 0x3243f6a8u;
 static int jr_rand(int n)
 {
@@ -2097,7 +2133,7 @@ void engine_journey(int on)
 {
     live.journey = on ? 1 : 0;
     live.jr_left = 0, live.jr_target = -1, live.jr_fill = -1;
-    jr_ready = 0, jr_chain = -1, jr_dir = 1, live.jr_due = 0;
+    jr_chain = -1, jr_dir = 1, live.jr_due = 0;
     if (on)
         live.queued_slot = -1;
 }
@@ -2127,6 +2163,16 @@ static int chan_same(const Pattern *a, const Pattern *b, int v)
 }
 
 /* the next slot by the order (from cur; -1 none saved). CHAIN: the next entry (its bars in *bars) */
+/* the slots saved, in order, into out; returns how many */
+static int slots_used(int *out)
+{
+    int n = 0;
+    for (int i = 0; i < NSLOT; i++)
+        if (*song_slot_used(&song, i))
+            out[n++] = i;
+    return n;
+}
+
 static int jr_next_slot(int cur, int *bars, int *entry)
 {
     int used[NSLOT], n = 0;
@@ -2141,9 +2187,7 @@ static int jr_next_slot(int cur, int *bars, int *entry)
             }
         return -1;
     }
-    for (int i = 0; i < NSLOT; i++)
-        if (*song_slot_used(&song, i))
-            used[n++] = i;
+    n = slots_used(used);
     if (!n)
         return -1;
     int at = -1;
@@ -2201,7 +2245,8 @@ static int jr_fill_style(int changes)
     return jr_count & 1 ? FST_TAPE : FST_DROP;
 }
 
-static void jr_prepare(void)
+/* the journey's next pattern made (jr_pat, jr_slot, jr_chain, its fill); returns its bars */
+static int jr_prepare(void)
 {
     int bars = jr_bars_n(song.jr_bars), entry = -1;
     int from = live.jr_target >= 0 ? live.jr_target : live.cur_slot;
@@ -2246,10 +2291,7 @@ static void jr_prepare(void)
             jr_slot = to; /* there: it is that slot now */
     }
     else { /* SPLICE: each channel from a saved slot of its own, one at least from the one picked */
-        int used[NSLOT], n = 0;
-        for (int i = 0; i < NSLOT; i++)
-            if (*song_slot_used(&song, i))
-                used[n++] = i;
+        int used[NSLOT], n = slots_used(used);
         jr_pat = *song_slot(&song, to);
         for (int v = 0; v < NV; v++)
             if (jr_rand(3))
@@ -2258,15 +2300,15 @@ static void jr_prepare(void)
     if (song.jr_mix != JR_MIX_BLEND)
         live.jr_target = to;
     jr_chain = entry;
-    live.jr_left = bars;
     live.jr_fill = jr_fill_style(jr_changes(&jr_pat));
     jr_count++;
+    return bars;
 }
 
 static void fill_arm(int from, int one_bar);
 static void journey_bar(int s)
 {
-    if (jr_ready) {
+    if (live.jr_due) {
         if (jr_slot >= 0 && !memcmp(&jr_pat, song_slot(&song, jr_slot), sizeof jr_pat))
             pattern_load_now(jr_slot); /* a slot whole: its groove, feel and IN with it */
         else {
@@ -2275,31 +2317,20 @@ static void journey_bar(int s)
             live.pat_gen++;
             live.cur_slot = jr_slot;
         }
-        if (jr_chain >= 0) { /* a chain entry: its tempo and scene */
-            chain_tempo(jr_chain);
-            int sc = song.chain_scene[jr_chain];
-            if (sc >= 1 && sc <= NSCENE && song.scene_used[sc - 1]) {
-                memcpy(song.pat.mute, song.scene_mute[sc - 1], NV);
-                memcpy(song.solo, song.scene_solo[sc - 1], NV);
-            }
-            live.chain_pos = jr_chain;
-        }
-        jr_ready = 0, live.jr_due = 0;
+        if (jr_chain >= 0) /* a chain entry: its tempo and scene */
+            chain_entry_in(jr_chain);
+        live.jr_due = 0;
         live.jr_fill = -1;
     }
     if (live.jr_left <= 0) { /* just on: the pattern playing has its bars first */
-        int bars = jr_bars_n(song.jr_bars), e;
+        int bars = jr_bars_n(song.jr_bars);
         if (song.jr_order == JR_ORDER_CHAIN && live.chain_pos >= 0 && live.chain_pos < song.chain_n)
             bars = clampi(song.chain_bars[live.chain_pos], 1, 16), jr_chain = live.chain_pos;
-        (void)e;
         live.jr_left = bars;
     }
     if (live.jr_left == 1) { /* the last bar: the next one made, and the fill into it */
-        int keep = live.jr_left;
-        jr_prepare();
-        int next_bars = live.jr_left;
-        live.jr_left = keep;
-        jr_ready = 1, live.jr_due = 1;
+        int next_bars = jr_prepare();
+        live.jr_due = 1;
         if (live.jr_fill >= 0) {
             fill_arm(s, 1);
             live.fill_style = live.jr_fill;
@@ -2438,9 +2469,7 @@ static void fire_step(void)
     }
     if (s % 32 == 0)
         bass.riff_pos = 0;
-    int mode = live.fill_to > 0 && s >= live.fill_from && s < live.fill_to       ? STEP_FILL
-               : live.remix_to > 0 && s >= live.remix_from && s < live.remix_to ? STEP_REMIX
-                                                                                 : STEP_PLAIN;
+    int mode = step_mode(s);
     if (live.fill_to > 0 && s >= live.fill_to)
         live.fill_to = 0; /* over at the bar line */
     if (live.remix_to > 0 && s >= live.remix_to)
@@ -3690,11 +3719,7 @@ void slot_save(int i)
 {
     *song_slot(&song, i) = song.pat;
     *song_slot_used(&song, i) = 1;
-    song.slot_groove[i][0] = song.groove_lock;
-    song.slot_groove[i][1] = song.groove_ghost;
-    song.slot_feel[i][0] = song.swing;
-    song.slot_feel[i][1] = song.breath;
-    memcpy(song.slot_in[i], song.in_mode, sizeof song.in_mode);
+    slot_feel_out(i);
     live.cur_slot = i;
 }
 
@@ -4070,7 +4095,7 @@ static void song_switch_in(const Song *in)
     glide_len = 0;
     cr_state = CR_OFF;
     live.anchor = live.away = live.anchor_due = 0;
-    jr_ready = 0, jr_chain = -1;
+    jr_chain = -1;
     live.jr_due = live.jr_left = 0, live.jr_target = live.jr_fill = -1;
     live.songs_loaded++;
     live.pat_gen++;

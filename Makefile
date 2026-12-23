@@ -111,7 +111,8 @@ build/cs_test: $(SRC) src/midi.c src/leds.c src/main_test.c $(BIO_CLOCK) $(HDR) 
 
 test: build/cs_test $(SAMPLES)
 	@mkdir -p build/test
-	build/cs_test build/test $(APP)
+	build/cs_test build/test $(APP) | tee build/test/results.txt
+	@! grep -E '\(want [^)]*: 0\)' build/test/results.txt || { echo "make test: the checks above failed"; exit 1; }
 	cd build/test && for f in *.ppm; do $(MAGICK) $$f $${f%.ppm}.png && rm $$f; done
 
 build/cs_update: $(NET) src/main_update.c src/engine.h src/net.h src/update.h build/version build/host/libmbedtls.a

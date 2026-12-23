@@ -456,10 +456,14 @@ void engine_journey(int on);
 /* the chain's entries, every field of one at once: out of the chain (the playing one's position kept right), or as
  * a new one starts (no ending, tempo or scene; 4 bars) */
 void chain_remove(int k);
+/* the tempo chain entry k plays at (half time halved), or 0: it keeps the tempo playing */
+float chain_entry_bpm(int k);
 void chain_clear_entry(int k);
 /* the 16ths until the next change of pattern lands (a slot or a song queued, the chain's next entry, the journey's
  * next, the anchor coming back), counted from the step playing; -1 none due, or stopped (the LEDs count it down) */
 int engine_change_in(void);
+/* the colour step s plays in: the fill's or the remix's style where one is armed, else 0 (the screen, the LEDs) */
+uint32_t engine_step_rgb(int s);
 void engine_anchor_drop(void);
 int engine_anchor_back(void);
 /* a channel's mute from the PERFORM page: at once, or (song.perf_beat, playing) on the next beat */

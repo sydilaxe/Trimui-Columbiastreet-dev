@@ -1032,10 +1032,8 @@ static void draw_header(void)
     int cur = live.step % 16, bar = live.step - cur;
     for (int i = 0; i < 16; i++) {
         uint32_t c = i % 4 == 0 ? C_LINE + 0x141414 : C_LINE;
-        if (live.fill_to > 0 && bar + i >= live.fill_from && bar + i < live.fill_to)
-            c = fill_style_rgb(live.fill_style); /* where the fill plays, in its style's colour */
-        else if (live.remix_to > 0 && bar + i >= live.remix_from && bar + i < live.remix_to)
-            c = remix_style_rgb(live.remix_style); /* where the remix plays */
+        if (engine_step_rgb(bar + i))
+            c = engine_step_rgb(bar + i); /* where the fill or the remix plays, in its style's colour */
         if (i == cur && live.playing)
             c = C_ACCENT;
         gfx_fill(i * 40 + 1, HEADER_H + 3, 38, 5, c);
