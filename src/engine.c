@@ -2024,6 +2024,24 @@ static int jr_rand(int n)
     return n > 0 ? (int)((jr_seed >> 8) % (unsigned)n) : 0;
 }
 
+int engine_change_in(void)
+{
+    if (!live.playing)
+        return -1;
+    int s = live.step < 0 ? 0 : live.step, best = -1;
+    int to_bar = 16 - (s & 15);
+    if (live.anchor_due || (live.journey && live.jr_due))
+        best = to_bar;
+    else if (!live.journey && song.chain_on && song.chain_n > 0 &&
+             (chain_next >= 0 || (live.chain_left == 1 && song.chain_n > 1)))
+        best = to_bar;
+    if (live.queued_song || (live.queued_slot >= 0 && !song.chain_on && !live.journey)) {
+        int sw = switch_steps(song.switch_div), t = sw - s % sw;
+        best = best < 0 || t < best ? t : best;
+    }
+    return best;
+}
+
 void engine_journey(int on)
 {
     live.journey = on ? 1 : 0;

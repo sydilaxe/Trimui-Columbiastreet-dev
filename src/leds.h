@@ -19,6 +19,11 @@
  *               the effect that way (repeat 1/8, 1/16, reverse, tape stop)
  * CS_LED_FRAME=0 keeps the named zones on the Brick Pro.
  *
+ * On both, the cues: the last bar before a change of pattern (engine_change_in) counts down in green (the
+ * Brick's top bar brighter each beat; the Brick Pro's top bar filling from the edges in, two a beat), a white
+ * flash as it lands (live.pat_gen moving), and ENERGY tinting the beats between the bar's first (warm up, cool
+ * down).
+ *
  * Writing to the driver happens on a thread of its own, at most every 25 ms
  * and only when a zone changes, so neither the sound nor the screen waits
  * for it. The settings found at start (colours, effects, brightness) are put

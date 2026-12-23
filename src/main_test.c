@@ -1745,6 +1745,51 @@ int main(int argc, char **argv)
         snprintf(want_m, sizeof want_m, "%06X", (unsigned)remix_style_rgb(RST_DUB));
         int remix_col = r == 1 && !strcmp(m, want_m);
         live.remix_to = 0, live.step = 0;
+        /* the cues: ENERGY up warms the beats between the bar's first; a slot queued for the bar line counts the
+         * last bar down in green (half lit with two beats to go, full on the last), and a pattern landing flashes
+         * the bar and the triggers white */
+        char cm[3][16], clr[16] = "";
+        float e_was = live.energy;
+        live.energy = 1.f, live.step = 4;
+        leds_update(0);
+        usleep(80000);
+        f = fopen(fp, "r");
+        r = fscanf(f, "%15s", cm[0]);
+        fclose(f);
+        live.energy = 0.f;
+        live.queued_slot = 2, song.switch_div = SW_BAR, song.chain_on = 0, live.journey = 0;
+        live.step = 20; /* (a beat of its own: 12 16ths to the bar line) */
+        leds_update(0);
+        usleep(80000);
+        f = fopen(fp, "r");
+        r += fscanf(f, "%15s", cm[1]);
+        fclose(f);
+        live.step = 28;
+        leds_update(0);
+        usleep(80000);
+        f = fopen(fp, "r");
+        r += fscanf(f, "%15s", cm[2]);
+        fclose(f);
+        int counted = engine_change_in() == 4;
+        live.queued_slot = -1, live.pat_gen++, live.step = 32;
+        leds_update(0);
+        usleep(80000);
+        char landm[16] = "";
+        f = fopen(fp, "r");
+        r += fscanf(f, "%15s", landm);
+        fclose(f);
+        snprintf(fp, sizeof fp, "%s/effect_rgb_hex_lr", ld);
+        f = fopen(fp, "r");
+        r += fscanf(f, "%15s", clr);
+        fclose(f);
+        int none = engine_change_in() == -1;
+        live.energy = e_was, live.step = 0;
+        int hot = !strcmp(cm[0], "FF3C14"), half = !strcmp(cm[1], "187F30"), full = !strcmp(cm[2], "30FF60");
+        int land = !strcmp(landm, "FFFFFF") && !strcmp(clr, "FFFFFF");
+        printf("leds cues: ENERGY warms the beats %d (%s); the bar before a change counts down green, two beats to go "
+               "%d (%s), the last %d (%s), %d 16ths %d; landing white %d (%s %s), none due after %d (want 1: %d)\n",
+               hot, cm[0], half, cm[1], full, cm[2], 4, counted, land, landm, clr, none,
+               r == 5 && hot && half && full && counted && land && none);
         leds_stop();
         live.playing = 0;
         snprintf(fp, sizeof fp, "%s/effect_rgb_hex_f1", ld);
@@ -1825,6 +1870,29 @@ int main(int argc, char **argv)
             ok &= !v[14] && !v[15] && v[16] == 0xffb428 && v[17] == 0xffb428; /* the right ring: right corners */
             ok &= !v[22];
         }
+        /* a slot due at the bar line: the top bar green from the edges in, two beats to go = two each side */
+        int cd = 0;
+        live.queued_slot = 2, song.switch_div = SW_BAR, song.chain_on = 0, live.journey = 0;
+        live.step = 20;
+        leds_update(0);
+        for (int tries = 0; tries < 100 && !cd; tries++) {
+            usleep(20000);
+            snprintf(fp, sizeof fp, "%s/frame_hex", ld);
+            frame[0] = 0;
+            if ((f = fopen(fp, "r"))) {
+                if (!fgets(frame, sizeof frame, f))
+                    frame[0] = 0;
+                fclose(f);
+            }
+            int n = 0;
+            for (char *q = frame; n < 23 && sscanf(q, "%6x", &v[n]) == 1; q += 7)
+                n++;
+            cd = n == 23 && v[0] == 0x30ff60 && v[1] == 0x30ff60 && v[6] == 0x30ff60 && v[7] == 0x30ff60 && !v[2] &&
+                 !v[3] && !v[4] && !v[5];
+        }
+        live.queued_slot = -1, live.step = 0;
+        printf("leds frame countdown: a slot due in 12 16ths lights the top bar's outer two each side green %d "
+               "(want 1: %d)\n", cd, cd);
         leds_stop();
         live.playing = 0;
         unsetenv("CS_LED_FRAME");

@@ -453,6 +453,9 @@ void engine_pad_repeat(int ch, int note, int rate);
  * and the chain on or off), and back to it at the next bar line (playing; stopped, at once): back while there
  * (nothing changed since) goes back to where it left instead. 1 if it did something */
 void engine_journey(int on);
+/* the 16ths until the next change of pattern lands (a slot or a song queued, the chain's next entry, the journey's
+ * next, the anchor coming back), counted from the step playing; -1 none due, or stopped (the LEDs count it down) */
+int engine_change_in(void);
 void engine_anchor_drop(void);
 int engine_anchor_back(void);
 /* a channel's mute from the PERFORM page: at once, or (song.perf_beat, playing) on the next beat */

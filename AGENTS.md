@@ -179,6 +179,11 @@ for the cell (`pattern_roll`), B + START the pop-up of what's picked (`song_pop`
 control should fit it; each page's hint shows its B layer while B is held, and `make test` checks every hint fits
 (`button grammar`, `ui_hint`).
 
+The LEDs cue what's coming (`src/leds.c`): `engine_change_in` gives the 16ths until the next change of pattern lands
+(a slot or song queued, the chain's next entry, the journey's next, the anchor), and the last bar before it counts
+down in green; `live.pat_gen` moving flashes white as it lands; `live.energy` tints the beats. `make test` checks them
+(`leds cues`, `leds frame countdown`).
+
 Each release attaches a PDF manual, `ColumbiaStreet-manual.pdf`: `tools/manual.py` prints README.md (up to Building)
 and `docs/MIDI.md` with the screens `make test` renders (its `PAGES`, `SECTION_SHOTS` and `POPUPS` name them) through
 headless Chrome, as the tag's version; CI makes it on every run (`make manual` here). Keep the README right and the manual

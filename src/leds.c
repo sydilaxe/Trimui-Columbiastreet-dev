@@ -24,6 +24,16 @@ static const uint32_t chan_col[NV] = {0xff5a46, 0xffb428, 0x5adc8c, 0x46b4ff, 0x
 #define COL_BAR 0xff6414   /* the bar's first beat: the wordmark's orange */
 #define COL_BEAT 0xb4b4b4  /* the other beats */
 #define COL_CLIP 0xff0000
+#define COL_NEXT 0x30ff60 /* a change of pattern on its way: the last bar counts down to it */
+#define COL_LAND 0xffffff /* and when it lands */
+#define COL_HOT 0xff3c14  /* ENERGY up: the beats warmer */
+#define COL_COOL 0x3c78ff /* ENERGY down: cooler */
+
+/* the cues, worked out each update: the last bar before a change of pattern (0 none, 1-4 the beats lit so far),
+ * the white flash as it lands (0..1) */
+static int cue_count;
+static float cue_land;
+static int gen_ok; /* 0: the next update takes live.pat_gen as it is (no flash for what came before the LEDs ran) */
 
 /* the Brick Pro, LED by LED (frame_hex): its 23 LEDs, as mapped on a Brick
  * Pro: 1-8 the top bar left to right, 9 F2, 10 F1, 11-14 the left ring and
@@ -215,6 +225,7 @@ int leds_start(void)
     }
     memset(want, 0, sizeof want);
     memset(have_written, 0, sizeof have_written);
+    gen_ok = 0;
     on = 1;
     running = 1;
     if (pthread_create(&thread, NULL, led_thread, NULL) != 0) {
@@ -301,6 +312,16 @@ static void meter(float l, float r, uint32_t *bar)
     }
 }
 
+/* a colour mixed toward another, 0..1 */
+static uint32_t mix(uint32_t a, uint32_t b, float t)
+{
+    t = t < 0.f ? 0.f : t > 1.f ? 1.f : t;
+    uint32_t o = 0;
+    for (int sh = 0; sh <= 16; sh += 8)
+        o |= (uint32_t)((float)(a >> sh & 255) * (1.f - t) + (float)(b >> sh & 255) * t + 0.5f) << sh;
+    return o;
+}
+
 static void frame_compose(uint32_t *f, uint32_t f1, uint32_t f2, uint32_t beat_col, float beat_k)
 {
     f[F_F1] = f1, f[F_F2] = f2;
@@ -310,8 +331,14 @@ static void frame_compose(uint32_t *f, uint32_t f1, uint32_t f2, uint32_t beat_c
         lev[c] = p > lev[c] ? p : lev[c] * 0.82f;
     }
     meter(lev[0], lev[1], f + F_BAR);
+    if (cue_land > 0.f) /* a change landing: the whole bar white, fading */
+        for (int k = 0; k < 8; k++)
+            f[F_BAR + k] = glow(COL_LAND, cue_land);
+    else if (cue_count) /* the bar before it: green from the edges in, two more each beat */
+        for (int k = 0; k < 4; k++)
+            f[F_BAR + k] = f[F_BAR + 7 - k] = k < cue_count ? COL_NEXT : 0;
     for (int k = 0; k < 4; k++)
-        f[F_SHOULDER + k] = scale(beat_col, beat_k);
+        f[F_SHOULDER + k] = cue_land > 0.f ? glow(COL_LAND, cue_land) : scale(beat_col, beat_k);
     ring(stk[0], stk[1], COL_FILTER, f + F_RING_L);
     /* the right ring in the colour of the effect the stick points to: up repeat 1/8, right 1/16, left
      * reverse, down tape stop */
@@ -344,12 +371,34 @@ void leds_update(int scene_on)
     float t = live.playing && beat_at ? (float)(now - beat_at) / beat_ms : 1.f;
     float k = t < 1.f ? floorf((1.f - t) * (1.f - t) * 6.f + 0.5f) / 6.f : 0.f;
     uint32_t beat_col = bar_beat ? COL_BAR : COL_BEAT;
+    /* ENERGY: the beats between the bar's first warmer up, cooler down */
+    if (!bar_beat && live.energy != 0.f)
+        beat_col = mix(COL_BEAT, live.energy > 0.f ? COL_HOT : COL_COOL, fabsf(live.energy));
+    /* a change of pattern: the last bar before it counts down (a beat at a time), then a white flash as it lands */
+    static uint32_t gen_seen;
+    static uint64_t land_at;
+    uint32_t gen = live.pat_gen;
+    if (!gen_ok || !live.playing)
+        gen_seen = gen, gen_ok = 1, land_at = 0;
+    else if (gen != gen_seen) {
+        gen_seen = gen;
+        land_at = now;
+    }
+    float lt = land_at ? (float)(now - land_at) / (beat_ms * 0.75f) : 1.f;
+    cue_land = live.playing && lt < 1.f ? 1.f - lt : 0.f;
+    int left = engine_change_in();
+    cue_count = left > 0 && left <= 16 ? 4 - (left - 1) / 4 : 0;
+    uint32_t cue_fx = 0; /* a fill or a remix in the bar the countdown has: its colour goes to the triggers */
     /* a fill or a remix playing: the beat in its style's colour, never fully dark */
     if (live.playing && live.fill_to > 0 && step >= live.fill_from && step < live.fill_to)
-        beat_col = fill_style_rgb(live.fill_style), k = 0.35f + 0.65f * k;
+        beat_col = cue_fx = fill_style_rgb(live.fill_style), k = 0.35f + 0.65f * k;
     else if (live.playing && live.remix_to > 0 && step >= live.remix_from && step < live.remix_to)
-        beat_col = remix_style_rgb(live.remix_style), k = 0.35f + 0.65f * k;
+        beat_col = cue_fx = remix_style_rgb(live.remix_style), k = 0.35f + 0.65f * k;
     w[Z_M] = scale(beat_col, k);
+    if (cue_land > 0.f) /* the Brick's bar: white as it lands, green building through the bar before */
+        w[Z_M] = glow(COL_LAND, cue_land);
+    else if (cue_count)
+        w[Z_M] = scale(COL_NEXT, (0.25f + 0.75f * k) * (float)cue_count / 4.f);
 
     /* the sound: the master's level, in the loudest channel's colour */
     int loud = 0;
@@ -361,6 +410,10 @@ void leds_update(int scene_on)
         w[Z_LR] = COL_CLIP;
     else
         w[Z_LR] = scale(chan_col[loud], floorf(fminf(1.f, lvl * 1.25f) * 8.f + 0.5f) / 8.f);
+    if (cue_land > 0.f)
+        w[Z_LR] = glow(COL_LAND, cue_land);
+    else if (cue_count && cue_fx) /* the bar has the countdown: the fill's colour on the triggers instead */
+        w[Z_LR] = scale(cue_fx, k);
 
     uint32_t f[NFRAME] = {0};
     if (frame_mode)
