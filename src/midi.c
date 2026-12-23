@@ -148,19 +148,21 @@ int midi_take_cc(int *ch, int *cc, int *v)
     return 1;
 }
 
-/* the bass's note-ons (channel 5), for the main thread too: the riff editor takes them (ui_midi_note) */
+/* the note-ons (channels 1-5), for the main thread too: the riff editor takes the bass's (ui_midi_note), REC the
+ * rest (ui_rec_note) */
 #define NOTEQ 64
-static volatile uint8_t noteq[NOTEQ];
+static volatile uint16_t noteq[NOTEQ];
 static volatile unsigned noteq_w, noteq_r;
 
-int midi_take_note(int *note)
+int midi_take_note(int *ch, int *note)
 {
     if (noteq_r == noteq_w)
         return 0;
     __sync_synchronize();
-    *note = noteq[noteq_r % NOTEQ];
+    unsigned m = noteq[noteq_r % NOTEQ];
     __sync_synchronize();
     noteq_r++;
+    *ch = (int)(m >> 8), *note = (int)(m & 127);
     return 1;
 }
 
@@ -170,8 +172,8 @@ static void message(void)
      * velocity 0 is a note off) */
     if ((status & 0xf0) == 0x90 || (status & 0xf0) == 0x80)
         engine_note(status & 15, data[0], (status & 0xf0) == 0x90 ? data[1] : 0);
-    if ((status & 0xff) == 0x94 && data[1] && noteq_w - noteq_r < NOTEQ) {
-        noteq[noteq_w % NOTEQ] = data[0] & 127;
+    if ((status & 0xf0) == 0x90 && (status & 15) < NV && data[1] && noteq_w - noteq_r < NOTEQ) {
+        noteq[noteq_w % NOTEQ] = (uint16_t)((status & 15) << 8 | (data[0] & 127));
         __sync_synchronize();
         noteq_w++;
     }

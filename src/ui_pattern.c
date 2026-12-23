@@ -17,6 +17,10 @@ static const char *const row_names[NCOL] = {"HIT", "ROLL", "ALT", "ACC"};
 static int pat_v, pat_r;
 /* the SEQUENCER pop-up: up, its lane, its row (0 the sequencer, 1 + a cell) and the step picked */
 static int sp_open, sp_v, sp_row, sp_k;
+/* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */
+enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, NLAYER };
+static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE"};
+static int sp_layer, er_merge; /* er_merge: L1 held has erased this hold (one edit to undo) */
 
 static Cell *cell_at(int v, int r) { return pattern_cell(&song.pat, v, r); }
 
@@ -45,6 +49,7 @@ static struct {
     uint8_t riff_n;
     int steps;                 /* from the step sequencer: its steps */
     uint32_t mask[NROW + 1];
+    uint8_t lslice[MAX_STEPS], lpitch[MAX_STEPS], lskip[MAX_STEPS]; /* its steps' locks */
 } clip;
 
 static void chan_copy(int v)
@@ -60,6 +65,9 @@ static void chan_copy(int v)
     clip.riff_n = p->riff_n;
     clip.steps = p->step_seq[v];
     memcpy(clip.mask, p->step_mask[v], sizeof clip.mask);
+    memcpy(clip.lslice, p->lock_slice[v], sizeof clip.lslice);
+    memcpy(clip.lpitch, p->lock_pitch[v], sizeof clip.lpitch);
+    memcpy(clip.lskip, p->lock_skip[v], sizeof clip.lskip);
     say("%s COPIED  B+SELECT: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
 }
 
@@ -73,6 +81,9 @@ static int chan_paste(Pattern *p, int v)
     /* the lane comes with its sequencer, and its steps */
     p->step_seq[v] = (uint8_t)clip.steps;
     memcpy(p->step_mask[v], clip.mask, sizeof clip.mask);
+    memcpy(p->lock_slice[v], clip.lslice, sizeof clip.lslice);
+    memcpy(p->lock_pitch[v], clip.lpitch, sizeof clip.lpitch);
+    memcpy(p->lock_skip[v], clip.lskip, sizeof clip.lskip);
     if ((v == V_BASS) != (clip.v == V_BASS))
         return 2;
     memcpy(p->param[v], clip.param, sizeof clip.param);
@@ -123,14 +134,15 @@ static void seq_switch(void)
 }
 
 /* the position heard now, in 16ths: the audio clock's (the output's latency taken off), or the engine's */
-static double heard_now(void)
+double ui_heard(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    double pos;
-    if (aclock_position((uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000, &pos))
+    double pos, eng = engine_position();
+    /* the audio clock, if it is running this sound (no further from the engine than a bar: not a stale one) */
+    if (aclock_position((uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000, &pos) && fabs(pos - eng) < 16.0)
         return pos;
-    return engine_position();
+    return eng;
 }
 
 /* R1 while it plays: the step nearest what is heard set on the row (the sequencer's row: HIT), never cleared, so
@@ -146,7 +158,7 @@ static void step_tap(int v)
     int r = sp_row - 1;
     Cell *c = cell_at(v, r);
     int n = c->steps < 1 ? 1 : c->steps;
-    long s = (long)floor(heard_now() + 0.5);
+    long s = (long)floor(ui_heard() + 0.5);
     int k = (int)((s % n + n) % n);
     sp_k = k;
     if (!cell_hit(&song.pat, v, r, k) || !c->on) {
@@ -160,11 +172,104 @@ static void step_tap(int v)
 /* the pop-up's buttons: up / down the rows, on the sequencer's A or left / right switches it; on a cell's row left /
  * right pick a step, A sets it, X / Y the cell's length; R1 taps a step in as it plays; B closes it (START still
  * plays and stops) */
+/* a step's lock as text ("" none): SLICE 1-based, PITCH +n, CHANCE n% */
+static void lock_text(int v, int bit, int layer, char *s, int n)
+{
+    const Pattern *p = &song.pat;
+    s[0] = 0;
+    if (layer == LY_SLICE && p->lock_slice[v][bit])
+        snprintf(s, (size_t)n, "%d", p->lock_slice[v][bit]);
+    else if (layer == LY_PITCH && p->lock_pitch[v][bit])
+        snprintf(s, (size_t)n, "%+d", p->lock_pitch[v][bit] - LOCK_PITCH0);
+    else if (layer == LY_CHANCE && p->lock_skip[v][bit])
+        snprintf(s, (size_t)n, "%d", 100 - p->lock_skip[v][bit]);
+}
+
+/* X / Y on the HIT row's step k with a lock layer: the step set, and its lock changed */
+static void lock_adjust(int v, int k, int d)
+{
+    Pattern *p = &song.pat;
+    int i = cell_step_set(p, v, ROW_HIT, k);
+    char t[16];
+    switch (sp_layer) {
+    case LY_SLICE: {
+        int x = p->lock_slice[v][i], hi = param_max(v, B_SLICE) + 1;
+        x = x ? x + d : d > 0 ? p->param[v][B_SLICE] + 1 : 0; /* from none: the channel's own slice */
+        p->lock_slice[v][i] = (uint8_t)clampi(x, 0, hi);
+        break;
+    }
+    case LY_PITCH: {
+        int x = p->lock_pitch[v][i];
+        if (v == V_BASS) /* the bass: none, then a note from the root (none below the lowest) */
+            x = !x ? LOCK_PITCH0 : x + d < LOCK_PITCH0 + RIFF_LO ? 0 : clampi(x + d, 0, LOCK_PITCH0 + RIFF_HI);
+        else { /* a break: + semitones, 0 none */
+            int st = (x ? x - LOCK_PITCH0 : 0) + d;
+            st = clampi(st, RIFF_LO, RIFF_HI);
+            x = st ? LOCK_PITCH0 + st : 0;
+        }
+        p->lock_pitch[v][i] = (uint8_t)x;
+        break;
+    }
+    default: p->lock_skip[v][i] = (uint8_t)clampi(p->lock_skip[v][i] - 5 * d, 0, 95); break; /* X: likelier */
+    }
+    lock_text(v, i, sp_layer, t, sizeof t);
+    say("%s STEP %d  %s %s%s", voice_names[v], k + 1, layer_names[sp_layer], t[0] ? t : "AS SET",
+        sp_layer == LY_CHANCE && t[0] ? "%" : "");
+}
+
+/* L1 held while it plays: the steps under what is heard cleared as it goes (the HIT row's locks with them), on
+ * the row picked, or on every row from the top one */
+static int erase_now(void)
+{
+    int v = sp_v, n = 0;
+    long s = (long)floor(ui_heard());
+    for (int r = 0; r < NCOL; r++) {
+        if (sp_row && r != sp_row - 1)
+            continue;
+        if (cell_at(v, r)->on && cell_hit(&song.pat, v, r, (int)s)) {
+            cell_step_flip(&song.pat, v, r, (int)s);
+            n++;
+        }
+    }
+    return n;
+}
+
+void steppop_tick(void)
+{
+    if (!sp_open || !held[BTN_L1] || !live.playing || !song.pat.step_seq[sp_v])
+        return;
+    undo_begin();
+    if (erase_now()) {
+        changed = 1;
+        undo_end(er_merge);
+        er_merge = 1;
+    }
+    else
+        undo_end(1); /* nothing changed: nothing kept */
+}
+
 void steppop_button(int b)
 {
     int v = sp_v, steps = song.pat.step_seq[v];
     if (b == BTN_B || b == BTN_MENU) {
         sp_open = 0;
+        return;
+    }
+    if (b == BTN_L1) {
+        er_merge = 0;
+        if (!steps)
+            return;
+        if (!live.playing)
+            say("HOLD L1 WHILE IT PLAYS TO ERASE THE STEPS AS THEY PASS");
+        else if (erase_now())
+            er_merge = 1, changed = 1;
+        return;
+    }
+    if (b == BTN_SELECT && steps) {
+        do
+            sp_layer = (sp_layer + 1) % NLAYER;
+        while (sp_layer == LY_SLICE && v == V_BASS);
+        say("X/Y: %s%s", layer_names[sp_layer], sp_layer ? " OF THE HIT STEP PICKED" : "");
         return;
     }
     if (b == BTN_START) {
@@ -200,6 +305,10 @@ void steppop_button(int b)
     }
     case BTN_X:
     case BTN_Y:
+        if (r == ROW_HIT && sp_layer != LY_LEN) {
+            lock_adjust(v, clampi(sp_k, 0, c->steps - 1), b == BTN_X ? 1 : -1);
+            break;
+        }
         c->steps = (uint8_t)clampi(c->steps + (b == BTN_X ? 1 : -1), 1, MAX_STEPS);
         c->rot %= c->steps;
         cell_step_sync(&song.pat, v, r);
@@ -221,6 +330,10 @@ void draw_steppop(void)
     char s[48];
     snprintf(s, sizeof s, "%s SEQUENCER", voice_names[v]);
     gfx_text(x + 14, y + 10, s, C_TEXT, FONT_SMALL);
+    if (steps) {
+        snprintf(s, sizeof s, "SEL  X/Y: %s", sp_row == 1 + ROW_HIT || !sp_layer ? layer_names[sp_layer] : "LENGTH");
+        text_r(x + w - 14, y + 10, s, sp_layer ? C_SOLO : C_DIM, FONT_SMALL);
+    }
     /* the sequencer: either, the one in use lit */
     int fy = y + 38, sel = sp_row == 0;
     gfx_fill(x + 12, fy, w - 24, 32, sel ? C_PANEL2 : C_PANEL);
@@ -246,14 +359,24 @@ void draw_steppop(void)
             if (i == cur)
                 fc = hit ? 0xffffff : C_DIM;
             gfx_fill(x0, gy, x1 - x0, gh, fc);
+            if (steps && r == ROW_HIT && hit) { /* its locks: the layer's value, or a mark for any */
+                int bit = cell_step_bit(&song.pat, v, r, i);
+                char t[8];
+                lock_text(v, bit, sp_layer, t, sizeof t);
+                if (t[0] && gfx_text_w(t, FONT_SMALL) <= x1 - x0)
+                    text_c((x0 + x1) / 2, gy + gh / 2 - 11, t, 0x000000, FONT_SMALL);
+                else if (t[0] || (sp_layer == LY_LEN && (song.pat.lock_slice[v][bit] || song.pat.lock_pitch[v][bit] ||
+                                                         song.pat.lock_skip[v][bit])))
+                    gfx_fill(x0 + 2, gy + 2, 5, 5, 0x000000);
+            }
             if (i == k)
                 gfx_rect(x0 - 1, gy - 2, x1 - x0 + 2, gh + 4, 2, C_TEXT);
         }
     }
     gfx_text(x + 14, y + h - 26,
              !steps ? "A or <>: EUCLID / STEPS   B: CLOSE"
-             : sp_row ? "^v:ROW  <>:STEP  A:SET  R1:TAP  X/Y:LENGTH  B:CLOSE"
-                      : "A or <>: EUCLID / STEPS  ^v:ROW  R1:TAP  B:CLOSE",
+             : sp_row ? "<>:STEP  A:SET  R1:TAP  L1:ERASE  SEL:X/Y  B:CLOSE"
+                      : "A or <>: EUCLID / STEPS  R1:TAP  L1:ERASE  B:CLOSE",
              C_DIM, FONT_SMALL);
 }
 

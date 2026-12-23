@@ -3966,6 +3966,151 @@ int main(int argc, char **argv)
                same, open, lane, set, len, closed, back, old, undone, tapped,
                same && open && lane && set && len && closed && back && old && undone && tapped);
     }
+    /* ---- a step's locks (its slice, pitch and chance), L1 erasing as it plays, the PADS and REC (and MIDI notes
+     * recorded), and each chain entry's tempo */
+    {
+        song_default();
+        undo_forget();
+        engine_set_playing(0);
+        ui_set_page(PAGE_PATTERN);
+        for (int b = 0; b < BTN_COUNT; b++)
+            ui_button(b, 0);
+        static int16_t lp[2 * 64];
+        Pattern *p = &song.pat;
+        /* BRK1 on steps 0 and 4, step 4's slice 3; the bass on step 0 a fifth up */
+        pattern_set_step(p, 0, 1);
+        p->cell[0][ROW_HIT].steps = 16;
+        p->step_mask[0][ROW_HIT] = 1u | 1u << 4;
+        cell_step_sync(p, 0, ROW_HIT);
+        p->param[0][B_MODE] = MODE_FIX, p->param[0][B_SLICE] = 0;
+        p->cell[0][ROW_ROLL].on = p->cell[0][ROW_ALT].on = 0;
+        p->lock_slice[0][4] = 3 + 1;
+        pattern_set_step(p, V_BASS, 1);
+        p->cell[V_BASS][ROW_HIT].steps = 16;
+        p->step_mask[V_BASS][ROW_HIT] = 1u;
+        cell_step_sync(p, V_BASS, ROW_HIT);
+        p->cell[V_BASS][ROW_ALT].on = 0;
+        p->lock_pitch[V_BASS][0] = LOCK_PITCH0 + 7;
+        int root = 12 * (p->param[V_BASS][S_OCT] + 1) + p->param[V_BASS][S_ROOT];
+        engine_set_playing(1);
+        live.step = 0;
+        while (live.step < 1)
+            engine_render(lp, 1);
+        engine_render(lp, 64);
+        int s0 = live.slice[0] == 0, bnote = live.note == root + 7;
+        while (live.step < 4)
+            engine_render(lp, 1);
+        engine_render(lp, 64);
+        int s4 = live.slice[0] == 3;
+        /* step 0's chance 5%: far fewer hits over 32 bars */
+        p->step_mask[0][ROW_HIT] = 1u;
+        cell_step_sync(p, 0, ROW_HIT);
+        p->lock_skip[0][0] = 95;
+        int t0 = live.trig_count[0];
+        while (live.step < 16 * 33)
+            engine_render(lp, 64);
+        int fewer = live.trig_count[0] - t0 < 12;
+        p->lock_skip[0][0] = 0;
+        /* the pop-up: SELECT to SLICE, X on HIT step 2 locks slice 1 (the channel's own) and sets the step */
+        while (pattern_channel() != 0)
+            TAP(BTN_DOWN);
+        WITH(BTN_B, BTN_START);
+        TAP(BTN_DOWN), TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        TAP(BTN_SELECT);
+        TAP(BTN_X), TAP(BTN_X);
+        int lock = p->lock_slice[0][2] == 2 && (p->step_mask[0][ROW_HIT] >> 2 & 1u);
+        ui_draw(fb);
+        char lpth[600];
+        snprintf(lpth, sizeof lpth, "%s/step_locks.ppm", out);
+        write_ppm(lpth, fb);
+        TAP(BTN_SELECT), TAP(BTN_SELECT), TAP(BTN_SELECT); /* round to LENGTH */
+        /* L1 held for a bar: every HIT step cleared as it passed, one edit to undo */
+        p->step_mask[0][ROW_HIT] = 0x1111u;
+        cell_step_sync(p, 0, ROW_HIT);
+        undo_forget();
+        ui_button(BTN_L1, 1);
+        int until = live.step + 18;
+        while (live.step < until) {
+            engine_render(lp, 64);
+            ui_tick(1);
+        }
+        ui_button(BTN_L1, 0);
+        int erased = (p->step_mask[0][ROW_HIT] & 0xffffu) == 0;
+        TAP(BTN_B); /* closed, then undone */
+        WITH(BTN_R2, BTN_SELECT);
+        int er_undo = (p->step_mask[0][ROW_HIT] & 0xffffu) == 0x1111u;
+        /* PADS: L2 + R1; REC on; pad A on BRK3 (a Euclidean lane: to steps) as it plays; a MIDI note on BRK2 too */
+        while (pattern_channel() != 2)
+            TAP(BTN_DOWN);
+        WITH(BTN_L2, BTN_R1);
+        int pads = padpop_is_open();
+        TAP(BTN_SELECT);
+        int recon = ui_rec();
+        p->step_seq[2] = 0;
+        engine_set_playing(1); /* (a clock thread left from before may have stopped it) */
+        TAP(BTN_A);
+        int pad_sl = (p->param[2][B_SLICE] + 7) % (param_max(2, B_SLICE) + 1), padrec = 0, midirec = 0;
+        for (int k = 0; k < MAX_STEPS; k++)
+            padrec |= p->step_seq[2] && (p->step_mask[2][ROW_HIT] >> k & 1u) && p->lock_slice[2][k] == pad_sl + 1;
+        engine_set_playing(1);
+        ui_rec_note(1, NOTE_SLICE0 + 5);
+        for (int k = 0; k < MAX_STEPS; k++)
+            midirec |= p->step_seq[1] && (p->step_mask[1][ROW_HIT] >> k & 1u) && p->lock_slice[1][k] == 6;
+        ui_draw(fb);
+        snprintf(lpth, sizeof lpth, "%s/pads.ppm", out);
+        write_ppm(lpth, fb);
+        TAP(BTN_SELECT);
+        TAP(BTN_MENU);
+        int closed = !padpop_is_open() && !ui_rec();
+        engine_set_playing(0);
+        /* the chain: A for a bar at the tempo it has, B for a bar at 120 (a jump), A again gliding to 160 */
+        song_default();
+        song.bpm = 170.f;
+        slot_save(0), slot_save(1);
+        song.chain_n = 2, song.chain_on = 1;
+        song.chain_slot[0] = 0, song.chain_slot[1] = 1;
+        song.chain_bars[0] = song.chain_bars[1] = 1;
+        song.chain_bpm[1] = 120, song.chain_ramp[1] = CHANGE_JUMP;
+        song.chain_bpm[0] = 0;
+        live.chain_pos = -1;
+        engine_set_playing(1);
+        live.step = 0;
+        while (live.step < 8)
+            engine_render(lp, 64);
+        int keep = near(song.bpm, 170.f);
+        while (live.step < 17)
+            engine_render(lp, 64);
+        int jump = near(song.bpm, 120.f);
+        song.chain_bpm[0] = 160, song.chain_ramp[0] = CHANGE_GLIDE;
+        song.chain_bpm[1] = 0; /* then KEEP, so the glide's end stays */
+        while (live.step < 40)
+            engine_render(lp, 64);
+        int mid = song.bpm > 121.f && song.bpm < 159.f;
+        while (live.step < 49)
+            engine_render(lp, 64);
+        int glide = near(song.bpm, 160.f);
+        engine_set_playing(0);
+        /* the entry's pop-up: B + A on entry 2, TEMPO from 120 down one */
+        ui_set_page(PAGE_SONG);
+        ui_set_song_row(NSLOT);
+        TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        WITH(BTN_B, BTN_A);
+        song.chain_bpm[1] = 120;
+        TAP(BTN_DOWN), TAP(BTN_Y);
+        int popt = song.chain_bpm[1] == 119;
+        ui_draw(fb);
+        snprintf(lpth, sizeof lpth, "%s/chain_entry.ppm", out);
+        write_ppm(lpth, fb);
+        TAP(BTN_B);
+        ui_set_page(PAGE_PATTERN);
+        printf("step locks: slice %d %d, bass note %d, chance %d, set in the pop-up %d; L1 erases %d, undone %d; pads %d, "
+               "REC %d, a pad recorded %d, a MIDI note %d, closed %d; chain tempo keep %d, jump %d, glide %d %d, "
+               "its pop-up %d (want 1: %d)\n",
+               s0, s4, bnote, fewer, lock, erased, er_undo, pads, recon, padrec, midirec, closed, keep, jump, mid, glide,
+               popt,
+               s0 && s4 && bnote && fewer && lock && erased && er_undo && pads && recon && padrec && midirec && closed &&
+                   keep && jump && mid && glide && popt);
+    }
 #undef TAP
 #undef WITH
     /* ---- the Brick clock link and MIDI clock-only (midi.c, link.c) */

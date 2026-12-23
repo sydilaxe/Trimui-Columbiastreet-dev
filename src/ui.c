@@ -59,7 +59,7 @@ static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
-int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open() || steppop_is_open(); }
+int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open() || steppop_is_open() || padpop_is_open(); }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
@@ -549,6 +549,10 @@ static void action(int b, int repeats)
         changed = 1;
         return;
     }
+    if (held[BTN_L2] && b == BTN_R1) { /* L2 + R1: the PADS */
+        padpop_open();
+        return;
+    }
     switch (b) {
     case BTN_L1: page = wrap(page - 1, PAGE_COUNT); return;
     case BTN_R1: page = wrap(page + 1, PAGE_COUNT); return;
@@ -652,8 +656,8 @@ void ui_button(int b, int down)
     }
     else if (b == BTN_L2)
         live.filter_held = down;
-    else if (b == BTN_SELECT && down && held[BTN_L2])
-        live.filter_held = 0; /* L2 + SELECT is mutate, not the sweep: it opens again */
+    else if ((b == BTN_SELECT || b == BTN_R1) && down && held[BTN_L2])
+        live.filter_held = 0; /* L2 + SELECT is mutate and L2 + R1 the PADS, not the sweep: it opens again */
     if (b == BTN_R2) /* R2 + the Brick Pro's left stick edits the kept groove rather than playing */
         left_stick_apply();
     if (down && is_dpad(b) && !ui_modal())
@@ -661,6 +665,11 @@ void ui_button(int b, int down)
     if (np_is_open()) { /* the name pop-up takes the buttons while it is up; the music keeps playing */
         if (down)
             name_button(b);
+        if (b == BTN_B)
+            b_used = 1;
+    }
+    else if (padpop_is_open()) { /* the pads take every button, up and down */
+        padpop_button(b, down);
         if (b == BTN_B)
             b_used = 1;
     }
@@ -719,6 +728,7 @@ void ui_tick(int ms)
     ui_lock();
     bounce_poll();
     groove_edit(ms);
+    steppop_tick();
     if (live.songs_loaded != songs_seen) {
         /* a song switched in: its mutes and solos replace any scene's, and
          * it comes in at the half or full time it was saved with; the edits of the one before can't be undone in it */
@@ -870,7 +880,9 @@ static void draw_footer(void)
     const char *hint = hints[page]();
     gfx_fill(0, FOOTER_Y, SCREEN_W, SCREEN_H - FOOTER_Y, C_PANEL);
     gfx_text(10, FOOTER_Y + 3, hint, C_DIM, FONT_SMALL);
-    if (groove_kept()) {
+    if (ui_rec())
+        text_r(SCREEN_W - 10, FOOTER_Y + 3, "REC  L2+R1:PADS", C_MUTE, FONT_SMALL);
+    else if (groove_kept()) {
         /* the groove kept with the pattern: B80 >39 (C the clave, < before the hits) */
         char g[40], k[32];
         groove_short(k, sizeof k);
@@ -986,6 +998,7 @@ void ui_draw(uint32_t *fb)
     draw_name();
     draw_songpop();
     draw_steppop();
+    draw_padpop();
     draw_toast();
 }
 

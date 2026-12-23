@@ -49,7 +49,8 @@ style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the rem
 A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
 set in their pop-ups on the SONG page, not by CC. On a channel on the step sequencer (the PATTERN page's SEQUENCER
 pop-up), the steps set are what plays: its cells' ON (and CC 75, ACC) do nothing, and HITS spreads that many evenly
-over the steps.
+over the steps. With REC on (the PADS pop-up, L2 + R1), the notes coming in on channels 1-5 also go into that
+channel's steps where they were heard, each with its slice (or the bass's note) locked.
 
 <!-- cc table -->
 | CC | Setting | Range |

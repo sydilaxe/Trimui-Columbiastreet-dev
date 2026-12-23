@@ -41,8 +41,11 @@ static int song_no, song_cur_no = -1, song_confirm = -1;
 static uint32_t songs_there;
 static void field(int x, int y, int w, int sel, uint32_t selc, const char *name, const char *val, uint32_t valc);
 /* the SONG page's pop-ups, the deeper settings: MIDI (A on MIDI), the notes out and the clock out; FILL and REMIX (A on
- * the FILL row's two), each its style and that style's own settings */
-enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX };
+ * the FILL row's two), each its style and that style's own settings; a chain entry's (B + A on it): how it ends, its
+ * tempo and how the tempo changes */
+enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX, POP_CHAIN };
+enum { CP_END, CP_TEMPO, CP_CHANGE, CP_N };
+static int chain_pk; /* the entry POP_CHAIN is about */
 enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
 enum { FP_LEN, FP_STYLE, FP_SHAPE, FP_CLIMB, FP_DBASS, RP_STYLE, RP_FLAMS, RP_GHOSTS, RP_ROLL, RP_KEEP, RP_HBASS,
        FP_RRATE, FP_RKICK, FP_TAPE, RP_ECHO, RP_SPACE, RP_SWAP, RP_REVH };
@@ -79,7 +82,7 @@ static int pop_list(int *id)
 static int pop_rows(void)
 {
     int id[8];
-    return mp_open == POP_MIDI ? MP_N : pop_list(id);
+    return mp_open == POP_MIDI ? MP_N : mp_open == POP_CHAIN ? CP_N : pop_list(id);
 }
 
 /* ------------------------------------------------------- song files */
@@ -298,6 +301,7 @@ static void chain_action(int b, int repeats)
             song.chain_slot[n] = (uint8_t)sl;
             song.chain_bars[n] = n ? song.chain_bars[n - 1] : 4;
             song.chain_end[n] = CHAIN_END_NONE;
+            song.chain_bpm[n] = 0, song.chain_ramp[n] = CHANGE_JUMP;
             song.chain_n = (uint8_t)(n + 1);
             chain_f = n + 1;
             chain_say(n);
@@ -314,7 +318,10 @@ static void chain_action(int b, int repeats)
             memmove(&song.chain_slot[k], &song.chain_slot[k + 1], (size_t)(n - k - 1));
             memmove(&song.chain_bars[k], &song.chain_bars[k + 1], (size_t)(n - k - 1));
             memmove(&song.chain_end[k], &song.chain_end[k + 1], (size_t)(n - k - 1));
+            memmove(&song.chain_bpm[k], &song.chain_bpm[k + 1], (size_t)(n - k - 1));
+            memmove(&song.chain_ramp[k], &song.chain_ramp[k + 1], (size_t)(n - k - 1));
             song.chain_end[n - 1] = CHAIN_END_NONE;
+            song.chain_bpm[n - 1] = 0, song.chain_ramp[n - 1] = CHANGE_JUMP;
             song.chain_n = (uint8_t)(n - 1);
             if (live.chain_pos >= song.chain_n)
                 live.chain_pos = -1;
@@ -333,14 +340,10 @@ static void chain_action(int b, int repeats)
         return;
     }
     case BTN_A:
-        if (held[BTN_B]) { /* B + A: how it ends, nothing, the fill or the remix into the next */
+        if (held[BTN_B]) { /* B + A: the entry's pop-up: how it ends, its tempo */
             b_used = 1;
-            if (!repeats) {
-                song.chain_end[k] = (uint8_t)wrap(song.chain_end[k] + 1, NCHAIN_END);
-                static const char *const what[NCHAIN_END] = {"ENDS AS IT PLAYS", "ENDS IN THE FILL",
-                                                             "ENDS IN THE REMIX"};
-                say("CHAIN %d %s", k + 1, what[song.chain_end[k]]);
-            }
+            if (!repeats)
+                mp_open = POP_CHAIN, mp_f = 0, chain_pk = k;
             return;
         }
         if (!repeats) {
@@ -494,6 +497,26 @@ void songpop_button(int b)
         return;
     int d = b == BTN_Y || b == BTN_LEFT ? -1 : 1;
     changed = 1;
+    if (mp_open == POP_CHAIN) {
+        int k = clampi(chain_pk, 0, NCHAIN - 1);
+        switch (mp_f) {
+        case CP_END: {
+            song.chain_end[k] = (uint8_t)wrap(song.chain_end[k] + d, NCHAIN_END);
+            static const char *const what[NCHAIN_END] = {"ENDS AS IT PLAYS", "ENDS IN THE FILL", "ENDS IN THE REMIX"};
+            say("CHAIN %d %s", k + 1, what[song.chain_end[k]]);
+            break;
+        }
+        case CP_TEMPO: { /* KEEP, then 40..250 (from KEEP: the tempo now) */
+            int t = song.chain_bpm[k];
+            int now = (int)lroundf(song.half_time ? song.bpm * 2.f : song.bpm);
+            t = !t ? clampi(now, 40, 250) : t + d * (held[BTN_R2] ? 10 : 1);
+            song.chain_bpm[k] = (uint8_t)(t < 40 ? 0 : clampi(t, 40, 250));
+            break;
+        }
+        default: song.chain_ramp[k] = (uint8_t)wrap(song.chain_ramp[k] + d, NCHANGE); break;
+        }
+        return;
+    }
     if (mp_open != POP_MIDI) {
         int id[8], n = pop_list(id);
         fill_change(id[clampi(mp_f, 0, n - 1)], d);
@@ -533,6 +556,27 @@ void draw_songpop(void)
     int w = 420, h = 52 + pop_rows() * ROW_STEP, x = (SCREEN_W - w) / 2, y = 70;
     gfx_fill_a(0, 0, SCREEN_W, SCREEN_H, 0x000000, 150);
     gfx_fill(x, y, w, h, C_PANEL);
+    if (mp_open == POP_CHAIN) {
+        int k = clampi(chain_pk, 0, NCHAIN - 1);
+        gfx_rect(x, y, w, h, 2, C_ACCENT);
+        char t[40];
+        snprintf(t, sizeof t, "CHAIN %d  (%c, %d BARS)", k + 1, 'A' + song.chain_slot[k], song.chain_bars[k]);
+        gfx_text(x + 14, y + 12, t, C_TEXT, FONT_SMALL);
+        static const char *const ends[NCHAIN_END] = {"AS IT PLAYS", "THE FILL", "THE REMIX"};
+        static const char *const chg[NCHANGE] = {"JUMP", "GLIDE"};
+        char tv[16];
+        if (song.chain_bpm[k])
+            snprintf(tv, sizeof tv, "%d BPM", song.chain_bpm[k]);
+        else
+            snprintf(tv, sizeof tv, "KEEP");
+        field(x + 12, y + 40, w - 24, mp_f == CP_END, C_ACCENT, "ENDS IN", ends[song.chain_end[k]],
+              song.chain_end[k] ? C_TEXT : C_DIM);
+        field(x + 12, y + 40 + ROW_STEP, w - 24, mp_f == CP_TEMPO, C_ACCENT, "TEMPO", tv,
+              song.chain_bpm[k] ? C_TEXT : C_DIM);
+        field(x + 12, y + 40 + 2 * ROW_STEP, w - 24, mp_f == CP_CHANGE, C_ACCENT, "CHANGE",
+              song.chain_bpm[k] ? chg[song.chain_ramp[k]] : "-", song.chain_bpm[k] ? C_TEXT : C_DIM);
+        return;
+    }
     if (mp_open != POP_MIDI) {
         uint32_t c = mp_open == POP_FILL ? C_SOLO : C_PLAY;
         gfx_rect(x, y, w, h, 2, c);
@@ -719,6 +763,8 @@ static void draw_chain(int y)
         char b[4];
         snprintf(b, sizeof b, "%d", song.chain_bars[k]);
         text_r(x + w - 3, y + ROW_H - 23, b, on ? C_ACCENT : C_DIM, FONT_SMALL);
+        if (song.chain_bpm[k]) /* a tempo of its own: a mark low on the left */
+            gfx_fill(x + 3, y + ROW_H - 9, 6, 6, C_GROOVE);
         if (song.chain_end[k]) /* it ends in the fill (yellow) or the remix (green) */
             gfx_fill(x + 2, y + 2, w - 4, 3, song.chain_end[k] == CHAIN_END_FILL ? C_SOLO : C_PLAY);
         if (now) { /* the bars it has left */
@@ -890,7 +936,7 @@ const char *song_hint(void)
             return "<>:ENTRY  A:CHAIN ON / OFF";
         if (chain_f > song.chain_n)
             return "<>:ENTRY  A:ADD A SLOT";
-        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:END  R2+Y:OUT";
+        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:END/TEMPO  R2+Y:OUT";
     }
     static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B:SAVE",
                                         "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};

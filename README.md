@@ -168,6 +168,7 @@ These work on every page:
 | R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
 | L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
 | B + SELECT | Paste the channel copied (B + A on the PATTERN page) on the PATTERN page's channel, or into the SONG page's slot picked |
+| L2 + R1 | **PADS**: the d-pad and the face buttons as eight pads playing a channel live (a break's slices from its SLICE on, the bass a minor scale from its root); L1 / R1 the channel, SELECT **REC**, START plays, MENU (or L2 + R1) closes. With REC on, while it plays, what the pads play and the notes coming in over MIDI (channels 1-5) go into the channel's steps where they were heard, each with its slice or note locked (a Euclidean channel switches to steps). The footer shows REC while it is on |
 | L2 (hold) | Brick Pro: low-pass sweep, closing over the time set on MIX > MASTER > L2. Brick: see below |
 | R2 + R3 (Brick Pro) | Every break channel's slice LENGTH to 20%; again, back to how they were |
 | R3 (Brick Pro) / L2 tapped alone (Brick) | **Fill**: a one-touch fill to the end of the bar; press again to call it off (see [the fill](#the-fill)) |
@@ -320,8 +321,13 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     steps, the lane plays the same beat as before, now as steps to set one by one. Down to a row (HIT, ROLL,
     ALT, ACC), left / right pick a step, A sets or clears it, X / Y change the row's length (1-32 steps,
     still polymetric). **R1 taps steps in** while the beat plays: each tap sets the step nearest what you hear on
-    the row picked (HIT from the top row), so a rhythm can be played in as it goes round. B closes it; START still
-    plays and stops. On a step lane's cell, A opens the pop-up on
+    the row picked (HIT from the top row), so a rhythm can be played in as it goes round. **Hold L1** while it
+    plays to erase the steps as they pass (on the row picked, or every row from the top one; one press of undo
+    brings them back). B closes it; START still plays and stops.
+  - **Step locks**: SELECT in the pop-up picks what X / Y change on the HIT row: LENGTH, or the HIT step picked's
+    own **SLICE** (a break), **PITCH** (semitones on a break, the bass's note from its root in place of the riff's)
+    or **CHANCE** (100% down to 5%: a ghost that plays some of the time). Locking a step sets it; clearing it
+    clears its locks. The HIT row shows the layer's values (a mark on a locked step with LENGTH picked). On a step lane's cell, A opens the pop-up on
     that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
     / down, B + X / Y and a tap of B work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
     hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.
@@ -413,9 +419,11 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
   - **CHAIN** plays the slots as a song: each entry a slot for 1-16 bars, then the next, round
     again. A on CHAIN turns it on or off. On an entry X / Y pick the slot, B + X / Y the bars, A
-    jumps to it at the next bar line, B + A how it ends: as it plays, in the **FILL** (in its last bar, or
-    two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the entry in yellow or green;
-    R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
+    jumps to it at the next bar line, B + A opens the entry's pop-up: **ENDS IN** how it ends, as it plays, in
+    the **FILL** (in its last bar, or two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the
+    entry in yellow or green; **TEMPO** its own tempo (KEEP, the tempo playing, or 40-250 BPM; R2 + X / Y in
+    10s; a green mark on the entry), and **CHANGE** how it gets there: a **JUMP** at its first bar line or a
+    **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead); R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
     the song.
   - **BOUNCE** (on the FILL row) writes the sound as you hear it to `bounce/BOUNCE001.wav` and on: X / Y pick
     4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,
