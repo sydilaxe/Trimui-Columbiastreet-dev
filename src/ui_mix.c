@@ -7,6 +7,8 @@
 #include "ui_int.h"
 
 static int mix_v, mix_r;
+int mix_channel(void) { return mix_v; }
+void mix_set_channel(int v) { mix_v = clampi(v, 0, NV - 1); }
 /* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
  * OFF, THRU, GATED, CHOP, DUCK), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit
  * cuts the others of its group still sounding); the master column has more */

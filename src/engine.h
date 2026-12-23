@@ -49,7 +49,12 @@ enum {
 };
 enum { GATE_OFF, GATE_32, GATE_16, GATE_8, NGATE };
 /* how a hit picks its slice */
-enum { MODE_FIX, MODE_WALK, MODE_GRID, MODE_RAND, NMODE };
+/* how a break channel's hits pick their slice (its MODE): FIX SLICE every hit; WALK steps through RANGE slices from
+ * SLICE; GRID the slice under the step; RAND one of the RANGE at random; and from v0.18 BACK walks them backwards,
+ * BOUNCE there and back, SHUF every one of the RANGE once in a shuffled order then again in another, BEAT one a beat
+ * (SLICE on the first, the next on the second...), KIT by kind: a kick slice on beats 1 and 3, a snare on 2 and 4,
+ * a hat between (the break's own, a different one each bar; SLICE where it has none of the kind) */
+enum { MODE_FIX, MODE_WALK, MODE_GRID, MODE_RAND, MODE_BACK, MODE_BOUNCE, MODE_SHUF, MODE_BEAT, MODE_KIT, NMODE };
 /* what the ALT cell does to a hit */
 enum { ALT_REV, ALT_OCTUP, ALT_OCTDN, ALT_NEXT, ALT_RAND, ALT_STOP, NALT };
 
@@ -241,7 +246,25 @@ typedef struct {
      * channel's choke group (0 none, 1-2: a hit cuts the others of its group still sounding) */
     uint8_t chain_scene[NCHAIN];
     uint8_t choke[NBRK];
+    /* v0.18: the PERFORM page's settings (its JOURNEY pop-up), all 0 the defaults:
+     *   jr_bars   JOURNEY: the bars each pattern plays, JR_BARS_* (4 bars the default)
+     *   jr_order  JR_ORDER_*: which saved slot comes next (WALK A, B, C..., RANDOM, BOUNCE there and back, CHAIN:
+     *             the chain's entries, their bars, tempos and scenes)
+     *   jr_mix    JR_MIX_*: WHOLE the slot as saved, BLEND one or two channels a time toward it (slowly), SPLICE
+     *             each channel from a saved slot of its own
+     *   jr_fill   JR_FILL_*: the fill into each one: AUTO by how much changes, the song's FILL, RANDOM, NONE
+     *   perf_beat the PERFORM page's mutes land on the next beat (0: at once) */
+    uint8_t jr_bars, jr_order, jr_mix, jr_fill, perf_beat;
 } Song;
+enum { JR_BARS_4, JR_BARS_2, JR_BARS_8, JR_BARS_16, NJR_BARS };
+enum { JR_ORDER_WALK, JR_ORDER_RANDOM, JR_ORDER_BOUNCE, JR_ORDER_CHAIN, NJR_ORDER };
+enum { JR_MIX_WHOLE, JR_MIX_BLEND, JR_MIX_SPLICE, NJR_MIX };
+enum { JR_FILL_AUTO, JR_FILL_SONG, JR_FILL_RANDOM, JR_FILL_NONE, NJR_FILL };
+int jr_bars_n(int i); /* JR_BARS_* -> bars */
+const char *jr_bars_name(int i);
+const char *jr_order_name(int i);
+const char *jr_mix_name(int i);
+const char *jr_fill_name(int i);
 #define NCHOKE 3
 enum { CHANGE_JUMP, CHANGE_GLIDE, NCHANGE };
 #define IN_TRIM_MIN -24
@@ -355,6 +378,21 @@ typedef struct {
     volatile float gr[NV + 1];  /* compressor gain reduction in dB (bass slot unused, last = glue) */
     volatile float cutoff_norm;
     volatile float in_meter[NBRK]; /* each break channel's input peak after its TRIM, the last block */
+    /* the PERFORM page, never saved:
+     *   energy      -1..1, 0 the pattern as it is (and nothing runs): below, the hits thin to the beats (16ths first,
+     *               then the offbeats; the ROLL and ALT go, the ghosts too) and the bus closes; above, ghost notes
+     *               come in, the hits roll more and the bus drives harder
+     *   mute_due    each channel's mute due on the next beat (song.perf_beat): 0 none, 1 unmuted, 2 muted
+     *   journey     JOURNEY on: every song.jr_bars bars another pattern (engine_journey); the chain waits while it
+     *               plays (CHAIN order plays the chain's entries itself)
+     *   jr_left     the bars before the next one; jr_target the slot it goes to (-1 none yet); jr_fill the fill
+     *               style going into it (-1 none), from the bar before it
+     *   anchor      an anchor dropped (engine_anchor_drop); anchor_due 1 back to it, 2 back to where it left,
+     *               at the next bar line; away: where it left is kept (engine_anchor_back again goes there) */
+    float energy;
+    int8_t mute_due[NV];
+    int journey, jr_left, jr_target, jr_fill, jr_due; /* jr_due: the next one made, in at the bar line */
+    int anchor, anchor_due, away;
 } Live;
 
 extern Song song;
@@ -410,6 +448,15 @@ double brk_shape(int v, int slice, float *atk, float *rel);
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
 void engine_pad_repeat(int ch, int note, int rate);
+/* the PERFORM page, under the lock. JOURNEY on or off (on: from the next bar line, its first pattern the one
+ * playing); the anchor dropped here (the pattern, its mutes and solos, the groove and feel, the slot, the energy
+ * and the chain on or off), and back to it at the next bar line (playing; stopped, at once): back while there
+ * (nothing changed since) goes back to where it left instead. 1 if it did something */
+void engine_journey(int on);
+void engine_anchor_drop(void);
+int engine_anchor_back(void);
+/* a channel's mute from the PERFORM page: at once, or (song.perf_beat, playing) on the next beat */
+void engine_perf_mute(int v, int on);
 /* the chain recorded from what is played (CHAIN REC): from the next bar line, each slot loaded and each mute
  * scene switched (engine_chain_rec_scene: -1 off, 0 M1, 1 M2) is an entry, its bars as long as it played; off
  * (or stopped) it ends at the bar line and becomes the chain, turned on. Under the lock */

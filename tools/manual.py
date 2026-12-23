@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # the pages, shown together after the introduction
 PAGES = [
+    ("perform", "PERFORM: the page to play on"),
     ("pattern", "PATTERN: the cells of the five channels"),
     ("chop", "CHOP: the break, its slices and its sound"),
     ("bass", "BASS: the bass voice and its riff"),
@@ -35,6 +36,8 @@ PAGES = [
 ]
 # screens shown under a section (by its heading's anchor), each with its caption
 SECTION_SHOTS = {
+    "playing-live-perform": [("perform_live", "PERFORM while a journey plays: BRK2 muted, ENERGY up, an anchor dropped"),
+                             ("journey_pop", "The JOURNEY pop-up (B + START)")],
     "your-own-breaks-sets": [("sets", "The SET stop: loading another set")],
     "the-audio-pop-up": [("routing", "The routing page")],
     "the-fill": [("fill", "A fill playing"), ("fillpop", "The FILL pop-up: its style and settings")],

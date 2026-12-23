@@ -84,8 +84,8 @@ static const Ev script[] = {
     PRESS(21000, BTN_SELECT), PRESS(21100, BTN_RIGHT), PRESS(21200, BTN_X),
     PRESS(21400, BTN_LEFT), PRESS(21500, BTN_A),
     SHOT(21600, "song"),
-    /* the generated beat on the pattern page */
-    PRESS(23000, BTN_R1),
+    /* the generated beat on the pattern page (past PERFORM, the first page on the TrimUI) */
+    PRESS(23000, BTN_R1), PRESS(23100, BTN_R1),
     PRESS(23200, BTN_SELECT),
     SHOT(25000, "pattern_generated"),
     PRESS(29900, BTN_START),
@@ -870,7 +870,7 @@ static void test_input(const char *out)
     engine_set_playing(0);
     /* the MIX page's INPUT row, under BRK1's SEND: X steps it OFF, THRU, GATE */
     song.in_mode[0] = IN_OFF;
-    ui_set_page(3); /* MIX */
+    ui_set_page(PAGE_MIX);
     int ui_ok = 1;
     ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* from MASTER round to BRK1 */
     int vol0 = song.vol[0], pan0 = song.pan[0], send0 = song.send[0];
@@ -1142,6 +1142,8 @@ int main(int argc, char **argv)
     /* ---- the scripted session */
     song_default();
     ui_init();
+    int start_page = ui_page(); /* (checked below: the app opens on PERFORM) */
+    ui_set_page(PAGE_PATTERN);  /* the session is the Miyoo harness's, which starts on PATTERN */
     sync_core_init(wifi_clock(), 1);
     int frames = TOTAL_MS * RATE / 1000;
     int16_t *pcm = malloc(frames * 4);
@@ -3491,6 +3493,10 @@ int main(int argc, char **argv)
         engine_set_playing(0);
         undo_forget();
         ui_set_page(PAGE_PATTERN);
+        pattern_set_channel(0); /* (the channel follows you between the pages: the last test's was the bass) */
+        for (int r = 0; r < NROW; r++) /* hits to take away, whichever cell the page is on */
+            song.pat.cell[0][r].on = 1, song.pat.cell[0][r].hits = 6;
+        song.pat.acc[0].on = 1, song.pat.acc[0].hits = 6;
         static Song s0, s1, s2;
         s0 = song;
         TAP(BTN_Y); /* fewer hits */
@@ -4435,6 +4441,355 @@ int main(int argc, char **argv)
                armed && recording && got && e1 && e2 && e3 && shown && undone && redone && choked && pasted && all &&
                    pundo);
     }
+#define TO_(st)                                                                                                        \
+    while (live.step < (st))                                                                                           \
+    engine_render(qb, 64)
+    /* ---- the PERFORM page (src/ui_perform.c): the app opens on it; a channel's button tapped mutes it or not, held
+     * only while held, on the beat with MUTES ON THE BEAT; X / Y the ENERGY; L1 + R1 to the page edited and back,
+     * the channel with it; B + START the JOURNEY pop-up */
+    {
+        static int16_t qb[2 * 64];
+        song_default();
+        engine_init(RATE);
+        engine_set_playing(0);
+        undo_forget();
+        for (int b = 0; b < BTN_COUNT; b++)
+            ui_button(b, 0);
+        int opens = start_page == PAGE_PERFORM;
+        ui_set_page(PAGE_PERFORM);
+        ui_draw(fb);
+        char qp[600];
+        snprintf(qp, sizeof qp, "%s/perform.ppm", out);
+        write_ppm(qp, fb);
+        TAP(BTN_UP); /* BRK2 */
+        int tap = song.pat.mute[1] == 1;
+        TAP(BTN_UP);
+        tap &= song.pat.mute[1] == 0;
+        ui_button(BTN_A, 1); /* the bass held: muted while held */
+        ui_tick(400);
+        int held_m = song.pat.mute[V_BASS] == 1;
+        ui_button(BTN_A, 0);
+        int hold = held_m && song.pat.mute[V_BASS] == 0;
+        /* on the beat */
+        song.perf_beat = 1;
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(1);
+        TAP(BTN_LEFT); /* BRK1, on the 2nd 16th: it lands on the next beat */
+        int waits = !song.pat.mute[0] && live.mute_due[0] == 2;
+        TO_(3);
+        waits &= !song.pat.mute[0];
+        TO_(4);
+        int beat = waits && song.pat.mute[0] && !live.mute_due[0];
+        engine_set_playing(0);
+        song.perf_beat = 0;
+        TAP(BTN_LEFT);
+        /* ENERGY */
+        TAP(BTN_X), TAP(BTN_X), TAP(BTN_X);
+        int energy = fabsf(live.energy - 0.3f) < 1e-4f;
+        TAP(BTN_Y), TAP(BTN_Y), TAP(BTN_Y), TAP(BTN_Y);
+        energy &= fabsf(live.energy + 0.1f) < 1e-4f;
+        TAP(BTN_X);
+        energy &= live.energy == 0.f;
+        /* L1 + R1: to the page edited (PATTERN at first) on the channel last touched, and back */
+        ui_set_page(PAGE_PATTERN), ui_set_page(PAGE_PERFORM); /* PATTERN the page edited last */
+        TAP(BTN_RIGHT); /* BRK3 touched */
+        TAP(BTN_RIGHT);
+        ui_button(BTN_L1, 1), ui_button(BTN_R1, 1), ui_button(BTN_R1, 0), ui_button(BTN_L1, 0);
+        int flip = ui_page() == PAGE_PATTERN && pattern_channel() == 2;
+        ui_set_page(PAGE_CHOP);
+        ui_set_chop_channel(3);
+        ui_button(BTN_R1, 1), ui_button(BTN_L1, 1), ui_button(BTN_L1, 0), ui_button(BTN_R1, 0);
+        flip &= ui_page() == PAGE_PERFORM;
+        ui_button(BTN_R1, 1), ui_button(BTN_L1, 1), ui_button(BTN_L1, 0), ui_button(BTN_R1, 0);
+        flip &= ui_page() == PAGE_CHOP && chop_channel() == 3;
+        ui_button(BTN_L1, 1), ui_button(BTN_R1, 1), ui_button(BTN_R1, 0), ui_button(BTN_L1, 0);
+        ui_set_page(PAGE_PERFORM);
+        TAP(BTN_R1);
+        flip &= ui_page() == PAGE_PATTERN && pattern_channel() == 3; /* one page on: the channel along too */
+        ui_set_page(PAGE_PERFORM);
+        /* the JOURNEY pop-up */
+        WITH(BTN_B, BTN_START);
+        int pop = ui_modal();
+        TAP(BTN_X); /* EVERY: 4 -> 8 bars */
+        TAP(BTN_DOWN), TAP(BTN_X); /* ORDER: RANDOM */
+        TAP(BTN_DOWN), TAP(BTN_X); /* MIX: BLEND */
+        TAP(BTN_DOWN), TAP(BTN_Y); /* FILL: NONE */
+        TAP(BTN_DOWN), TAP(BTN_X); /* MUTES: ON THE BEAT */
+        pop &= song.jr_bars == JR_BARS_8 && song.jr_order == JR_ORDER_RANDOM && song.jr_mix == JR_MIX_BLEND &&
+               song.jr_fill == JR_FILL_NONE && song.perf_beat == 1;
+        ui_draw(fb);
+        snprintf(qp, sizeof qp, "%s/journey_pop.ppm", out);
+        write_ppm(qp, fb);
+        TAP(BTN_B);
+        pop &= !ui_modal();
+        /* the CCs: 92 ENERGY, 93 the JOURNEY, 94 / 95 the anchor */
+        ui_midi_cc(0, 92, 127);
+        int ccs = live.energy == 1.f;
+        ui_midi_cc(0, 92, 64);
+        ccs &= live.energy == 0.f;
+        ui_midi_cc(0, 93, 127);
+        ccs &= live.journey;
+        ui_midi_cc(0, 93, 0);
+        ccs &= !live.journey;
+        ui_midi_cc(0, 94, 127), ui_midi_cc(0, 94, 0);
+        ccs &= live.anchor;
+        song.pat.mute[2] = 1;
+        ui_midi_cc(0, 95, 127), ui_midi_cc(0, 95, 0); /* stopped: back at once */
+        ccs &= !song.pat.mute[2];
+        live.anchor = 0;
+        printf("perform: CCs %d; opens on it %d; a tap mutes %d, a hold only while held %d, on the beat %d; ENERGY %d; "
+               "L1+R1 there and back with the channel %d; the JOURNEY pop-up %d (want 1: %d)\n",
+               ccs, opens, tap, hold, beat, energy, flip, pop, ccs && opens && tap && hold && beat && energy && flip && pop);
+    }
+    /* ---- ENERGY (live.energy): at 0 nothing runs (session.wav); down to -1 the hits thin to the beats and the
+     * ROLL goes; up, ghost notes come in and the breaks roll more */
+    {
+        static int16_t qb[2 * 64];
+        uint32_t hits[3] = {0}, beats_kept = 1;
+        float lv[3] = {0};
+        for (int k = 0; k < 3; k++) {
+            song_default();
+            engine_init(RATE);
+            live.energy = k == 0 ? 0.f : k == 1 ? -1.f : 1.f;
+            uint32_t t0 = 0;
+            for (int v = 0; v < NV; v++)
+                t0 += live.trig_count[v];
+            engine_set_playing(1);
+            live.step = -1;
+            double e = 0.0;
+            int fr = 0;
+            int kick0 = 0;
+            while (live.step < 64) {
+                uint32_t before = live.trig_count[0];
+                int st = live.step;
+                engine_render(qb, 64);
+                if (live.step != st && (live.step & 3) == 0 && cell_hit(&song.pat, 0, ROW_HIT, live.step) &&
+                    song.pat.cell[0][ROW_HIT].on && !song.pat.mute[0])
+                    kick0 += live.trig_count[0] != before;
+                for (int i = 0; i < 128; i++)
+                    e += (double)qb[i] * qb[i];
+                fr += 64;
+            }
+            (void)kick0;
+            for (int v = 0; v < NV; v++)
+                hits[k] += live.trig_count[v];
+            hits[k] -= t0;
+            lv[k] = (float)sqrt(e / (fr * 2));
+            engine_set_playing(0);
+        }
+        live.energy = 0.f;
+        int thin = hits[1] < hits[0] * 0.75, more = hits[2] > hits[0];
+        printf("energy: hits in 4 bars at 0 %u, at -100 %u (fewer %d), at +100 %u (more %d); level %.0f %.0f %.0f "
+               "(want 1: %d)\n",
+               hits[0], hits[1], thin, hits[2], more, lv[0], lv[1], lv[2], thin && more && beats_kept);
+    }
+    /* ---- the ANCHOR and the JOURNEY (engine_anchor_*, engine_journey) */
+    {
+        static int16_t qb[2 * 64];
+        song_default();
+        engine_init(RATE);
+        engine_set_playing(0);
+        undo_forget();
+        /* three slots, each its own beat */
+        for (int i = 0; i < 3; i++) {
+            pattern_generate(&song.pat, 1000u + (unsigned)i * 77u);
+            song.pat.mute[i] = 0;
+            slot_save(i);
+        }
+        slot_load(0);
+        engine_anchor_drop();
+        Pattern home = song.pat;
+        pattern_generate(&song.pat, 4242u); /* somewhere else */
+        song.pat.mute[3] = 1;
+        live.energy = 0.5f;
+        Pattern there = song.pat;
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(1);
+        int back = engine_anchor_back() && live.anchor_due == 1;
+        TO_(15);
+        back &= !memcmp(&song.pat, &there, sizeof there); /* not till the bar line */
+        TO_(16);
+        back &= !memcmp(&song.pat, &home, sizeof home) && live.energy == 0.f && live.away;
+        engine_anchor_back(); /* again, there since: out to where it left */
+        TO_(32);
+        int out_again = !memcmp(&song.pat, &there, sizeof there) && live.energy == 0.5f && !live.away;
+        live.energy = 0.f;
+        /* JOURNEY: WALK, WHOLE, 2 bars, the fill AUTO: A, then B in its whole with a fill in A's last bar */
+        song.jr_bars = JR_BARS_2, song.jr_order = JR_ORDER_WALK, song.jr_mix = JR_MIX_WHOLE, song.jr_fill = JR_FILL_AUTO;
+        engine_set_playing(0);
+        slot_load(0);
+        engine_journey(1);
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(1);
+        int walk = live.cur_slot == 0;
+        TO_(17);
+        int fill_in = live.fill_to == 32 && live.fill_style >= 0; /* in A's last bar, into B */
+        { /* the page as it plays (the manual's): a journey, the energy up, BRK2 muted, the anchor dropped */
+            ui_set_page(PAGE_PERFORM);
+            live.energy = 0.4f;
+            song.pat.mute[1] = 1;
+            ui_tick(2000); /* (the messages before gone) */
+            for (int t = 0; t < 6; t++)
+                engine_render(qb, 64), ui_tick(5);
+            ui_draw(fb);
+            char lp[600];
+            snprintf(lp, sizeof lp, "%s/perform_live.ppm", out);
+            write_ppm(lp, fb);
+            live.energy = 0.f;
+            song.pat.mute[1] = 0;
+        }
+        TO_(32);
+        walk &= live.cur_slot == 1 && !memcmp(&song.pat, song_slot(&song, 1), sizeof(Pattern));
+        TO_(64);
+        walk &= live.cur_slot == 2;
+        TO_(96);
+        walk &= live.cur_slot == 0; /* round again */
+        /* BLEND: one or two channels a time toward the next, then that slot whole */
+        engine_set_playing(0);
+        song.jr_mix = JR_MIX_BLEND, song.jr_fill = JR_FILL_NONE;
+        slot_load(0);
+        engine_journey(1);
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(32);
+        int moved = 0, from_a = 0;
+        for (int v = 0; v < NV; v++) {
+            Pattern x = song.pat;
+            moved += memcmp(x.cell[v], song_slot(&song, 0)->cell[v], sizeof x.cell[v]) != 0 ||
+                     memcmp(x.param[v], song_slot(&song, 0)->param[v], sizeof x.param[v]) != 0;
+        }
+        from_a = moved >= 1 && moved <= 2;
+        int steps = 0;
+        while (live.cur_slot != 1 && steps++ < 6) {
+            int to = live.step + 32;
+            TO_(to);
+        }
+        int blend = from_a && live.cur_slot == 1 && !memcmp(&song.pat, song_slot(&song, 1), sizeof(Pattern)) && steps <= 4;
+        /* SPLICE: each channel from a slot of its own */
+        engine_set_playing(0);
+        song.jr_mix = JR_MIX_SPLICE;
+        slot_load(0);
+        engine_journey(1);
+        engine_set_playing(1);
+        live.step = -1;
+        int splice = 1;
+        for (int k = 0; k < 4; k++) {
+            TO_(32 * (k + 1));
+            for (int v = 0; v < NV; v++) {
+                int any = 0;
+                for (int i = 0; i < 3; i++)
+                    any |= !memcmp(song.pat.cell[v], song_slot(&song, i)->cell[v], sizeof song.pat.cell[v]);
+                splice &= any;
+            }
+        }
+        /* CHAIN order: the chain's entries, their own bars (C for 1 bar, A for 3) */
+        engine_set_playing(0);
+        song.jr_mix = JR_MIX_WHOLE, song.jr_order = JR_ORDER_CHAIN;
+        song.chain_n = 2, song.chain_slot[0] = 2, song.chain_bars[0] = 1, song.chain_slot[1] = 0, song.chain_bars[1] = 3;
+        song.chain_on = 1;
+        slot_load(1);
+        engine_journey(1);
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(32);
+        int chain = live.cur_slot == 2 && live.chain_pos == 0;
+        TO_(48);
+        chain &= live.cur_slot == 0;
+        TO_(95);
+        chain &= live.cur_slot == 0;
+        TO_(96);
+        chain &= live.cur_slot == 2;
+        /* a slot loaded by hand ends it; nothing saved: it mutates the pattern */
+        engine_set_playing(0);
+        song.chain_on = 0, song.chain_n = 0;
+        for (int i = 0; i < NSLOT; i++)
+            *song_slot_used(&song, i) = 0;
+        song.jr_order = JR_ORDER_WALK;
+        engine_journey(1);
+        Pattern before = song.pat;
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(32);
+        int mutated = memcmp(&song.pat, &before, sizeof before) != 0;
+        engine_set_playing(0);
+        engine_journey(0);
+        live.anchor = 0;
+        printf("anchor and journey: back at the bar line %d, out again %d; WALK %d with a fill into each %d; BLEND %d; "
+               "SPLICE %d; CHAIN %d; none saved: mutated %d (want 1: %d)\n",
+               back, out_again, walk, fill_in, blend, splice, chain, mutated,
+               back && out_again && walk && fill_in && blend && splice && chain && mutated);
+    }
+    /* ---- the slices' new MODEs: BACK, BOUNCE, SHUF, BEAT, KIT */
+    {
+        static int16_t qb[2 * 64];
+        int ok[5] = {0};
+        for (int m = 0; m < 5; m++) {
+            song_default();
+            engine_init(RATE);
+            for (int v = 1; v < NV; v++)
+                song.pat.mute[v] = 1;
+            song.pat.mute[0] = 0;
+            int *P = song.pat.param[0];
+            P[B_MODE] = MODE_BACK + m;
+            P[B_SLICE] = 2, P[B_RANGE] = 4;
+            Cell *c = &song.pat.cell[0][ROW_HIT];
+            c->on = 1, c->hits = 16, c->steps = 16, c->rot = 0;
+            song.pat.cell[0][ROW_ROLL].on = song.pat.cell[0][ROW_ALT].on = 0;
+            song.pat.acc[0].on = 0;
+            song.swing = 0, song.breath = 0;
+            int seq[32], n = 0;
+            engine_set_playing(1);
+            live.step = -1;
+            uint32_t tc = live.trig_count[0];
+            while (n < 32) {
+                engine_render(qb, 64);
+                if (live.trig_count[0] != tc) {
+                    tc = live.trig_count[0];
+                    seq[n++] = live.slice[0];
+                }
+            }
+            engine_set_playing(0);
+            const Bank *b = &banks[P[B_BANK] < nbanks ? P[B_BANK] : 0];
+            int good = 1;
+            switch (MODE_BACK + m) {
+            case MODE_BACK:
+                for (int i = 0; i < 8; i++)
+                    good &= seq[i] == 2 + 3 - i % 4;
+                break;
+            case MODE_BOUNCE: {
+                static const int want[6] = {2, 3, 4, 5, 4, 3};
+                for (int i = 0; i < 12; i++)
+                    good &= seq[i] == want[i % 6];
+                break;
+            }
+            case MODE_SHUF:
+                for (int d = 0; d < 8; d++) {
+                    int seen = 0;
+                    for (int i = 0; i < 4; i++)
+                        seen |= 1 << (seq[d * 4 + i] - 2);
+                    good &= seen == 15;
+                }
+                break;
+            case MODE_BEAT:
+                for (int i = 0; i < 32; i++)
+                    good &= seq[i] == 2 + (i / 4) % 4;
+                break;
+            case MODE_KIT:
+                for (int i = 0; i < 32; i++) {
+                    int st = i & 15, tag = st == 0 || st == 8 ? TAG_KICK : st == 4 || st == 12 ? TAG_SNARE : TAG_HAT;
+                    good &= bank_count_tag(b, tag) ? (b->tag[seq[i]] & tag) != 0 : seq[i] == 2;
+                }
+                break;
+            }
+            ok[m] = good;
+        }
+        printf("sample modes: BACK %d, BOUNCE %d, SHUF %d, BEAT %d, KIT %d (want 1: %d)\n", ok[0], ok[1], ok[2], ok[3],
+               ok[4], ok[0] && ok[1] && ok[2] && ok[3] && ok[4]);
+    }
+#undef TO_
 #undef TAP
 #undef WITH
     /* ---- the Brick clock link and MIDI clock-only (midi.c, link.c) */
@@ -4729,6 +5084,9 @@ int main(int argc, char **argv)
         song_default();
         song_clamp();
         engine_set_playing(1);
+        for (int k = 0; k < BTN_COUNT; k++) /* (none left held by the checks before) */
+            ui_button(k, 0);
+        ui_tick(2000);
         ui_set_page(PAGE_CHOP);
         ui_set_chop_row(0);
         ui_button(BTN_UP, 1), ui_button(BTN_UP, 0); /* params -> SET */

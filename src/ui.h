@@ -12,7 +12,7 @@ enum {
     BTN_COUNT
 };
 
-enum { PAGE_PATTERN, PAGE_CHOP, PAGE_BASS, PAGE_MIX, PAGE_SONG, PAGE_COUNT };
+enum { PAGE_PERFORM, PAGE_PATTERN, PAGE_CHOP, PAGE_BASS, PAGE_MIX, PAGE_SONG, PAGE_COUNT };
 
 /* Set by the platform to serialise UI edits against the audio callback. */
 extern void (*ui_lock)(void);
@@ -103,4 +103,7 @@ void bounce_set_dir(const char *d);
 void undo_forget(void);
 int undo_count(int redo);
 int pattern_channel(void);
+void pattern_set_channel(int v);
+int chop_channel(void);          /* the CHOP page's channel */
+int ui_modal(void);              /* a pop-up has the buttons */ /* (the PATTERN page's channel; the test harness too) */
 void ui_set_song_row(int i);

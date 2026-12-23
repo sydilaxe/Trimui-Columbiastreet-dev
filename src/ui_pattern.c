@@ -15,6 +15,7 @@
 #define COL_ACC NROW
 static const char *const row_names[NCOL] = {"HIT", "ROLL", "ALT", "ACC"};
 static int pat_v, pat_r;
+void pattern_set_channel(int v) { pat_v = clampi(v, 0, NV - 1); }
 /* the SEQUENCER pop-up: up, its lane, its row (0 the sequencer, 1 + a cell) and the step picked */
 static int sp_open, sp_v, sp_row, sp_k;
 /* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */

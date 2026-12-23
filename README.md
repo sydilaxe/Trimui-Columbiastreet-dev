@@ -20,6 +20,10 @@ songs, and the unit syncs tempo over Wi-Fi with HI5 and
 Jaffedrone, leads other gear from a mono + clock-pulse output, and sends and follows MIDI clock
 over USB.
 
+It opens on **PERFORM**, the page to play on: a button for each channel's mute, one ENERGY control over the whole
+beat, a JOURNEY that wanders through your saved patterns with fills between them, and an ANCHOR to come back to.
+L1 + R1 takes you to the editing pages and back.
+
 **Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases) · each release has this manual as a PDF
 
 ## Install
@@ -156,13 +160,57 @@ an update, the old copies of the curated breaks outside `DIRT/` are removed on t
 
 Bass one-shots go in `bass/`; their pitch is detected on load. See the README.txt in each folder.
 
+## Playing live: PERFORM
+
+Columbia Street opens on **PERFORM**, the page to play on. Everything on it is labelled on screen, and
+everything deeper is on the other pages: **L1 + R1** (both shoulders together) takes you to the page you
+edited last, on the channel you last touched, and L1 + R1 again brings you back.
+
+| Button | On PERFORM |
+| --- | --- |
+| Left, up, right, down | Mute BRK1, BRK2, BRK3, BRK4: **tap** to mute or bring it back, **hold** to mute only while held (or, muted, to bring it in while held) |
+| A | The same for the BASS |
+| X / Y | **ENERGY** up / down (held, it keeps going): 0 is the pattern as it is |
+| B + left / right | The slot before / after (saved ones only), at the next SWITCH ON |
+| B + up | **JOURNEY** on / off |
+| B + A | Drop the **ANCHOR** here |
+| B + down | Back to the anchor at the next bar line; again (nothing changed since) and out to where you were |
+| B + X / Y | The fill / the remix |
+| B + START | The **JOURNEY** pop-up |
+| START, SELECT, L1 / R1 | Play / stop, a new beat, the pages, as everywhere |
+
+- **The tiles** light with each channel's hits and show its break (or the bass's wave). A muted one is dark;
+  one about to change (MUTES ON THE BEAT) blinks until the beat.
+- **ENERGY** is one control over the whole beat. Down, the hits thin to the beats (the 16ths first, then the
+  offbeats), the ALT and the rolls go, the ghost notes too, and the sound darkens. Up, ghost notes come in around
+  the hits, the breaks roll more and the bus drives harder. At 0 nothing changes.
+- **SLOTS** shows the ten slots: the one playing lit, the one queued blinking, the journey's next outlined green.
+- **JOURNEY** plays the saved slots by itself, a new pattern every few bars, with a fill going into each one. Its
+  pop-up (B + START) sets how:
+  - **EVERY** 2, 4, 8 or 16 bars.
+  - **ORDER**: WALK (A, B, C... and round), RANDOM, BOUNCE (there and back), or CHAIN: the chain's entries
+    with their own bars, tempos and scenes (the chain waits while the journey plays).
+  - **MIX**: WHOLE (each slot as saved), BLEND (one or two channels at a time move toward the next slot, so
+    it changes slowly, then on to the one after), or SPLICE (each channel from a saved slot of its own: new
+    combinations of what you saved).
+  - **FILL** into each one: AUTO picks by how much changes (a channel or two: the drummer or the chops; more:
+    a roll-up; everything: the breaks dropping out or the tape stopping, by turns; with ENERGY high a
+    roll-up, low a drop), SONG'S (the FILL pop-up's style), RANDOM, or NONE.
+  - **MUTES**: AT ONCE, or ON THE BEAT (each lands on the next beat, so it is always in time).
+
+  With no slots saved, the journey mutates the pattern each time instead. Loading a slot by hand ends it.
+- **ANCHOR** is a place to come back to: the pattern, its mutes and solos, the groove and feel, the slot, the
+  ENERGY and whether the chain plays. Drop it when it sounds right, then go anywhere (edit, mutate, journey) and
+  B + down brings it all back on the next bar line. B + down again goes back out to where you were, so you can
+  flip between the two. Stopped, it comes back at once.
+
 ## Controls
 
 These work on every page:
 
 | Button | Action |
 | --- | --- |
-| L1 / R1 | Previous / next page |
+| L1 / R1 | Previous / next page; **both together**: between PERFORM and the page edited last, on the same channel |
 | START | Play / stop |
 | SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer |
 | R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page and in the pop-ups (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
@@ -302,7 +350,9 @@ Your own LED settings are put back when you quit. `CS_LEDS=0` in `launch.sh` lea
 When a new version is out, a prompt covers the page: A updates and restarts, B (or MENU) says
 not now. The sequencer keeps playing, and the rest of the buttons wait until it closes.
 
-The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's keys.
+The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's keys.
+
+- **PERFORM**: the page to play on: see [Playing live](#playing-live-perform).
 
 - **PATTERN**: a 5 × 4 grid of cells, one row per channel. The d-pad picks a cell. A turns it
   on or off, X / Y add or remove hits. Hold B and press up / down to change the length (1-32
@@ -388,9 +438,13 @@ The pages are PATTERN, CHOP, BASS, MIX and SONG. The footer shows each page's ke
     empty set to sample into (`breaks/SAMPLES1`, `SAMPLES2`...) and loads it. Until the first
     recording, an empty set plays one silent bar, EMPTY; the first recording takes its place.
   - **BREAK, SLICE**: the bank, and the slice to play.
-  - **MODE**: FIX plays SLICE every hit. WALK steps through RANGE slices from SLICE, one per
-    hit. RAND picks one of them at random. GRID plays the slice that falls on this step of the
-    break, so a full HIT cell plays the break straight and a thinner one drops hits out.
+  - **MODE**: how each hit picks its slice. FIX plays SLICE every hit. WALK steps through RANGE slices from
+    SLICE, one per hit. RAND picks one of them at random. GRID plays the slice that falls on this step of the
+    break, so a full HIT cell plays the break straight and a thinner one drops hits out. BACK walks them
+    backwards, BOUNCE there and back. SHUF plays every one of the RANGE once in a shuffled order, then again in
+    another (never the same slice twice running). BEAT holds one a beat (SLICE on the first, the next on the
+    second...). KIT plays them by kind: a kick slice on beats 1 and 3, a snare on 2 and 4, a hat between,
+    a different one of each each bar (SLICE where the break has none of the kind).
   - **PITCH** in semitones. **FIT** speeds the break up or slows it down to the tempo, as
     jungle does.
   - **ROLL** is the ratchet count, **ALT** what the ALT cell does.

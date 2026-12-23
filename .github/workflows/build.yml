@@ -141,6 +141,11 @@ jobs:
           grep -q "^step conditions: .*(want 1: 1)" $r
           # CHAIN REC, choke groups, a step's locks copied and pasted
           grep -q "^chain rec: .*(want 1: 1)" $r
+          # the PERFORM page, ENERGY, the anchor and the journey, the slices' new MODEs
+          grep -q "^perform: .*(want 1: 1)" $r
+          grep -q "^energy: .*(want 1: 1)" $r
+          grep -q "^anchor and journey: .*(want 1: 1)" $r
+          grep -q "^sample modes: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r

@@ -156,6 +156,20 @@ fields after it 0; `write_old(path, path, offsetof(Song, chain_bpm), 4)` writes 
 v0.9.0 (CST4) song"). Once a format is in a release, a field added to `Pattern` (not only at `Song`'s end) needs a new
 magic and an upgrade from the released one.
 
+v0.18 added the PERFORM page (`src/ui_perform.c`, `PAGE_PERFORM`, the first page and the one the app opens on): the
+d-pad and A mute the channels (`perform_button`: tapped a toggle, held `HOLD_MS` only while held; `engine_perf_mute`,
+on the next beat with `Song.perf_beat` through `live.mute_due`), X / Y the ENERGY (`live.energy`, never saved: `energy_flags`
+and `energy_ghost` in `play_step`, the bus's drive and the sweep's floor; at 0 none of it runs), B + the same buttons the
+slots, the JOURNEY (`engine_journey`, `journey_bar` at each bar line: `jr_prepare` makes the next pattern a bar early,
+WHOLE / BLEND / SPLICE from the slots by `chan_copy`, and arms the fill picked by `jr_fill_style`; the chain waits while it
+plays, CHAIN order plays its entries) and the ANCHOR (`engine_anchor_drop` / `engine_anchor_back`, an `Anchor` put back at
+the bar line, `away` to go out again). Its settings are appended to `Song` (`jr_bars` .. `perf_beat`, 0 the defaults), set
+in its JOURNEY pop-up (B + START). L1 + R1 together (`page_turn`) flip between PERFORM and the page edited last
+(`edit_page`), the channel with it (`perf_v`, `chan_of` / `chan_to`). CCs 92-95 play them. The slices' MODEs gained BACK,
+BOUNCE, SHUF (`BrkCh.deck`), BEAT and KIT (by the slices' tags), after the four there were. The scripted session (the
+Miyoo harness's) starts on PATTERN (`ui_set_page`); `make test` checks the rest (`perform`, `energy`, `anchor and
+journey`, `sample modes`).
+
 Each release attaches a PDF manual, `ColumbiaStreet-manual.pdf`: `tools/manual.py` prints README.md (up to Building)
 and `docs/MIDI.md` with the screens `make test` renders (its `PAGES`, `SECTION_SHOTS` and `POPUPS` name them) through
 headless Chrome, as the tag's version; CI makes it on every run (`make manual` here). Keep the README right and the manual
