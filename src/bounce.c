@@ -1,5 +1,6 @@
 /* BOUNCE: the sound as heard, N bars or the chain once round, caught by the engine from a bar line
  * (engine_bounce) and written to bounce/BOUNCEnnn.wav on a thread of its own */
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,9 @@ void bounce_start(int bars)
     /* room for its bars at half the tempo (the tempo can move while it plays), five minutes at most */
     int rate = engine_sample_rate();
     float bpm = song.bpm > 40.f ? song.bpm : 40.f;
+    for (int k = 0; chain && k < song.chain_n; k++) /* the chain's slowest entry's tempo, if slower */
+        if (song.chain_bpm[k] >= 40 && song.chain_bpm[k] * (song.half_time ? 0.5f : 1.f) < bpm)
+            bpm = fmaxf(40.f, song.chain_bpm[k] * (song.half_time ? 0.5f : 1.f));
     double frames = bars * 16.0 * rate * 15.0 / (bpm * 0.5) + rate;
     if (frames > rate * 300.0)
         frames = rate * 300.0;

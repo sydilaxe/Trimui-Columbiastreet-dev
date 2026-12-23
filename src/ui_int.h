@@ -78,6 +78,13 @@ void pattern_action(int b, int repeats);
 void pattern_b_released(void);
 void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */
 void steppop_button(int b);
+void steppop_tick(void); /* L1 held in it while it plays: the steps erased as they pass */
+double ui_heard(void);   /* the position heard now, in 16ths (the audio clock's, else the engine's) */
+/* ui_pads.c: the PADS pop-up (L2 + R1) and REC */
+void padpop_open(void);
+void padpop_button(int b, int down);
+void draw_padpop(void);
+int rec_hit(int v, int x); /* a slice (a break) or note (the bass) played live, into the steps while REC: 1 if kept */
 void draw_steppop(void);
 void draw_pattern(void);
 const char *pattern_hint(void);

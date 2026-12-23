@@ -126,7 +126,15 @@ steps (`step_mask[NV][NROW + 1]`, `ROW_ACC` the ACC cell's). Every hit the engin
 the steps); a step cell's `hits` and `on` follow its steps (`cell_step_sync`), so the rest of the engine reads them as
 before. `pattern_set_step` switches a lane (to steps keeping the sound, the rotation baked into the steps). The editing is
 the PATTERN page's SEQUENCER pop-up (B + START, `steppop_*` in `src/ui_pattern.c`); its R1 taps the step nearest the
-position heard (`aclock_position`, else `engine_position`) in while it plays. `song_upgrade(..., 3)` widens a CST3
+position heard (`ui_heard`: `aclock_position`, else `engine_position`) in while it plays, L1 held erases as it passes
+(`steppop_tick`), and SELECT picks what X / Y change on the HIT row: its length or the step's locks, appended to `Pattern`
+(`lock_slice`, `lock_pitch` from `LOCK_PITCH0`, `lock_skip`, by the step's bit), which the engine reads in `play_step`
+(`lock_at`: the chance there, the slice and pitch through `lk_slice` / `lk_pitch` into `brk_trigger` / `bass_trigger`). The
+PADS pop-up (L2 + R1, `src/ui_pads.c`) plays a channel live and, with REC on, records its hits and the MIDI notes in
+(`midi_take_note` now carries channels 1-5; `ui_rec_note`) into the steps with their slice or note locked. Each chain
+entry's tempo (`Song.chain_bpm`, `chain_ramp`: a jump or a glide over its first bar, `chain_tempo` / `glide_step`) is set
+in its pop-up on the SONG page (B + A, `POP_CHAIN`). With no step lanes, locks or chain tempos the sound is as before;
+`make test` checks them (`step locks`). `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro

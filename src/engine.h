@@ -108,7 +108,16 @@ typedef struct {
      *              (the rotation goes into the steps, which then turn themselves: cell_step_turn) */
     uint32_t step_mask[NV][NROW + 1];
     uint8_t step_seq[NV];
+    /* each HIT step's locks on a step lane (by its bit in step_mask), all 0 (none) as it starts:
+     *   lock_slice  a break's slice for that step, + 1
+     *   lock_pitch  LOCK_PITCH0 + semitones: added to a break's PITCH; the bass's note from its root (the riff left out)
+     *   lock_skip   the chance (in %) that step is left out, as a cell's PROB */
+    uint8_t lock_slice[NV][MAX_STEPS];
+    uint8_t lock_pitch[NV][MAX_STEPS];
+    uint8_t lock_skip[NV][MAX_STEPS];
 } Pattern;
+#define LOCK_PITCH0 64
+#define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */
 #define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
 #define PATTERN_V13_SIZE offsetof(Pattern, step_mask) /* a pattern as saved in v0.13 .. v0.15 ("CST3") */
 #define ACC_DEPTH_DEF 40 /* the ACC cell's depth when it is first switched on */
@@ -211,7 +220,11 @@ typedef struct {
     uint8_t fill_roll_rate, fill_roll_kick, fill_tape;
     int8_t remix_echoes, remix_space;
     uint8_t remix_swap, remix_rev;
+    /* v0.16: each chain entry's tempo (0 KEEP, the tempo playing; else its bpm, 40..250, the full tempo, halved in half
+     * time) and how it gets there (CHANGE_JUMP at the entry's first bar line, CHANGE_GLIDE across its first bar) */
+    uint8_t chain_bpm[NCHAIN], chain_ramp[NCHAIN];
 } Song;
+enum { CHANGE_JUMP, CHANGE_GLIDE, NCHANGE };
 #define IN_TRIM_MIN -24
 #define IN_TRIM_MAX 12
 
@@ -420,6 +433,9 @@ void cell_spread(Pattern *p, int v, int r, int hits); /* a step cell's steps: hi
 int cell_step_flip(Pattern *p, int v, int r, int pos); /* the step heard at pos (after the rotation) on / off: its new state */
 void cell_step_turn(Pattern *p, int v, int r, int dir); /* a step cell's steps moved dir steps round (rotation stays 0) */
 void cell_step_sync(Pattern *p, int v, int r);        /* a step cell's hits and on from its steps */
+int cell_step_set(Pattern *p, int v, int r, int pos);  /* the step heard at pos set (left set if it is): its bit */
+int cell_step_bit(const Pattern *p, int v, int r, int pos); /* the bit of the step heard at pos */
+void step_locks_clear(Pattern *p, int v, int bit);      /* a HIT step's locks off */
 /* the groove's view of a step: TRIG_ flags after the lock, and the velocity
  * of the ghost note there, or 0 for none (channel v, any step) */
 int groove_flags(int v, int step);

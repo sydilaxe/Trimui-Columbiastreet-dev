@@ -88,6 +88,9 @@ void ui_set_chop_channel(int v); /* the CHOP page's channel (the test harness) *
 int ui_scene_on(void);    /* the mute scene switched on (0 M1, 1 M2), or -1 */
 int songpop_is_open(void); /* a SONG page pop-up (MIDI, or FILL & REMIX) is up */
 int steppop_is_open(void); /* the PATTERN page's SEQUENCER pop-up is up */
+int padpop_is_open(void);  /* the PADS pop-up (L2 + R1) is up */
+int ui_rec(void);          /* REC is on: pads and MIDI notes go into the steps as it plays */
+void ui_rec_note(int ch, int note); /* a MIDI note on (channel 0-4), played already: into the steps while REC */
 void ui_set_bass_row(int p); /* the BASS page's stop: -1 the riff's notes, 0.. the params (test harness) */
 int ui_midi_note(int note); /* a bass note-on from MIDI: on the BASS page's RIFF stop, written into the riff; 1 if it was */
 /* BOUNCE (src/bounce.c): bars 0 the chain once round; the files go to bounce/ (bounce_set_dir) */

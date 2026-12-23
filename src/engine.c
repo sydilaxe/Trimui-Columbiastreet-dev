@@ -279,20 +279,53 @@ void cell_step_turn(Pattern *p, int v, int r, int dir)
     Cell *c = pattern_cell(p, v, r);
     int n = c->steps < 1 ? 1 : c->steps;
     uint32_t m = p->step_mask[v][r] & low_bits(n), t = 0;
-    for (int i = 0; i < n; i++)
+    uint8_t ls[MAX_STEPS], lp[MAX_STEPS], lk[MAX_STEPS];
+    for (int i = 0; i < n; i++) {
+        int j = ((i + dir) % n + n) % n;
         if (m >> i & 1u)
-            t |= 1u << (((i + dir) % n + n) % n);
+            t |= 1u << j;
+        ls[j] = p->lock_slice[v][i], lp[j] = p->lock_pitch[v][i], lk[j] = p->lock_skip[v][i];
+    }
     p->step_mask[v][r] = (p->step_mask[v][r] & ~low_bits(n)) | t;
+    if (r == ROW_HIT) { /* its locks go round with the steps */
+        memcpy(p->lock_slice[v], ls, (size_t)n);
+        memcpy(p->lock_pitch[v], lp, (size_t)n);
+        memcpy(p->lock_skip[v], lk, (size_t)n);
+    }
     cell_step_sync(p, v, r);
+}
+
+int cell_step_bit(const Pattern *p, int v, int r, int pos)
+{
+    const Cell *c = r == ROW_ACC ? &p->acc[v] : &p->cell[v][r];
+    int n = c->steps < 1 ? 1 : c->steps;
+    return ((pos - c->rot) % n + n) % n;
+}
+
+void step_locks_clear(Pattern *p, int v, int bit)
+{
+    if (bit < 0 || bit >= MAX_STEPS)
+        return;
+    p->lock_slice[v][bit] = p->lock_pitch[v][bit] = p->lock_skip[v][bit] = 0;
 }
 
 int cell_step_flip(Pattern *p, int v, int r, int pos)
 {
-    Cell *c = pattern_cell(p, v, r);
-    int n = c->steps < 1 ? 1 : c->steps, i = ((pos - c->rot) % n + n) % n;
+    int i = cell_step_bit(p, v, r, pos);
     p->step_mask[v][r] ^= 1u << i;
     cell_step_sync(p, v, r);
-    return (int)(p->step_mask[v][r] >> i & 1u);
+    int on = (int)(p->step_mask[v][r] >> i & 1u);
+    if (!on && r == ROW_HIT)
+        step_locks_clear(p, v, i);
+    return on;
+}
+
+int cell_step_set(Pattern *p, int v, int r, int pos)
+{
+    int i = cell_step_bit(p, v, r, pos);
+    p->step_mask[v][r] |= 1u << i;
+    cell_step_sync(p, v, r);
+    return i;
 }
 
 void pattern_set_step(Pattern *p, int v, int on)
@@ -301,6 +334,11 @@ void pattern_set_step(Pattern *p, int v, int on)
         return;
     for (int r = 0; r <= ROW_ACC; r++) {
             Cell *c = pattern_cell(p, v, r);
+            if (on && r == ROW_HIT) { /* no locks to start with */
+                memset(p->lock_slice[v], 0, sizeof p->lock_slice[v]);
+                memset(p->lock_pitch[v], 0, sizeof p->lock_pitch[v]);
+                memset(p->lock_skip[v], 0, sizeof p->lock_skip[v]);
+            }
             if (on) { /* what it plays now, as steps, turned as it was (a cell off: none) */
                 uint32_t m = 0;
                 for (int i = 0; i < c->steps && c->on; i++)
@@ -936,6 +974,16 @@ static int chance(int v, int flags)
 }
 
 static int force_rev; /* the REVERSE remix: this hit reversed */
+/* a step lane's locks on the hit playing (lock_at): the slice (-1 none) and the semitones (LOCK_PITCH0 + , 0 none) */
+static int lk_slice = -1, lk_pitch;
+
+/* the HIT step's bit on step lane v at step s when that step is set, else -1 */
+static int lock_at(int v, int s)
+{
+    if (!song.pat.step_seq[v] || !song.pat.cell[v][ROW_HIT].on || !cell_hit(&song.pat, v, ROW_HIT, s))
+        return -1;
+    return cell_step_bit(&song.pat, v, ROW_HIT, s);
+}
 static float dub_vel[64]; /* the DUB remix's snare echoes due, by step (mod 64) */
 static void brk_trigger(int v, int flags, int step)
 {
@@ -946,6 +994,10 @@ static void brk_trigger(int v, int flags, int step)
         return;
     int slice = brk_pick(v, step), rev = 0;
     float semis = (float)P[B_PITCH];
+    if (lk_slice >= 0)
+        slice = lk_slice;
+    if (lk_pitch)
+        semis += (float)(lk_pitch - LOCK_PITCH0);
     if (flags & TRIG_ALT) {
         switch (P[B_ALT]) {
         case ALT_REV: rev = 1; break;
@@ -1127,6 +1179,8 @@ static void bass_trigger(int flags, int step)
     const int *P = song.pat.param[V_BASS];
     int off = riff_note(P[S_RIFF], bass.riff_pos);
     bass.riff_pos++;
+    if (lk_pitch) /* a step's own note, from the root (the riff's note, or rest, left out) */
+        off = lk_pitch - LOCK_PITCH0;
     if (off == RIFF_REST) { /* a rest in the USER riff */
         bass_rest();
         return;
@@ -1602,6 +1656,33 @@ void chain_jump(int k)
     live.queued_slot = -1;
 }
 
+/* a chain entry's tempo on its way: from glide_from to glide_to over the 16ths of glide_len, glide_at of them gone */
+static float glide_from, glide_to;
+static int glide_len, glide_at;
+
+static void chain_tempo(int k)
+{
+    int b = song.chain_bpm[k];
+    if (b < 40)
+        return; /* KEEP */
+    float to = song.half_time ? fmaxf(40.f, roundf(b * 5.f) / 10.f) : (float)clampi(b, 40, 250);
+    if (song.chain_ramp[k] == CHANGE_GLIDE)
+        glide_from = song.bpm, glide_to = to, glide_len = 16, glide_at = 0;
+    else
+        song.bpm = to, glide_len = 0;
+}
+
+/* each 16th: the glide one step on (the last puts it there) */
+static void glide_step(void)
+{
+    if (glide_len <= 0)
+        return;
+    glide_at++;
+    song.bpm = glide_from + (glide_to - glide_from) * (float)glide_at / (float)glide_len;
+    if (glide_at >= glide_len)
+        song.bpm = glide_to, glide_len = 0;
+}
+
 static void chain_bar(void)
 {
     int n = clampi(song.chain_n, 0, NCHAIN);
@@ -1613,6 +1694,7 @@ static void chain_bar(void)
     chain_next = -1;
     live.chain_pos = k;
     live.chain_left = clampi(song.chain_bars[k], 1, 16);
+    chain_tempo(k);
     int sl = song.chain_slot[k];
     if (sl < NSLOT && *song_slot_used(&song, sl))
         pattern_load_now(sl); /* an empty slot: the pattern plays on */
@@ -1678,6 +1760,7 @@ static void fire_step(void)
             live.queued_slot = -1;
         }
     }
+    glide_step();
     if (song.chain_on && (s & 15) == 0) {
         chain_bar();
         chain_end_bar(s);
@@ -1854,6 +1937,12 @@ static void play_step(int s, int mode)
         int flags = half && (s & 1) ? 0 : groove_flags(src, ps);
         if (flags)
             flags = chance(v, flags);
+        int li = flags ? lock_at(v, ps) : -1;
+        if (li >= 0 && song.pat.lock_skip[v][li]) { /* the step's own chance: the hit and its roll and ALT */
+            prng ^= prng << 13, prng ^= prng >> 17, prng ^= prng << 5;
+            if ((int)(prng % 100u) < song.pat.lock_skip[v][li])
+                flags = 0;
+        }
         if (chops >> v & 1) {
             chops_step(v, s, flags, song.fill_no_climb ? 0 : live.fill_to, (unsigned)live.fill_shape * 0x85ebca6bu);
             continue;
@@ -1872,6 +1961,8 @@ static void play_step(int s, int mode)
                 brk_ghost(v, gv);
             continue;
         }
+        if (li >= 0)
+            lk_slice = song.pat.lock_slice[v][li] ? song.pat.lock_slice[v][li] - 1 : -1, lk_pitch = song.pat.lock_pitch[v][li];
         if (v == V_BASS)
             bass_trigger(flags, s);
         else {
@@ -1887,6 +1978,7 @@ static void play_step(int s, int mode)
                     dub_vel[(s + 3 * k) & 63] = g;
             }
         }
+        lk_slice = -1, lk_pitch = 0;
     }
     step_gain = 1.f;
     out_ok = 0;
@@ -2047,7 +2139,6 @@ void engine_audition(int v)
 static volatile uint32_t noteq[NOTEQ];
 static volatile unsigned noteq_w, noteq_r;
 static int bass_key = -1; /* the key the bass is holding, or -1 */
-#define NOTE_SLICE0 36
 
 void engine_note(int ch, int note, int vel)
 {
@@ -2733,6 +2824,11 @@ void song_clamp(void)
                 p->skip[v][r] = (uint8_t)clampi(p->skip[v][r], 0, 99);
         }
         p->acc_depth[v] = (uint8_t)clampi(p->acc_depth[v], 0, 100);
+        for (int i = 0; i < MAX_STEPS; i++) {
+            p->lock_skip[v][i] = (uint8_t)clampi(p->lock_skip[v][i], 0, 95);
+            if (p->lock_pitch[v][i])
+                p->lock_pitch[v][i] = (uint8_t)clampi(p->lock_pitch[v][i], LOCK_PITCH0 + RIFF_LO, LOCK_PITCH0 + RIFF_HI);
+        }
     }
     p->riff_n = (uint8_t)clampi(p->riff_n, 0, RIFF_MAX);
     for (int k = 0; k < RIFF_MAX; k++)
@@ -3194,8 +3290,13 @@ static int song_read(const char *path, Song *s)
     s->remix_space = (int8_t)clampi(s->remix_space, -2, 2);
     s->remix_swap = s->remix_swap != 0;
     s->remix_rev = (uint8_t)clampi(s->remix_rev, 0, 2);
-    for (int k = 0; k < NCHAIN; k++)
+    for (int k = 0; k < NCHAIN; k++) {
         s->chain_end[k] = (uint8_t)clampi(s->chain_end[k], 0, NCHAIN_END - 1);
+        if (s->chain_bpm[k] && s->chain_bpm[k] < 40)
+            s->chain_bpm[k] = 0;
+        s->chain_bpm[k] = (uint8_t)clampi(s->chain_bpm[k], 0, 250);
+        s->chain_ramp[k] = (uint8_t)clampi(s->chain_ramp[k], 0, NCHANGE - 1);
+    }
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
         for (int v = 0; v < NV; v++)
