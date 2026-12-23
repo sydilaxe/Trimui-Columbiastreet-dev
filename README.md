@@ -206,6 +206,29 @@ edited last, on the channel you last touched, and L1 + R1 again brings you back.
 
 ## Controls
 
+### The buttons
+
+The buttons mean the same thing on every page and in every pop-up, so what you learn on one works on the next.
+The footer shows them for the page you're on; hold B and it shows what B does there.
+
+| Buttons | Everywhere |
+| --- | --- |
+| D-pad | Pick: a cell, a setting, a channel (on PERFORM, the channels themselves) |
+| X / Y | Change what's picked, up / down (held, it keeps going, faster) |
+| A | Do it: on or off, play it, load it, arm it |
+| B (tapped) | Mute the channel you're on, or bring it back. In a pop-up: close it |
+| B + X / Y | Its second setting (a cell's chance, an entry's bars, SAMPLE's source), or big steps (10s, an octave on PITCH) |
+| B + d-pad | Its shape: a cell's length (up / down) and rotation (left / right) |
+| B + A | **Keep it**: the pattern into the slot playing (or the slot picked on SONG), a song, CHAIN REC, the anchor on PERFORM, a break's name on CHOP |
+| B + L1 / B + R1 | **Copy / paste** the channel you're on (on SONG, paste into the slot picked; in the SEQUENCER, a step's locks) |
+| B + SELECT | A new rhythm for the cell picked (SELECT alone: a new beat on every channel) |
+| B + START | **Open its pop-up**: the deeper settings of what's picked (a lane's SEQUENCER, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
+| R2 + Y | **Clear it**: a slot, a chain entry, a riff note, a step's locks, the groove |
+| R2 + SELECT / START | Undo / redo |
+
+So a page is simple to start with: pick with the d-pad, change with X / Y, play with A, mute with B. Holding B
+gets you deeper: everything else is B and one more button.
+
 These work on every page:
 
 | Button | Action |
@@ -215,7 +238,8 @@ These work on every page:
 | SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer |
 | R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page and in the pop-ups (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
 | L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
-| B + SELECT | Paste the channel copied (B + A on the PATTERN page) on the PATTERN page's channel, or into the SONG page's slot picked |
+| B + L1 / B + R1 | Copy the channel you're on / paste it on the channel you're on, or into the SONG page's slot picked |
+| B + SELECT | On PATTERN: a new random Euclidean rhythm for the cell picked |
 | L2 + R1 | **PADS**: the d-pad and the face buttons as eight pads playing a channel live (a break's slices from its SLICE on, the bass a minor scale from its root); L1 / R1 the channel, SELECT **REC**, R2 tapped **REPEAT** (1/8, 1/16, 1/32 or off: a pad held while it plays repeats on the beat), START plays, MENU (or L2 + R1) closes. With REC on, while it plays, what the pads play and the notes coming in over MIDI (channels 1-5) go into the channel's steps where they were heard, each with its slice or note locked (a Euclidean channel switches to steps); a pad held repeating records each repeat (1/32 as ×2 rolls). The footer shows REC while it is on |
 | L2 (hold) | Brick Pro: low-pass sweep, closing over the time set on MIX > MASTER > L2. Brick: see below |
 | R2 + R3 (Brick Pro) | Every break channel's slice LENGTH to 20%; again, back to how they were |
@@ -267,7 +291,7 @@ kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in
 
 One press for a fill into the next bar: R3 (the right stick's click) on the Brick Pro, L2 tapped on
 its own on the Brick. It starts on the next 16th, wherever in the bar you press it, and ends at
-the bar line by itself. Its pop-up (A on the SONG page's FILL) sets how long it is (HALF, BAR or 2BARS)
+the bar line by itself. On the SONG page's FILL, A plays it too. Its pop-up (B + START there) sets how long it is (HALF, BAR or 2BARS)
 and its STYLE (DRUMMER, as below; CHOPS, the other breaks cut up; DROP, the breaks out to the one; ROLL-UP, a
 snare roll; TAPE, a tape stop into the one), and
 each style's own settings; the steps under the header light in each style's colour.
@@ -299,7 +323,7 @@ It's different each time, changes nothing in the pattern and plays only while th
 The remix and the fill never play together: arming one calls the other off. On the Brick, which has
 no L3, MIDI CC 81 plays it (see [docs/MIDI.md](docs/MIDI.md)).
 
-That is its FUNK style. Its pop-up (A on the SONG page's REMIX) picks another: **CHOPS**, the breaks
+That is its FUNK style. On the SONG page's REMIX, A plays it too; its pop-up (B + START there) picks another: **CHOPS**, the breaks
 other than the kick and the snare cut up on their own hits (reversed, an octave up or down, stuttered),
 **HALF**, the breaks in half time (the bar's first half spread over it), the bass as set; **DUB**, the snare
 thrown into the reverb with echoes a dotted 8th apart; **SWAP**, the kick and snare channels trading
@@ -309,7 +333,7 @@ page's CHAIN).
 ### Mute scenes
 
 Two saved sets of the mixer's mutes and solos, M1 and M2, to drop channels in and out in one press
-while the beat plays. Set the mutes and solos on MIX (A mutes, B solos), then R2 + L1 saves them as
+while the beat plays. Set the mutes and solos on MIX (B mutes, A solos), then R2 + L1 saves them as
 M1 and R2 + R1 as M2 (R2 + F1 / F2 does the same on any page). F1 switches M1 on: the mixer takes
 its mutes and solos. F1 again switches it off, and the mutes and solos come back as they were. F2
 does the same for M2; pressing F2 while M1 is on swaps straight to M2, and off then goes back to how
@@ -356,15 +380,16 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
 
 - **PATTERN**: a 5 × 4 grid of cells, one row per channel. The d-pad picks a cell. A turns it
   on or off, X / Y add or remove hits. Hold B and press up / down to change the length (1-32
-  steps), or left / right to rotate. A tap of B rolls a random Euclidean rhythm.
+  steps), or left / right to rotate. B + SELECT rolls a random Euclidean rhythm for the cell. B tapped mutes
+  the channel (its row). B + A keeps the pattern in the slot playing (A if none), as saving it on SONG does.
   - **PROB**: B + X / Y on a HIT, ROLL or ALT cell sets the chance its hits play, 100% down to 5% in
     steps of 5 (shown in yellow in the cell's corner, the bars dimmed): a beat that changes a little
     every bar.
   - **ACC**, the fourth column: the accents, a Euclidean cell of its own (E(4,16) the first time A turns
     it on). Its hits play at full level, the others softer by its **DEPTH** (B + X / Y, 40% to start),
     the bass too. Off, everything plays at full level as before.
-  - **Copy and paste**: B + A copies the channel picked; B + SELECT pastes it on another (on the PATTERN
-    page) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
+  - **Copy and paste**: B + L1 copies the channel you're on; B + R1 pastes it on another (on any page with a
+    channel: PATTERN, CHOP, BASS, MIX) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
     playing). Break to break or bass to bass, everything goes, its settings too; between a break and the
     bass, its cells only. A channel pasted brings its sequencer (Euclidean or steps) and its steps.
   - **Step sequencer**: each channel (lane) is either Euclidean (the default) or a step sequencer. B + START
@@ -382,19 +407,20 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     random slice, stop; on the bass an octave, the fifth, slide or rest) or **COND**, when it plays: 1:2 and 2:2
     (every other time round the lane, the first or the second), 1:3 to 3:3, 1:4 to 4:4, in a **FILL** or not, the
     **FIRST** time round since START or not. Locking a step sets it; clearing it clears its locks. The HIT row
-    shows the layer's values (a mark on a locked step with LENGTH picked). On the HIT row, **R2 + A** copies the
-    step picked's locks, **R2 + X** pastes them on the step picked (setting it) and **R2 + Y** on every HIT step
-    set (holding R2 shows them in the pop-up's last line). On a step lane's cell, A opens the pop-up on
+    shows the layer's values (a mark on a locked step with LENGTH picked). On the HIT row, **B + L1** copies the
+    step picked's locks and **B + R1** pastes them on the step picked (setting it); B + R1 again, right after, pastes
+    them on every HIT step set (holding B shows them in the pop-up's last line). **R2 + Y** clears the step's locks
+    (the step stays set). On a step lane's cell, A opens the pop-up on
     that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
-    / down, B + X / Y and a tap of B work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
+    / down, B + X / Y and B + SELECT work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
     hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.
 - **CHOP**: one break channel at a time (left / right). The waveform shows the bank's slices,
   the ones this channel can pick, and the slice playing; the line under it the set and the
   break. Up / down picks a parameter, X / Y change it, A plays the slice, B mutes the channel.
   - **SAMPLE** (the top stop, up from CHOP): records into this channel while the beat plays.
-    X / Y pick the length: 1, 2, 4 or 8 bars, or FREE. B picks the source: **INPUT** (a USB
+    X / Y pick the length: 1, 2, 4 or 8 bars, or FREE. B + X / Y pick the source: **INPUT** (a USB
     interface's input: another Brick, a drum machine, a record; the row names the interface, and on
-    one with more than two inputs, a Bluebox, a MixPre or an MCHStreamer, B steps through its pairs,
+    one with more than two inputs, a Bluebox, a MixPre or an MCHStreamer, B + X steps through its pairs,
     1-2, 3-4 and on, before going on: the pair is this channel's own, remembered in `routing.txt` as
     its IN on the routing page), **RESAMPLE** (Columbia Street's
     own sound), **RESAMPLE BRKn** (this channel's own sound after its FILTER, BITS, RATE and COMP and
@@ -423,7 +449,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   - **CHOP** (under SAMPLE): how the channel's break is cut. X / Y cut it again, live, while it
     plays: at its **HITS**, or evenly every **16TH**, **8TH** or **BEAT**. A recording keeps its cut;
     a break from a set has its own again at the next start. A pre-chopped break (a folder) keeps its
-    files. **A names it and moves it** (the name pop-up): NAME opens an on-screen keyboard (A-Z, 0-9
+    files. A plays the slice, as on the params. **B + A names it and moves it** (the name pop-up; B + START too): NAME opens an on-screen keyboard (A-Z, 0-9
     and '-'; the d-pad picks a key, A types it, B or Y deletes, X types '-', L1 / R1 move the cursor,
     START is done); FOLDER (left / right) is the set it goes in, any of your own sets or **+ NEW**,
     named on the same keyboard (`breaks/<NAME>`, listed while empty); then SAVE, or B / CANCEL to
@@ -459,7 +485,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   - **BITS**: 24 down to 1. **RATE**: sample-rate reduction down to 1.5 kHz.
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB
     and 8:1, 2 ms attack), with make-up gain. The bar under it shows the gain reduction.
-- **BASS**: WAVE, ROOT, OCTAVE and a RIFF (a short note pattern; each hit plays the next note,
+- **BASS**: A plays the bass, B mutes it, B + X / Y change a setting in big steps. WAVE, ROOT, OCTAVE and a RIFF (a short note pattern; each hit plays the next note,
   restarting every two bars): one of the presets (ROOT, OCTAVE, DUB, MINOR, DROP, RISE, SIREN, DREAD, FIFTHS,
   ROLLER), or **USER**, your own. Up from the first row is
   the riff's notes: left / right picks one, X / Y move it a semitone (below the lowest, two octaves
@@ -470,7 +496,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest).
 - **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN, TRIM and CHOKE) and the master
-  (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). A mutes, B solos; R2 + L1 / R1
+  (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). B mutes, A solos; B + X / Y change
+  in 10s (PAN in 25s); R2 + L1 / R1
   saves the mutes and solos as mute scene M1 / M2.
   - **IN** plays the live input through that break channel: **OFF** (the default), **THRU**, **GATED**,
     **CHOP** or **DUCK**. **TRIM** (-24 to +12 dB) sets the input's level into the channel; the bar under it
@@ -478,19 +505,19 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   - **CHOKE** puts a break channel in choke group **A** or **B** (OFF by default): a hit on it cuts the others
     of its group still sounding (and their rolls), as an open hat cut by a closed one, or two breaks taking
     turns without piling up.
-- **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), X saves the
-  pattern into it, with its kept groove (a G marks the slot), R2+Y clears it. Below them are the
+- **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), B + A saves the
+  pattern into it, with its kept groove (a G marks the slot), R2 + Y clears it. Below them are the
   CHAIN, the FILL row, TEMPO and the Wi-Fi SYNC mode (one row), the GROOVE row and the last row,
   SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
   - **CHAIN** plays the slots as a song: up to 16 entries, each a slot for 1-16 bars, then the next, round
-    again. A on CHAIN turns it on or off. **X on CHAIN records it** (CHAIN REC, the field red): from the next bar
+    again. A on CHAIN turns it on or off. **B + A on CHAIN records it** (CHAIN REC, the field red): from the next bar
     line, or from START when stopped, the slot playing, each slot you load and each mute scene you switch
     (F1 / F2) become its entries, each as many bars as it played (a scene from its nearest bar line; longer than
-    16 bars, the entry repeats); X again, or stopping, ends it at the bar line and turns the chain on, replacing
+    16 bars, the entry repeats); B + A again, or stopping, ends it at the bar line and turns the chain on, replacing
     the one before (one press of undo brings that back). On an entry X / Y pick the slot, B + X / Y the bars, A
-    jumps to it at the next bar line, B + A opens the entry's pop-up: **ENDS IN** how it ends, as it plays, in
+    jumps to it at the next bar line, B + START opens the entry's pop-up: **ENDS IN** how it ends, as it plays, in
     the **FILL** (in its last bar, or two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the
-    entry in yellow or green; **TEMPO** its own tempo (KEEP, the tempo playing, or 40-250 BPM; R2 + X / Y in
+    entry in yellow or green; **TEMPO** its own tempo (KEEP, the tempo playing, or 40-250 BPM; B + X / Y in
     10s; a green mark on the entry), and **CHANGE** how it gets there: a **JUMP** at its first bar line or a
     **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead), and **SCENE**, a mute
     scene (M1 or M2) switched on as it starts, a red mark on the entry; R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
@@ -499,8 +526,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,
     it starts at the next bar line (the CHAIN's, when the chain comes round to its first entry). It shows
     WAIT, then REC and the bar; A again stops it early and keeps what it has.
-  - **FILL** and **REMIX** show how they are set; A on either opens its pop-up: up / down picks a
-    setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
+  - **FILL** and **REMIX** show how they are set; A on either plays it, B + START opens its pop-up: up / down
+    picks a setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
     all of them as before until changed:
     - The fill: **LENGTH**, HALF (the bar's second half), BAR (as before) or 2BARS (a lead-in bar, then
       the fill). **STYLE**: DRUMMER (the kick and snare's fill, as before), CHOPS (the other breaks cut
@@ -516,20 +543,21 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
       or in half time too. DUB: the **ECHOES** after each snare (1-4, 2 to start) and how much goes into
       the **REVERB** (20%-100%, 60%). SWAP: the KICK AND SNARE trade, or EVERY BREAK ROUND plays the next
       one's rhythm. REVERSE: EVERY HIT, THE OFF-BEATS or THE SNARE played backwards.
-  - **MIDI**: A opens the **MIDI pop-up**, the settings you set once for your gear: NOTES OUT (see
+  - **MIDI**: A (or B + START) opens the **MIDI pop-up**, the settings you set once for your gear: NOTES OUT (see
     [USB](#usb-midi-clock-and-audio)) and the clock out (OUTPUT, CLOCK ON, PPQN, PULSE: see
     [clock out](#clock-out-mono--clock)). Up / down picks one, X / Y change it, A or B closes it.
   - **GROOVE** is the groove kept with the pattern (see [the groove](#the-groove)): LOCK (B toward the
     breakbeats, C the clave), GHOSTS (> after the hits, < before, how many), SWING (50% straight to
-    75%) and BREATH (the beat's dynamics and lean). X / Y change one, faster held; A turns it off.
+    75%) and BREATH (the beat's dynamics and lean). X / Y change one, faster held (B + X / Y in 10s); A (or R2 + Y) turns it off.
     Saving the pattern to a slot saves them with it.
+  - **TEMPO**: X / Y change it (B + X / Y in 10s), R2 + X taps it.
   - **SWITCH** is when a slot or a song switches in while playing: on the next BEAT, 1/2 BAR, BAR
     (as before), 2 BARS or 4 BARS. It is saved with the song.
-  - **SONG** keeps sets of patterns as songs, 1 to 16. X / Y picks one, B saves everything you'd
+  - **SONG** keeps sets of patterns as songs, 1 to 16. X / Y picks one, B + A saves everything you'd
     want back (the ten slots and their grooves, the pattern playing, the mixer, the tempo, the mute
     scenes, SWITCH, half or full time and the set of breaks) to it, and A loads it: at once when stopped, at the next
     SWITCH while playing, NEXT showing until it does. A song saved with another set loads that set
-    first (the screen says so) and comes in once it has. Saving over a song takes B twice. The number is orange
+    first (the screen says so) and comes in once it has. Saving over a song takes B + A twice. The number is orange
     for the song last loaded or saved, dim where nothing is saved yet. The output, clock and Wi-Fi
     sync settings stay as they are; the song comes in at the half or full time it was saved with
     (songs saved before this version at full time). Songs are files in

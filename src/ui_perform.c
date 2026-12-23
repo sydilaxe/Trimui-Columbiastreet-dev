@@ -39,7 +39,7 @@ int perform_takes(int b)
 {
     if (held[BTN_R2] || held[BTN_L2])
         return 0;
-    return btn_chan(b) >= 0 || b == BTN_X || b == BTN_Y || b == BTN_B;
+    return btn_chan(b) >= 0 || b == BTN_X || b == BTN_Y;
 }
 
 static void slot_step(int d)
@@ -72,11 +72,6 @@ static void energy_say(void)
 /* the page's buttons, down and up (the rest go where they always do) */
 void perform_button(int b, int isdown, int repeats)
 {
-    if (b == BTN_B) {
-        if (isdown)
-            b_used = 0;
-        return;
-    }
     int v = btn_chan(b);
     if (held[BTN_B]) {
         if (!isdown)

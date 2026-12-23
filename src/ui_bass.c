@@ -92,9 +92,7 @@ static void riff_action(int b, int repeats)
         }
         return;
     }
-    if (held[BTN_B])
-        b_used = 1;
-    int step = held[BTN_B] ? 12 : 1;
+    int step = held[BTN_B] ? 12 : 1; /* B + X / Y: an octave */
     /* REST sits below the lowest note */
     int v = *x == RIFF_REST ? RIFF_LO - 1 : *x;
     v = clampi(v + d * step, RIFF_LO - 1, RIFF_HI);
@@ -149,7 +147,7 @@ void ui_set_bass_row(int p)
 void bass_action(int b, int repeats)
 {
     int half = (NBASS_P + 1) / 2;
-    if (bass_p == RIFF_STOP && b != BTN_UP && b != BTN_DOWN && b != BTN_B) {
+    if (bass_p == RIFF_STOP && b != BTN_UP && b != BTN_DOWN) {
         riff_action(b, repeats);
         return;
     }
@@ -164,10 +162,6 @@ void bass_action(int b, int repeats)
     case BTN_X: adjust_param(V_BASS, bass_p, +1, repeats); break;
     case BTN_Y: adjust_param(V_BASS, bass_p, -1, repeats); break;
     case BTN_A: engine_audition(V_BASS); break;
-    case BTN_B:
-        song.pat.mute[V_BASS] = !song.pat.mute[V_BASS];
-        say("BASS %s", song.pat.mute[V_BASS] ? "MUTED" : "ON");
-        break;
     }
 }
 
@@ -217,5 +211,5 @@ const char *bass_hint(void)
     if (bass_p == RIFF_STOP)
         return riff_k >= riff_len(song.pat.param[V_BASS][S_RIFF]) ? "<>:NOTE  A:ONE MORE NOTE"
                                                                   : "<>:NOTE  X/Y:+/-1  B+X/Y:OCTAVE  R2+Y:REMOVE";
-    return "DPAD:SELECT  X/Y:+/-  A:PLAY  B:MUTE";
+    return held[BTN_B] ? "B+ X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "DPAD:PICK  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
 }
