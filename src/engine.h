@@ -235,7 +235,12 @@ typedef struct {
     /* v0.16: each chain entry's tempo (0 KEEP, the tempo playing; else its bpm, 40..250, the full tempo, halved in half
      * time) and how it gets there (CHANGE_JUMP at the entry's first bar line, CHANGE_GLIDE across its first bar) */
     uint8_t chain_bpm[NCHAIN], chain_ramp[NCHAIN];
+    /* v0.17: each chain entry's mute scene (0 the slot's own mutes, 1 M1, 2 M2: on as it starts) and each break
+     * channel's choke group (0 none, 1-2: a hit cuts the others of its group still sounding) */
+    uint8_t chain_scene[NCHAIN];
+    uint8_t choke[NBRK];
 } Song;
+#define NCHOKE 3
 enum { CHANGE_JUMP, CHANGE_GLIDE, NCHANGE };
 #define IN_TRIM_MIN -24
 #define IN_TRIM_MAX 12
@@ -402,7 +407,13 @@ double brk_shape(int v, int slice, float *atk, float *rel);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
-void engine_pad_repeat(int ch, int note, int rate); /* a pad held repeating: rate 1 1/8, 2 1/16, 3 1/32; 0 stops */
+void engine_pad_repeat(int ch, int note, int rate);
+/* the chain recorded from what is played (CHAIN REC): from the next bar line, each slot loaded and each mute
+ * scene switched (engine_chain_rec_scene: -1 off, 0 M1, 1 M2) is an entry, its bars as long as it played; off
+ * (or stopped) it ends at the bar line and becomes the chain, turned on. Under the lock */
+void engine_chain_rec(int on, int scene);
+void engine_chain_rec_scene(int scene);
+int engine_chain_rec_state(int *entries); /* 0 off, 1 armed (from the next bar line), 2 recording */ /* a pad held repeating: rate 1 1/8, 2 1/16, 3 1/32; 0 stops */
 enum { REP_OFF, REP_8, REP_16, REP_32, NREP };
 /* the hits as MIDI notes (song.notes_out): status, note, velocity (0 a note off), at pos, the engine's
  * position in 16ths as engine_position has it (to be sent when that is heard). One reader; 0 when none */

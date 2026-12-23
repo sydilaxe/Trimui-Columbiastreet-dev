@@ -46,7 +46,7 @@ static uint32_t songs_there;
  * the FILL row's two), each its style and that style's own settings; a chain entry's (B + A on it): how it ends, its
  * tempo and how the tempo changes */
 enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX, POP_CHAIN };
-enum { CP_END, CP_TEMPO, CP_CHANGE, CP_N };
+enum { CP_END, CP_TEMPO, CP_CHANGE, CP_SCENE, CP_N };
 static int chain_pk; /* the entry POP_CHAIN is about */
 enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
 enum { FP_LEN, FP_STYLE, FP_SHAPE, FP_CLIMB, FP_DBASS, RP_STYLE, RP_FLAMS, RP_GHOSTS, RP_ROLL, RP_KEEP, RP_HBASS,
@@ -272,8 +272,26 @@ static void chain_say(int k)
     say("CHAIN %d: %c FOR %d BAR%s", k + 1, 'A' + song.chain_slot[k], song.chain_bars[k], song.chain_bars[k] > 1 ? "S" : "");
 }
 
+/* CHAIN REC (X on CHAIN): from the next bar line, the slots loaded and the mute scenes switched become the chain;
+ * X again (or stopping) ends it at the bar line and turns the chain on */
+static void chain_rec_toggle(void)
+{
+    if (engine_chain_rec_state(NULL)) {
+        int n;
+        engine_chain_rec(0, -1);
+        engine_chain_rec_state(&n);
+        say(n ? "CHAIN RECORDED: %d ENTRIES, ON" : "CHAIN REC OFF", n);
+        return;
+    }
+    engine_chain_rec(1, scene_on);
+    say(live.playing ? "CHAIN REC FROM THE NEXT BAR: LOAD SLOTS, SWITCH SCENES; X ENDS IT"
+                     : "CHAIN REC: START, THEN LOAD SLOTS AND SWITCH SCENES; X ENDS IT");
+}
+
 void chain_toggle(void)
 {
+    if (engine_chain_rec_state(NULL))
+        engine_chain_rec(0, -1); /* (CHAIN REC ends: what it has is the chain) */
     if (song.chain_on) {
         song.chain_on = 0;
         live.chain_pos = -1;
@@ -292,8 +310,10 @@ static void chain_action(int b, int repeats)
     int n = song.chain_n;
     chain_f = clampi(chain_f, 0, chain_fields() - 1);
     if (chain_f == 0) {
-        if ((b == BTN_A || b == BTN_X || b == BTN_Y) && !repeats)
+        if ((b == BTN_A || b == BTN_Y) && !repeats)
             chain_toggle();
+        else if (b == BTN_X && !repeats)
+            chain_rec_toggle();
         return;
     }
     int k = chain_f - 1;
@@ -515,7 +535,8 @@ void songpop_button(int b)
             song.chain_bpm[k] = (uint8_t)(t < 40 ? 0 : clampi(t, 40, 250));
             break;
         }
-        default: song.chain_ramp[k] = (uint8_t)wrap(song.chain_ramp[k] + d, NCHANGE); break;
+        case CP_CHANGE: song.chain_ramp[k] = (uint8_t)wrap(song.chain_ramp[k] + d, NCHANGE); break;
+        default: song.chain_scene[k] = (uint8_t)wrap(song.chain_scene[k] + d, NSCENE + 1); break;
         }
         return;
     }
@@ -576,6 +597,9 @@ void draw_songpop(void)
               song.chain_bpm[k] ? C_TEXT : C_DIM);
         field(x + 12, y + 40 + 2 * ROW_STEP, w - 24, mp_f == CP_CHANGE, C_ACCENT, "CHANGE",
               song.chain_bpm[k] ? chg[song.chain_ramp[k]] : "-", song.chain_bpm[k] ? C_TEXT : C_DIM);
+        static const char *const scn[NSCENE + 1] = {"THE SLOT'S MUTES", "M1", "M2"};
+        field(x + 12, y + 40 + 3 * ROW_STEP, w - 24, mp_f == CP_SCENE, C_ACCENT, "SCENE", scn[song.chain_scene[k]],
+              song.chain_scene[k] ? C_MUTE : C_DIM);
         return;
     }
     if (mp_open != POP_MIDI) {
@@ -738,7 +762,11 @@ void song_set_poll(void)
 static void draw_chain(int y)
 {
     int row = song_cur == SG_CHAIN, n = song.chain_n, on = song.chain_on;
-    field(8, y, 92, row && chain_f == 0, C_ACCENT, "CHAIN", on ? "ON" : "OFF", on ? C_ACCENT : C_DIM);
+    int rn, rs = engine_chain_rec_state(&rn);
+    char rv[16];
+    snprintf(rv, sizeof rv, rs == 2 ? "REC%d" : "REC", clampi(rn + 1, 1, NCHAIN));
+    field(8, y, 92, row && chain_f == 0, rs ? C_MUTE : C_ACCENT, "CHAIN", rs ? rv : on ? "ON" : "OFF",
+          rs ? C_MUTE : on ? C_ACCENT : C_DIM);
     for (int k = 0; k < NCHAIN && k <= n; k++) {
         int x = 104 + k * 33, w = 31, sel = row && chain_f == k + 1;
         if (k == n) { /* + */
@@ -756,6 +784,8 @@ static void draw_chain(int y)
         text_r(x + w - 3, y + ROW_H - 23, b, on ? C_ACCENT : C_DIM, FONT_SMALL);
         if (song.chain_bpm[k]) /* a tempo of its own: a mark low on the left */
             gfx_fill(x + 3, y + ROW_H - 9, 6, 6, C_GROOVE);
+        if (song.chain_scene[k]) /* a mute scene on with it: a red mark low in the middle */
+            gfx_fill(x + 12, y + ROW_H - 9, 6, 6, C_MUTE);
         if (song.chain_end[k]) /* it ends in the fill (yellow) or the remix (green) */
             gfx_fill(x + 2, y + 2, w - 4, 3, song.chain_end[k] == CHAIN_END_FILL ? C_SOLO : C_PLAY);
         if (now) { /* the bars it has left */
@@ -886,7 +916,7 @@ void draw_song(void)
 }
 
 
-void ui_set_song_row(int i) { song_cur = clampi(i, 0, SG_N - 1), mp_open = POP_NONE; }
+void ui_set_song_row(int i) { song_cur = clampi(i, 0, SG_N - 1), mp_open = POP_NONE, chain_f = 0; }
 
 int song_slot_picked(void) { return song_cur < NSLOT && !mp_open ? song_cur : -1; }
 
@@ -924,10 +954,10 @@ const char *song_hint(void)
         return fill_f == 2 ? "<>:SETTING  X/Y:LENGTH  A:BOUNCE / STOP" : "<>:SETTING  A:SETTINGS";
     if (song_cur == SG_CHAIN) {
         if (chain_f == 0)
-            return "<>:ENTRY  A:CHAIN ON / OFF";
+            return engine_chain_rec_state(NULL) ? "X:END CHAIN REC  A:CHAIN ON" : "<>:ENTRY  A:CHAIN ON / OFF  X:REC";
         if (chain_f > song.chain_n)
             return "<>:ENTRY  A:ADD A SLOT";
-        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:END/TEMPO  R2+Y:OUT";
+        return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+A:MORE  R2+Y:OUT";
     }
     static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B:SAVE",
                                         "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};

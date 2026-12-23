@@ -64,6 +64,7 @@ int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open() || ste
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
+static int chain_seen = -1; /* the chain entry ui_tick last saw */
 static uint8_t scene_was_mute[NV], scene_was_solo[NV];
 
 /* the Brick Pro's left stick as last read, and what the side switch gives it;
@@ -507,6 +508,7 @@ void scene_toggle(int k)
         memcpy(song.pat.mute, scene_was_mute, NV);
         memcpy(song.solo, scene_was_solo, NV);
         scene_on = -1;
+        engine_chain_rec_scene(-1);
         say("M%d OFF", k + 1);
         return;
     }
@@ -517,6 +519,7 @@ void scene_toggle(int k)
     memcpy(song.pat.mute, song.scene_mute[k], NV);
     memcpy(song.solo, song.scene_solo[k], NV);
     scene_on = k;
+    engine_chain_rec_scene(k);
     say("M%d ON", k + 1);
 }
 
@@ -735,6 +738,21 @@ void ui_tick(int ms)
     groove_edit(ms);
     steppop_tick();
     padpop_tick();
+    if (live.chain_pos != chain_seen) { /* a chain entry with a scene of its own: the scene shown as on */
+        chain_seen = live.chain_pos;
+        int k = chain_seen, any = 0;
+        for (int i = 0; i < song.chain_n; i++)
+            any |= song.chain_scene[i] != 0;
+        if (any && song.chain_on && k >= 0 && k < song.chain_n) {
+            int sc = song.chain_scene[k] - 1;
+            if (sc >= 0) { /* off brings back the slot's mutes */
+                memcpy(scene_was_mute, song_slot(&song, song.chain_slot[k])->mute, NV);
+                memset(scene_was_solo, 0, NV);
+            }
+            scene_on = sc;
+            changed = 1;
+        }
+    }
     if (live.songs_loaded != songs_seen) {
         /* a song switched in: its mutes and solos replace any scene's, and
          * it comes in at the half or full time it was saved with; the edits of the one before can't be undone in it */

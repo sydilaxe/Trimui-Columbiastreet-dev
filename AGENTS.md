@@ -138,7 +138,15 @@ or note locked; R2 tapped sets REPEAT, a held pad repeating on the grid from the
 entry's tempo (`Song.chain_bpm`, `chain_ramp`: a jump or a glide over its first bar, `chain_tempo` / `glide_step`) is set
 in its pop-up on the SONG page (B + A, `POP_CHAIN`). The pop-ups draw with `pop_frame` and `ui_field` (`src/ui.c`), and
 R2 + SELECT / START undo and redo in them as on the pages. With no step lanes, locks or chain tempos the sound is as before;
-`make test` checks them (`step locks`, `step conditions`). `song_upgrade(..., 3)` widens a CST3
+`make test` checks them (`step locks`, `step conditions`).
+
+v0.17 appended to `Song` each chain entry's mute scene (`chain_scene`, put on by `chain_bar`; `ui_tick` shows it as on)
+and each break channel's choke group (`choke`, the MIX page's CHOKE: `brk_play_ex` lets go of the others in its group);
+both 0, none, as before. CHAIN REC (X on the SONG page's CHAIN, `engine_chain_rec`) records the slots loaded
+(`cr_slot_loaded`, from `fire_step`'s switch) and the scenes switched (`engine_chain_rec_scene`, from `scene_toggle`) into
+entries kept aside (`cr_*`) and written as the chain when it ends (`cr_finish`), so the press that ends it is one edit to
+undo. The SEQUENCER pop-up copies a HIT step's locks (R2 + A) and pastes them (R2 + X, R2 + Y on every step set).
+`make test` checks them (`chain rec`). `song_upgrade(..., 3)` widens a CST3
 song's patterns (`PATTERN_V13_SIZE`), every lane Euclidean; `write_old(..., 3)` writes one in the tests (`step sequencer`).
 
 When you change a control or a screen, update the README's Controls section (and the Brick Pro
