@@ -565,7 +565,18 @@ void slot_load(int i); /* now when stopped, at the next switch_div when playing 
  * output, sync or clock settings, which belong to the device). song_file_load
  * switches it in as slot_load does; 0 if the file is missing or not a song */
 int song_file_save(const char *path, float bpm);
-int song_file_load(const char *path);
+int song_file_load(const char *path); /* song_file_read, then song_file_take */
+/* the same in two halves, so the SD card is never waited on with the sound locked:
+ *   song_save_prepare (locked) the song as it will be saved (bpm its tempo), its banks' names and its set;
+ *   song_save_write (not locked) that into path; 0 (song_error says why) if it couldn't be
+ *   song_file_read (not locked) a song file read, its banks not yet found; 0 if it won't read
+ *   song_file_read_set its set of breaks ("" from before sets, or nothing read)
+ *   song_file_take (locked) its banks found in the ones loaded, and switched in as slot_load does */
+void song_save_prepare(float bpm);
+int song_save_write(const char *path);
+int song_file_read(const char *path);
+const char *song_file_read_set(void);
+void song_file_take(void);
 /* why the last save or load failed, in capitals for the screen ("THE SD CARD IS FULL");
  * the details go to the log */
 const char *song_error(void);

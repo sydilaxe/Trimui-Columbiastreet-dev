@@ -981,7 +981,8 @@ MIT. See [LICENSE](LICENSE). The SDL2 headers in `third_party/` are under the zl
 `third_party/SDL2-2.30.9-headers/LICENSE.txt`. The font is Noto Sans Mono
 (SIL OFL 1.1). Mbed TLS is under Apache-2.0 (or GPL-2.0-or-later); the app folder carries its
 licence as `LICENSE-mbedtls.txt`. `dist/ColumbiaStreet/cacert.pem` is curl's extract of
-Mozilla's CA certificates (MPL 2.0). The samples are not part of this repo and are not covered by its licence.
+Mozilla's CA certificates (MPL 2.0), compiled into the app (the updater checks GitHub with them, and won't
+connect without them). The samples are not part of this repo and are not covered by its licence.
 
 **The app you download is under the GPL.** Columbia Street's own code is MIT, but the program is built with
 [brickio](https://github.com/sydilaxe/Brickio-dev) (`lib/brickio/`), which is under the GNU General Public License,

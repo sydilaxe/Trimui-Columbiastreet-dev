@@ -5,7 +5,9 @@
  * MIDI clock in and out and the Brick Pro's sticks.
  *
  * usage: cs_test OUTDIR [APP_DIR]   (APP_DIR holds breaks/ and bass/) */
+#define _GNU_SOURCE /* (RTLD_NEXT: the fopen below watches the song files) */
 #include <dirent.h>
+#include <dlfcn.h>
 #include <math.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -1112,6 +1114,23 @@ static void test_input_more(void)
     printf("input duck: under a slice %.4f (want 0), after it %.4f (want 0.2100) %d; TRIM +6 dB %.4f, meter %.4f %d; "
            "kept in a slot %d; CC 117 / 118 %d (want 1: %d)\n",
            dip, back, duck_ok, trimmed, meter, trim_ok, slot_ok, cc_ok, duck_ok && trim_ok && slot_ok && cc_ok);
+}
+
+/* the song files' reads and writes, watched: how many were opened with the sound locked (ui_lock held), which they
+ * never should be (the SD card can be slow: the audio would wait) */
+static int tl_held, tl_watch, tl_io_locked, tl_io;
+static void tl_lock(void) { tl_held++; }
+static void tl_unlock(void) { tl_held--; }
+FILE *fopen(const char *path, const char *mode)
+{
+    static FILE *(*real)(const char *, const char *);
+    if (!real)
+        real = (FILE * (*)(const char *, const char *)) dlsym(RTLD_NEXT, "fopen");
+    if (tl_watch && strstr(path, ".sav")) {
+        tl_io++;
+        tl_io_locked += tl_held > 0;
+    }
+    return real(path, mode);
 }
 
 /* the LED tests' stand-in for the led_anim driver: its files as a user's settings would have them (frame: the Brick
@@ -2505,6 +2524,8 @@ int main(int argc, char **argv)
         ui_set_song_dir(sd);
         song_default();
         engine_init(RATE);
+        void (*was_lock)(void) = ui_lock, (*was_unlock)(void) = ui_unlock;
+        ui_lock = tl_lock, ui_unlock = tl_unlock, tl_watch = 1;
         ui_set_page(PAGE_SONG);
         ui_button(BTN_UP, 1), ui_button(BTN_UP, 0);       /* from A up to the last row */
         ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* SONG */
@@ -2576,10 +2597,13 @@ int main(int argc, char **argv)
         half &= song.bpm == 70.f && song.half_time && ui_full_bpm() == 140.f;
         ui_set_half_time(0);
         ui_set_page(PAGE_PATTERN);
+        tl_watch = 0, ui_lock = was_lock, ui_unlock = was_unlock;
         printf("song files: saved %d, loaded %d, device settings kept %d, saving over asks first %d then saves %d, "
                "playing switches in at the 1/2 bar %d (step %d), half time as saved %d (want 1: %d)\n",
                saved, loaded, device, asks, over, switched, in_at, half,
                saved && loaded && device && asks && over && switched && half);
+        printf("song files unlocked: %d opened, %d of them with the sound locked (want 1: %d)\n", tl_io, tl_io_locked,
+               tl_io > 5 && !tl_io_locked);
     }
     /* ---- the one-touch fill: it starts on the next 16th wherever in the bar
      * (here near its start), a drummer's fill: the kick and snare channels play

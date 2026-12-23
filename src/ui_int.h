@@ -130,6 +130,7 @@ void mix_action(int b, int repeats);
 void draw_mix(void);
 const char *mix_hint(void);
 
+void song_io_run(void); /* the song files the SONG page asked for, read and written (call it unlocked) */
 int song_clears(void); /* R2 + Y clears what is picked on SONG */
 void song_action(int b, int repeats);
 void draw_song(void);

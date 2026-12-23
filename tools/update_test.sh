@@ -8,6 +8,10 @@
 set -eu
 
 T=build/update-test
+
+# the certificates the updater checks GitHub with are compiled in, and load
+n=$(build/cs_update --certs | sed -n 's/^certificates compiled in: //p')
+test "${n:-0}" -gt 100 || { echo "update test: the compiled-in certificates didn't load ($n)"; exit 1; }
 PORT=${PORT:-8767}
 rm -rf $T
 mkdir -p "$T/rel/Columbia Street/breaks/CHOP" "$T/rel/Columbia Street/breaks/DIRT/JUNGLE" $T/bad $T/app/breaks
@@ -15,7 +19,7 @@ mkdir -p "$T/rel/Columbia Street/breaks/CHOP" "$T/rel/Columbia Street/breaks/DIR
 # the release: launch.sh, mux_launch.sh and friends, a binary, a loop, a pre-chopped
 # bank, and a columbia.sav that must never reach the user's folder
 R="$T/rel/Columbia Street"
-cp dist/ColumbiaStreet/launch.sh dist/ColumbiaStreet/cacert.pem dist/mustardos/mux_launch.sh "$R/"
+cp dist/ColumbiaStreet/launch.sh dist/mustardos/mux_launch.sh "$R/"
 cp build/cs_update "$R/columbia"
 echo 9.9.9 > "$R/VERSION"
 head -c 300000 /dev/urandom > "$R/breaks/LOOP_150bpm.wav"
@@ -28,7 +32,6 @@ Z=ColumbiaStreet-mustardos-brick.muxapp
 # the device's folder: an older version, the user's song and break, and one sample
 # that's already the same as the release's (dated 2001, so we can tell it's left alone)
 A=$T/app
-cp dist/ColumbiaStreet/cacert.pem $A/
 echo old > $A/mux_launch.sh
 echo old > $A/columbia
 echo old > $A/launch.sh
@@ -50,22 +53,27 @@ python3 tools/fake_github.py $T/rel --port $PORT --tag v9.9.9 --asset $Z &
 good=$!
 python3 tools/fake_github.py $T/bad --port $((PORT + 1)) --tag v9.9.9 --asset $Z &
 bad=$!
-trap 'kill $good $bad 2>/dev/null || true' EXIT
+# the same release over HTTPS, with a certificate of its own making: not one the app may trust
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout $T/self.key -out $T/self.crt 2>/dev/null
+python3 tools/fake_github.py $T/rel --port $((PORT + 2)) --tag v9.9.9 --asset $Z --tls $T/self.crt $T/self.key &
+self=$!
+trap 'kill $good $bad $self 2>/dev/null || true' EXIT
 for i in $(seq 1 50); do
-    curl -s -o /dev/null http://127.0.0.1:$PORT/latest.json && curl -s -o /dev/null http://127.0.0.1:$((PORT + 1))/latest.json && break
+    curl -s -o /dev/null http://127.0.0.1:$PORT/latest.json && curl -s -o /dev/null http://127.0.0.1:$((PORT + 1))/latest.json && curl -sk -o /dev/null https://127.0.0.1:$((PORT + 2))/latest.json && break
     sleep 0.1
 done
 
 fail() { echo "update test: $*" >&2; exit 1; }
 
 cp -r $A $T/before
-# without its CA certificates the app can't tell whose server it is: HTTPS must not open at all
-mkdir -p $T/nocert
-if out=$(CS_UPDATE_API=https://127.0.0.1:$PORT/latest.json build/cs_update $T/nocert 2>&1); then
-    fail "HTTPS opened without CA certificates"
+# a server whose certificate no CA the app carries has signed: the app can't tell whose it is, and won't take it
+mkdir -p $T/selfsigned
+if out=$(CS_UPDATE_API=https://127.0.0.1:$((PORT + 2))/latest.json build/cs_update $T/selfsigned 2>&1); then
+    fail "an update was taken from a server it couldn't check"
 fi
-echo "$out" | grep -q "no CA certificates" || fail "HTTPS without CA certificates: $out"
-echo "update test: no CA certificates, no HTTPS"
+echo "$out" | grep -q "certificate not trusted" || fail "a server it couldn't check: $out"
+test -z "$(ls $T/selfsigned)" || fail "something was installed from a server it couldn't check"
+echo "update test: a server it can't check is refused"
 
 if CS_UPDATE_API=http://127.0.0.1:$((PORT + 1))/latest.json build/cs_update $A; then
     fail "a damaged zip was installed"

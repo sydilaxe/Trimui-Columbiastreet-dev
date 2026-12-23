@@ -50,7 +50,6 @@
 #define BREAK_DIR "breaks"
 #define BASS_DIR "bass"
 #define SET_CHOICE "breakset.txt" /* the set of breaks picked last */
-#define CA_BUNDLE "cacert.pem"
 #define REC_DIR "rec"           /* the sampler's recordings */
 #define AUDIO_TXT "audio.txt"   /* brickio's choices: the device, the buffer, for each interface */
 #define ROUTING_TXT "routing.txt" /* brickio's routing page: the outputs and the samplers' inputs (route.h) */
@@ -818,12 +817,10 @@ static void switch_poll(void)
 static void save_song(void)
 {
     static int warned;
-    ui_lock();
-    float bpm = song.bpm;
-    song.bpm = ui_full_bpm();
-    int ok = song_save(SAVE_PATH);
-    song.bpm = bpm;
+    ui_lock(); /* the song as it is now, copied with the sound locked; the SD card written after, not holding it */
+    song_save_prepare(ui_full_bpm());
     ui_unlock();
+    int ok = song_save_write(SAVE_PATH);
     if (ok)
         warned = 0;
     else if (!warned) {
@@ -1313,7 +1310,7 @@ int main(int argc, char **argv)
     }
     int update_auto = env_int("CS_UPDATE", 1) != 0, update_tries = 0;
     if (update_auto) {
-        net_init(CA_BUNDLE);
+        net_init();
         ui_set_update(update_status(), install_update);
         fprintf(stderr, "updates from %s\n", update_asset());
     }

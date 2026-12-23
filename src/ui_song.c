@@ -146,14 +146,19 @@ static const char *const midi_mode_names[NMIDIMODE] = {"AUTO", "SEND", "FOLLOW",
  * that set is here (the song comes in once the set has, from set_poll, as its
  * breaks are found by name in it); a set that isn't here leaves the one in */
 
-static void song_in(int n, const char *note)
+/* The song files are read and written with the sound unlocked (song_io_run, after ui_button or the set's poll lets
+ * go of it): under the lock only what's wanted is noted, and the song taken in or copied out. */
+static int io_open = -1, io_in = -1, io_save = -1; /* the song to open, to take in (its set in), to save into */
+static char io_note[48];
+
+/* song n read (or not: rd 0), taken in (locked) */
+static void song_in_read(int n, int rd, const char *note)
 {
-    char p[512];
-    song_path(n, p, sizeof p);
-    if (!song_file_load(p)) { /* there, but it won't read: say why (the log has more) */
+    if (!rd) { /* there, but it won't read: say why (the log has more) */
         say("SONG %d WON'T LOAD: %s", n + 1, song_error());
         return;
     }
+    song_file_take();
     song_cur_no = n;
     if (live.playing)
         say("SONG %d AT THE NEXT %s%s", n + 1, switch_name(song.switch_div), note);
@@ -161,23 +166,32 @@ static void song_in(int n, const char *note)
         say("LOADED SONG %d%s", n + 1, note);
 }
 
-static void song_open(int n)
+static void song_in(int n, const char *note)
 {
-    char p[512], want[SET_NAME];
-    song_path(n, p, sizeof p);
-    if (!song_file_set(p, want, sizeof want)) {
+    io_in = n;
+    snprintf(io_note, sizeof io_note, "%s", note);
+}
+
+static void song_open(int n) { io_open = n; }
+
+/* song n read (rd), opened (locked): in now, or once its set has loaded */
+static void song_open_read(int n, int rd)
+{
+    char want[SET_NAME];
+    if (!rd) {
         say("SONG %d WON'T LOAD: %s", n + 1, song_error());
         return;
     }
+    snprintf(want, sizeof want, "%s", song_file_read_set());
     int si = want[0] ? breaks_find_set(want) : -1;
     if (!want[0] || si == breaks_set_current()) {
-        song_in(n, "");
+        song_in_read(n, 1, "");
         return;
     }
     if (si < 0) {
         char note[48];
         snprintf(note, sizeof note, " (NO SET %.12s)", want);
-        song_in(n, note);
+        song_in_read(n, 1, note);
         return;
     }
     if (breaks_switch_state() != SWITCH_IDLE) {
@@ -198,27 +212,55 @@ int ui_song_open(int n)
     ui_lock();
     song_open(n);
     ui_unlock();
+    song_io_run();
     return 1;
+}
+
+void song_io_run(void)
+{
+    char p[512];
+    if (io_save >= 0) {
+        int n = io_save;
+        io_save = -1;
+        song_path(n, p, sizeof p);
+        if (song_folder_ready(song_dir) && song_save_write(p)) {
+            songs_there |= 1u << n;
+            song_cur_no = n;
+            say("SAVED SONG %d", n + 1);
+        }
+        else
+            say("SONG %d NOT SAVED: %s", n + 1, song_error());
+    }
+    for (int open = 1; open >= 0; open--) { /* a song to open (its set first, maybe), then one to take in */
+        int *want = open ? &io_open : &io_in, n = *want;
+        if (n < 0)
+            continue;
+        *want = -1;
+        song_path(n, p, sizeof p);
+        int rd = song_file_read(p);
+        ui_lock();
+        undo_begin(); /* (a song in while stopped is an edit to undo, as on the pages) */
+        if (open)
+            song_open_read(n, rd);
+        else
+            song_in_read(n, rd, io_note);
+        undo_end(0);
+        ui_unlock();
+        changed = 1;
+    }
 }
 
 /* B + A on SONG: everything kept in the song picked (twice to save over one) */
 static void song_save_here(void)
 {
-    char p[512];
-    song_path(song_no, p, sizeof p);
     if (songs_there >> song_no & 1 && song_confirm != song_no) {
         song_confirm = song_no;
         say("B+A AGAIN TO SAVE OVER SONG %d", song_no + 1);
         return;
     }
     song_confirm = -1;
-    if (song_folder_ready(song_dir) && song_file_save(p, ui_full_bpm())) {
-        songs_there |= 1u << song_no;
-        song_cur_no = song_no;
-        say("SAVED SONG %d", song_no + 1);
-    }
-    else
-        say("SONG %d NOT SAVED: %s", song_no + 1, song_error());
+    song_save_prepare(ui_full_bpm()); /* (written by song_io_run, the sound unlocked) */
+    io_save = song_no;
 }
 
 static void play_action(int b, int repeats)
@@ -779,6 +821,7 @@ void song_set_poll(void)
     ui_unlock();
     breaks_switch_cleanup();
     changed = 1;
+    song_io_run(); /* (the song that waited for the set) */
 }
 
 
