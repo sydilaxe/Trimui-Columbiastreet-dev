@@ -2,6 +2,7 @@
  *
  *   ui.c          the state every page shares, the buttons, the tick, the header and footer, the
  *                 groove, the fill, half time, the mute scenes, the update prompt, the pages' drawing
+ *   ui_perform.c  PERFORM: the page to play on, and its JOURNEY pop-up
  *   ui_pattern.c  PATTERN
  *   ui_chop.c     CHOP: the SAMPLE, CHOP and SET stops, the name pop-up, the params
  *   ui_bass.c     BASS, and its riff editor
@@ -46,7 +47,7 @@ extern int scene_on; /* the mute scene on (0, 1) or -1 */
 extern int b_used;   /* B was a modifier this press: letting go of it rolls no rhythm on PATTERN */
 
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a message on screen for a moment */
-int ui_modal(void); /* the update prompt, the name pop-up or the MIDI pop-up is up: the buttons are theirs */
+int ui_modal(void); /* (ui.h) the update prompt, the name pop-up or the MIDI pop-up is up: the buttons are theirs */
 static inline int wrap(int x, int n) { return (x % n + n) % n; }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
 static inline int is_dpad(int b) { return b <= BTN_RIGHT; }
@@ -77,6 +78,18 @@ void ui_field(int x, int y, int w, int h, int sel, uint32_t ring, const char *na
 void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh);
 
 /* the pages */
+/* ui_perform.c */
+extern int perf_v;            /* the channel last touched on PERFORM (or the page edited): L1 + R1 takes it along */
+int perform_takes(int b);     /* the button is the PERFORM page's (down and up) */
+void perform_button(int b, int isdown, int repeats);
+int perfpop_is_open(void);
+void perfpop_open(void);
+void perfpop_button(int b);
+void draw_perform(void);
+const char *perform_hint(void);
+int mix_channel(void);
+void mix_set_channel(int v);
+
 void pattern_action(int b, int repeats);
 void pattern_b_released(void);
 void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */

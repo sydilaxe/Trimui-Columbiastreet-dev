@@ -18,7 +18,7 @@
 #include "update.h"
 
 const uint32_t vcol[NV] = {0xff5a46, 0xffb428, 0x5adc8c, 0x46b4ff, 0xb478ff};
-static const char *const page_names[PAGE_COUNT] = {"PATTERN", "CHOP", "BASS", "MIX", "SONG"};
+static const char *const page_names[PAGE_COUNT] = {"PERFORM", "PATTERN", "CHOP", "BASS", "MIX", "SONG"};
 
 int page;
 static void nop(void) {}
@@ -60,7 +60,10 @@ static const UpdateStatus *upd;
 static void (*upd_install)(void);
 static int upd_open, upd_asked; /* the update prompt is up; it has been shown this session */
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
-int ui_modal(void) { return upd_open || np_is_open() || songpop_is_open() || steppop_is_open() || padpop_is_open(); }
+int ui_modal(void)
+{
+    return upd_open || np_is_open() || songpop_is_open() || steppop_is_open() || padpop_is_open() || perfpop_is_open();
+}
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
 int scene_on = -1;
@@ -274,7 +277,8 @@ void ui_set_update(const UpdateStatus *status, void (*install)(void))
 void ui_notice(const char *msg) { say("%s", msg); }
 int ui_quit_requested(void) { return quit; }
 int ui_page(void) { return page; }
-void ui_set_page(int p) { page = p; }
+static int edit_page_set(int p);
+void ui_set_page(int p) { page = edit_page_set(p); }
 
 
 int ui_take_changed(void)
@@ -525,6 +529,64 @@ void scene_toggle(int k)
 
 int ui_scene_on(void) { return scene_on; }
 
+/* L1 / R1 a page either way; both together flip between PERFORM and the page edited last, the channel with it */
+static int edit_page = PAGE_PATTERN, turn_from = -1, turn_edit = PAGE_PATTERN;
+static int edit_page_set(int p)
+{
+    if (p != PAGE_PERFORM)
+        edit_page = p;
+    return p;
+}
+static int chan_of(int p)
+{
+    switch (p) {
+    case PAGE_PATTERN: return pattern_channel();
+    case PAGE_CHOP: return chop_channel();
+    case PAGE_BASS: return V_BASS;
+    case PAGE_MIX: return mix_channel() < NV ? mix_channel() : perf_v;
+    }
+    return perf_v;
+}
+static void chan_to(int p, int v)
+{
+    switch (p) {
+    case PAGE_PATTERN: pattern_set_channel(v); break;
+    case PAGE_CHOP:
+        if (v < NBRK)
+            ui_set_chop_channel(v);
+        break;
+    case PAGE_MIX: mix_set_channel(v); break;
+    }
+}
+static void page_turn(int b)
+{
+    int other = b == BTN_L1 ? BTN_R1 : BTN_L1;
+    if (held[other] && turn_from >= 0) { /* both: the flip, from the page before the first of them */
+        int to = turn_from == PAGE_PERFORM ? turn_edit : PAGE_PERFORM;
+        if (turn_from != PAGE_PERFORM)
+            perf_v = chan_of(turn_from), edit_page = turn_from; /* (the first shoulder's page turn undone) */
+        page = to;
+        if (to != PAGE_PERFORM) {
+            chan_to(to, perf_v);
+            edit_page = to;
+            say("EDITING %s: %s  (L1+R1: BACK TO PERFORM)", page_names[to], voice_names[perf_v]);
+        }
+        else
+            say("PERFORM  (L1+R1: BACK TO %s)", page_names[turn_from]);
+        turn_from = -1;
+        return;
+    }
+    turn_from = page, turn_edit = edit_page;
+    if (page != PAGE_PERFORM)
+        perf_v = chan_of(page);
+    page = wrap(page + (b == BTN_R1 ? 1 : -1), PAGE_COUNT);
+    if (page != PAGE_PERFORM) {
+        if (turn_from == PAGE_PERFORM)
+            chan_to(page, perf_v);
+        edit_page = page;
+    }
+}
+
 static void action(int b, int repeats)
 {
     /* the mute scenes, before L1 / R1 change the page */
@@ -558,8 +620,10 @@ static void action(int b, int repeats)
         return;
     }
     switch (b) {
-    case BTN_L1: page = wrap(page - 1, PAGE_COUNT); return;
-    case BTN_R1: page = wrap(page + 1, PAGE_COUNT); return;
+    case BTN_L1:
+    case BTN_R1:
+        page_turn(b);
+        return;
     case BTN_START:
         if (held[BTN_R2])
             undo_step(1);
@@ -567,6 +631,10 @@ static void action(int b, int repeats)
             b_used = 1;
             pattern_seq_toggle();
             changed = 1;
+        }
+        else if (held[BTN_B] && page == PAGE_PERFORM) { /* B + START: the JOURNEY pop-up */
+            b_used = 1;
+            perfpop_open();
         }
         else
             engine_set_playing(!live.playing);
@@ -588,6 +656,7 @@ static void action(int b, int repeats)
     }
     changed = 1;
     switch (page) {
+    case PAGE_PERFORM: perform_button(b, 1, repeats); break;
     case PAGE_PATTERN: pattern_action(b, repeats); break;
     case PAGE_CHOP: chop_action(b, repeats); break;
     case PAGE_BASS: bass_action(b, repeats); break;
@@ -674,7 +743,7 @@ void ui_button(int b, int down)
             b_used = 1;
     }
     else if (down && held[BTN_R2] && (b == BTN_SELECT || b == BTN_START) &&
-             (padpop_is_open() || steppop_is_open() || songpop_is_open()))
+             (padpop_is_open() || steppop_is_open() || songpop_is_open() || perfpop_is_open()))
         undo_step(b == BTN_START); /* undo and redo work in the pop-ups as on the pages */
     else if (padpop_is_open()) { /* the pads take every button, up and down */
         padpop_button(b, down);
@@ -684,6 +753,12 @@ void ui_button(int b, int down)
     else if (steppop_is_open()) {
         if (down)
             steppop_button(b);
+        if (b == BTN_B)
+            b_used = 1;
+    }
+    else if (perfpop_is_open()) {
+        if (down)
+            perfpop_button(b);
         if (b == BTN_B)
             b_used = 1;
     }
@@ -713,6 +788,8 @@ void ui_button(int b, int down)
             groove_clear(), b_used = 1;
         changed = 1;
     }
+    else if (page == PAGE_PERFORM && perform_takes(b))
+        perform_button(b, down, 0); /* its buttons down and up: a hold mutes only while held */
     else if (b == BTN_B && page == PAGE_PATTERN) {
         if (down)
             b_used = 0;
@@ -822,9 +899,12 @@ static void play_icon(int x, int y, int h, uint32_t c)
     }
 }
 
+static int badge_min; /* where the page tabs end: a badge that would cover them is left out */
 static void badge(int *bx, const char *s, uint32_t bg, uint32_t fg)
 {
     int w = gfx_text_w(s, FONT_SMALL) + 10;
+    if (*bx - w < badge_min)
+        return;
     *bx -= w;
     gfx_fill(*bx, 11, w, 22, bg);
     gfx_text(*bx + 5, 11, s, fg, FONT_SMALL);
@@ -841,14 +921,15 @@ static void draw_header(void)
 
     int x = 118;
     for (int p = 0; p < PAGE_COUNT; p++) {
-        int w = gfx_text_w(page_names[p], FONT_SMALL) + 14;
+        int w = gfx_text_w(page_names[p], FONT_SMALL) + 10;
         if (p == page)
             gfx_fill(x, 10, w, 24, C_ACCENT);
         else
             gfx_rect(x, 10, w, 24, 1, C_LINE);
-        gfx_text(x + 7, 11, page_names[p], p == page ? 0x000000 : C_DIM, FONT_SMALL);
-        x += w + 5;
+        gfx_text(x + 5, 11, page_names[p], p == page ? 0x000000 : C_DIM, FONT_SMALL);
+        x += w + 3;
     }
+    badge_min = x + 1;
 
     char bpm[16];
     snprintf(bpm, sizeof bpm, "%.1f", song.bpm);
@@ -900,21 +981,30 @@ static void draw_header(void)
 
 static void draw_footer(void)
 {
-    static const char *(*const hints[PAGE_COUNT])(void) = {pattern_hint, chop_hint, bass_hint, mix_hint, song_hint};
+    static const char *(*const hints[PAGE_COUNT])(void) = {perform_hint, pattern_hint, chop_hint, bass_hint, mix_hint, song_hint};
     const char *hint = hints[page]();
     gfx_fill(0, FOOTER_Y, SCREEN_W, SCREEN_H - FOOTER_Y, C_PANEL);
     gfx_text(10, FOOTER_Y + 3, hint, C_DIM, FONT_SMALL);
+    /* on the right what is on (REC, the groove kept) or SEL's new beat, as long as it fits beside the hint: else
+     * its short form, else nothing (the hint comes first) */
+    int room = SCREEN_W - 10 - (10 + gfx_text_w(hint, FONT_SMALL) + 18);
+    const char *full, *brief;
+    uint32_t c;
+    char g[40];
     if (ui_rec())
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, "REC  L2+R1:PADS", C_MUTE, FONT_SMALL);
+        full = "REC  L2+R1:PADS", brief = "REC", c = C_MUTE;
     else if (groove_kept()) {
         /* the groove kept with the pattern: B80 >39 (C the clave, < before the hits) */
-        char g[40], k[32];
+        char k[32];
         groove_short(k, sizeof k);
         snprintf(g, sizeof g, "GRV%s", k);
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, g, 0x7ad87a, FONT_SMALL);
+        full = g, brief = "GRV", c = 0x7ad87a;
     }
     else
-        text_r(SCREEN_W - 10, FOOTER_Y + 3, "SEL:NEW BEAT", C_DIM, FONT_SMALL);
+        full = "SEL:NEW BEAT", brief = NULL, c = C_DIM;
+    const char *r = gfx_text_w(full, FONT_SMALL) <= room ? full : brief && gfx_text_w(brief, FONT_SMALL) <= room ? brief : NULL;
+    if (r)
+        text_r(SCREEN_W - 10, FOOTER_Y + 3, r, c, FONT_SMALL);
 }
 
 static void draw_toast(void)
@@ -1027,6 +1117,7 @@ void ui_draw(uint32_t *fb)
     gfx_clear(C_BG);
     draw_header();
     switch (page) {
+    case PAGE_PERFORM: draw_perform(); break;
     case PAGE_PATTERN: draw_pattern(); break;
     case PAGE_CHOP: draw_chop(); break;
     case PAGE_BASS: draw_bass(); break;

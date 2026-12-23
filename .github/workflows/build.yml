@@ -141,6 +141,11 @@ jobs:
           grep -q "^step conditions: .*(want 1: 1)" $r
           # CHAIN REC, choke groups, a step's locks copied and pasted
           grep -q "^chain rec: .*(want 1: 1)" $r
+          # the PERFORM page, ENERGY, the anchor and the journey, the slices' new MODEs
+          grep -q "^perform: .*(want 1: 1)" $r
+          grep -q "^energy: .*(want 1: 1)" $r
+          grep -q "^anchor and journey: .*(want 1: 1)" $r
+          grep -q "^sample modes: .*(want 1: 1)" $r
           grep -q "^bass voices: 24, 0 silent (want 0)" $r
           grep -q "^select: new beat 1, mutes kept 1, mixer kept 1; undo back 1, mutes kept 1" $r
           grep -q "^sync: bpm=140.0 following=1" $r
@@ -208,6 +213,18 @@ jobs:
           grep -q "^stick: .*(darker: 1), .*(open again: 1); fx: stick 1, R2 first 1, back 1, off 1" $r
       - name: Self-update against a local fake GitHub
         run: make update-test
+      - name: The PDF manual
+        run: |
+          # README.md and docs/MIDI.md with the screens just rendered, as the release's version; every build makes
+          # it, so a README that won't print fails here and not at a release
+          pip install markdown-it-py==3.0.0
+          if [ -n "$RELEASE_TAG" ]; then v=${RELEASE_TAG#v}; else v=$(make -s version); fi
+          python3 tools/manual.py --version "$v" --shots build/test --out build/ColumbiaStreet-manual.pdf
+          test "$(head -c 5 build/ColumbiaStreet-manual.pdf)" = "%PDF-"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ColumbiaStreet-manual
+          path: build/ColumbiaStreet-manual.pdf
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -227,6 +244,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ColumbiaStreet-mustardos
+      - uses: actions/download-artifact@v4
+        with:
+          name: ColumbiaStreet-manual
       - name: Check the packages are the tag's version
         run: |
           # the mustardos job built them as the tag's version; a mismatch would make the app offer
@@ -241,7 +261,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files="ColumbiaStreet-mustardos-brick.muxapp ColumbiaStreet-mustardos-brickpro.muxapp"
+          # the manual for this version beside the packages, a file of its own
+          files="ColumbiaStreet-mustardos-brick.muxapp ColumbiaStreet-mustardos-brickpro.muxapp ColumbiaStreet-manual.pdf"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
           else

@@ -27,6 +27,7 @@ int (*ui_audio_input)(void); /* an input to record from (the main program's) */
 int (*ui_input_info)(int v, char *name, int n, int *pair, int *npairs);
 void (*ui_input_next_pair)(int v);
 
+int chop_channel(void) { return chop_v; }
 void ui_set_chop_channel(int v) { chop_v = v < 0 ? 0 : v >= NBRK ? NBRK - 1 : v; }
 void ui_set_chop_row(int p) { chop_p = p < CHOP_TOP ? CHOP_TOP : p >= NP ? NP - 1 : p; }
 
@@ -352,7 +353,8 @@ void draw_chop(void)
     const int *P = song.pat.param[v];
     const Bank *b = &banks[P[B_BANK] < nbanks ? P[B_BANK] : 0];
     int lo = P[B_SLICE], hi = P[B_SLICE];
-    if (P[B_MODE] == MODE_WALK || P[B_MODE] == MODE_RAND)
+    if (P[B_MODE] == MODE_WALK || P[B_MODE] == MODE_RAND || P[B_MODE] == MODE_BACK || P[B_MODE] == MODE_BOUNCE ||
+        P[B_MODE] == MODE_SHUF || P[B_MODE] == MODE_BEAT)
         hi = lo + P[B_RANGE] - 1;
     else if (P[B_MODE] == MODE_GRID) {
         lo = 0;

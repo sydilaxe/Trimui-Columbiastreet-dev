@@ -45,7 +45,7 @@ chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order of its p
 whether a break channel or the bass is chosen. The CC numbers are ones MIDI leaves free, in blocks: 14-31 the
 channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot, 117-118 the
 channel's live input (IN and its TRIM). Then, as they came: 3, 9 and 119 the fill (a press plays it, its length and
-style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press).
+style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press), and the PERFORM page's 92-95: ENERGY, the JOURNEY on or off, the anchor dropped and back to it (presses).
 A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
 set in their pop-ups on the SONG page, not by CC. On a channel on the step sequencer (the PATTERN page's SEQUENCER
 pop-up), the steps set are what plays: its cells' ON (and CC 75, ACC) do nothing, and HITS spreads that many evenly
@@ -60,7 +60,7 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 9 | FILL length | 0-42 HALF, 43-85 BAR, 86-127 2BARS |
 | 14 | Channel param 1 | breaks: BREAK (what is loaded); bass: WAVE (what is loaded) |
 | 15 | Channel param 2 | breaks: SLICE (what is loaded); bass: ROOT 0 to 11 |
-| 16 | Channel param 3 | breaks: MODE 0 to 3; bass: OCTAVE 0 to 3 |
+| 16 | Channel param 3 | breaks: MODE 0 to 8; bass: OCTAVE 0 to 3 |
 | 17 | Channel param 4 | breaks: RANGE 1 to 16; bass: RIFF (what is loaded) |
 | 18 | Channel param 5 | breaks: PITCH -24 to 24; bass: LENGTH 1 to 17 |
 | 19 | Channel param 6 | breaks: FIT 0 to 1; bass: GLIDE 0 to 100 |
@@ -91,6 +91,10 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 88 | DRIVE | 0 to 100 |
 | 89 | VERB (reverb time) | 0 to 100 |
 | 90 | VERB TONE | 0 to 100 |
+| 92 | ENERGY (the PERFORM page's) | 0 -100, 64 0 (as it is), 127 +100 |
+| 93 | JOURNEY (the PERFORM page's) | 0-63 off, 64-127 on |
+| 94 | ANCHOR: dropped here | 64-127 after 0-63: a press |
+| 95 | Back to the ANCHOR (and out again) | 64-127 after 0-63: a press |
 | 102 | Channel HIT cell ON | 0-63 off, 64-127 on |
 | 103 | Channel HIT cell STEPS | 1 to 32 |
 | 104 | Channel HIT cell HITS | 0 to its steps |
