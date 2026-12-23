@@ -144,6 +144,7 @@ build/ColumbiaStreet-mustardos-%.muxapp: build/%/columbia $(APP)/VERSION $(APP)/
 		"build/mux-$*/$(MUX_APP)/routing.txt"
 	rm -rf "build/mux-$*/$(MUX_APP)/rec"
 	cp build/$*/columbia "build/mux-$*/$(MUX_APP)/"
+	cp LICENSE "build/mux-$*/$(MUX_APP)/LICENSE.txt" # the app's own code: MIT (LICENSES.txt has the rest)
 	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/usb_f_uac2_bk.ko $(BIO)/kmod/usb_f_midi_bk.ko $(BIO)/kmod/bk-usb-audio.sh "build/mux-$*/$(MUX_APP)/" # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script
 	echo $* > "build/mux-$*/$(MUX_APP)/DEVICE"
 	chmod +x "build/mux-$*/$(MUX_APP)/launch.sh" "build/mux-$*/$(MUX_APP)/mux_launch.sh" "build/mux-$*/$(MUX_APP)/sysinfo.sh" \
@@ -162,6 +163,7 @@ install: build/$(DEVICE)/columbia $(APP)/VERSION $(APP)/LICENSE-mbedtls.txt samp
 	cp -r $(APP)/. "$(INSTALL_DIR)/"
 	cp -r $(MUX)/. "$(INSTALL_DIR)/"
 	cp build/$(DEVICE)/columbia "$(INSTALL_DIR)/"
+	cp LICENSE "$(INSTALL_DIR)/LICENSE.txt"
 	echo $(DEVICE) > "$(INSTALL_DIR)/DEVICE"
 	sync
 

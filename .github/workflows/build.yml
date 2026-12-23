@@ -59,6 +59,10 @@ jobs:
             test "$(unzip -p $z "Columbia Street/VERSION")" = "$v"
             test "$(unzip -p $z "Columbia Street/DEVICE")" = $d
             unzip -p $z "Columbia Street/columbia" | cmp -s - build/$d/columbia
+            # the licences come along: the app's MIT, brickio's GPL-3.0, the USB drivers' GPL-2.0, Mbed TLS's
+            for f in LICENSES.txt LICENSE.txt LICENSE-GPL-3.0.txt LICENSE-GPL-2.0.txt LICENSE-mbedtls.txt; do
+              unzip -l $z | grep -q "Columbia Street/$f$" || { echo "::error::$z has no $f"; exit 1; }
+            done
             # MustardOS's Archive Manager refuses absolute and .. paths, and anything not a file or folder
             # (a bare "! cmd" can't fail a step under set -e, hence the ifs)
             if unzip -Z1 $z | grep -Eq '^/|(^|/)\.\.(/|$)|\\'; then echo "::error::$z has unsafe paths"; exit 1; fi
