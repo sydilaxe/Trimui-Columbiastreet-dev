@@ -58,6 +58,14 @@ done
 fail() { echo "update test: $*" >&2; exit 1; }
 
 cp -r $A $T/before
+# without its CA certificates the app can't tell whose server it is: HTTPS must not open at all
+mkdir -p $T/nocert
+if out=$(CS_UPDATE_API=https://127.0.0.1:$PORT/latest.json build/cs_update $T/nocert 2>&1); then
+    fail "HTTPS opened without CA certificates"
+fi
+echo "$out" | grep -q "no CA certificates" || fail "HTTPS without CA certificates: $out"
+echo "update test: no CA certificates, no HTTPS"
+
 if CS_UPDATE_API=http://127.0.0.1:$((PORT + 1))/latest.json build/cs_update $A; then
     fail "a damaged zip was installed"
 fi
