@@ -1,0 +1,26 @@
+Columbia Street: licences
+=========================
+
+Columbia Street's own source code is under the MIT licence (LICENSE.txt).
+
+The program in this folder also contains brickio, which is under the GNU
+General Public License, version 3 or (at your option) any later version. So
+the program as a whole is under that licence (LICENSE-GPL-3.0.txt): you may
+use, copy, change and pass it on under its terms, with its source. It comes
+with no warranty.
+
+Source code, Columbia Street and the brickio in it (lib/brickio), at each release's tag:
+  https://github.com/sydilaxe/Trimui-Columbiastreet-dev
+
+The USB drivers (snd-usb-audio-bk.ko, usb_f_uac2_bk.ko, usb_f_midi_bk.ko)
+are Linux kernel modules, separate from the program and under the kernel's
+licence, the GNU General Public License version 2 (LICENSE-GPL-2.0.txt).
+Their source code is in kmod/ at:
+  https://github.com/sydilaxe/Brickio-dev
+
+Also in the program or this folder:
+  Mbed TLS        Apache-2.0 or GPL-2.0-or-later (LICENSE-mbedtls.txt)
+  Noto Sans Mono  the font's letters, SIL OFL 1.1
+  cacert.pem      Mozilla's CA certificates, MPL 2.0
+
+The samples are not covered by these licences.
