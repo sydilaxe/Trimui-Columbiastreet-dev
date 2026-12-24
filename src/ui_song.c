@@ -273,15 +273,15 @@ static void setup_action(int b, int repeats)
             song_open(song_no);
         break;
     case SG_BOUNCE:
-        if (held[BTN_B])
+        if (held[BTN_B] && change)
             break;
-        if (!change)
-            bounce_start(bnc_len ? 2 << bnc_len : 0);
+        if (!change) /* B + A: with stems */
+            bounce_start(bnc_len ? 2 << bnc_len : 0, held[BTN_B]);
         else if (!bounce_busy()) {
             bnc_len = wrap(bnc_len + d, NBNC_LEN);
             char v[24];
             bounce_status(bnc_len, v, sizeof v);
-            say("BOUNCE: %s  (A: GO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
+            say("BOUNCE: %s  (A: GO  B+A: STEMS TOO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
         }
         break;
     case SG_SYNC:
@@ -934,7 +934,7 @@ static void draw_setup(void)
 {
     static const char *const what[SG_N - SG_SONG] = {
         "SLOTS, MIXER, TEMPO AND SET, KEPT ON THE CARD",
-        "THE SOUND WRITTEN TO THE CARD AS A WAV",
+        "THE SOUND AS A WAV   B+A: AND EACH PART",
         "TEMPO AND BEAT OVER WI-FI WITH THE OTHER APPS",
         "CLOCK OVER USB   A: NOTES OUT AND CLOCK OUT",
         "WHAT A MIDI CLOCK'S START AND STOP DO HERE",
@@ -1028,7 +1028,7 @@ const char *song_hint(void)
         return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+START:MORE  R2+Y:OUT";
     }
     static const char *const setup[SG_N - SG_SONG] = {
-        "^v:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE", "^v:SETTING  X/Y:LENGTH  A:BOUNCE / STOP", "^v:SETTING  X/Y:SYNC MODE",
+        "^v:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE", "^v:SETTING  X/Y:LENGTH  A:GO / STOP  B+A:+ STEMS", "^v:SETTING  X/Y:SYNC MODE",
         "^v:SETTING  X/Y:MIDI CLOCK  A:MORE", "^v:SETTING  X/Y:FOLLOW / IGNORE START"};
     return setup[song_cur - SG_SONG];
 }

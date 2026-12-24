@@ -574,9 +574,11 @@ void pattern_generate(Pattern *p, unsigned seed); /* a fresh jungle pattern */
 /* the bounce: the sound as heard (the master, 16-bit stereo) caught into buf from a bar line, exactly bars long (or
  * the chain once round from its first entry, with chain set), max frames at most. engine_bounce_state says how it
  * goes (BNC_*): ARMED waiting for its bar line, REC catching, DONE with *frames caught (the buffer the caller's
- * again); engine_bounce_stop ends it early (DONE once the audio has seen it, or at once with nothing playing it) */
+ * again). stems, if not NULL: a buffer as long for each stem (the breaks, the bass, V_VERB the reverb), as they go
+ * into the mix, before the bus: added up they are the mix before glue, sweep, punch-ins, drive and master.
+ * engine_bounce_stop ends it early (DONE once the audio has seen it, or at once with nothing playing it) */
 enum { BNC_IDLE, BNC_ARMED, BNC_REC, BNC_DONE };
-void engine_bounce(int16_t *buf, int max, int bars, int chain);
+void engine_bounce(int16_t *buf, int16_t *const *stems, int max, int bars, int chain);
 int engine_bounce_state(int *frames, int *bars_left);
 void engine_bounce_stop(void);
 void engine_bounce_reset(void); /* back to IDLE: once DONE, or with the audio stopped */

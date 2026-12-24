@@ -152,6 +152,7 @@ jobs:
           grep -q "^copy and paste: .*(want 1: 1)" $r
           grep -q "^bounce: .*(want 1: 1)" $r
           grep -q "^bounce at quit: .*(want 1: 1)" $r
+          grep -q "^bounce with stems: .*(want 1: 1)" $r
           # the step sequencer, a lane at a time
           grep -q "^step sequencer: .*(want 1: 1)" $r
           # a step's locks, L1 erasing, the PADS and REC, each chain entry's tempo

@@ -1,6 +1,7 @@
 /* BOUNCE: the sound as heard, N bars or the chain once round, caught by the engine from a bar line
  * (engine_bounce) and written to bounce/BOUNCEnnn.wav on a thread of its own. The file has its name, and the
- * screen says BOUNCED, only once all of it is on the card: until then it is BOUNCEnnn.wav.tmp */
+ * screen says BOUNCED, only once all of it is on the card: until then it is BOUNCEnnn.wav.tmp. With stems, each
+ * source that sounded has a file as long in bounce/BOUNCEnnn/, written before the mix */
 #define _GNU_SOURCE /* syncfs */
 #include <errno.h>
 #include <fcntl.h>
@@ -17,10 +18,12 @@
 
 static const char *bnc_dir = "bounce";
 static int16_t *buf;           /* the engine's while it catches */
+static int16_t *stem_buf[NSTEM]; /* the same, a stem each ([0] NULL: without) */
 static int bars_asked, chain_asked;
 static volatile int writing;   /* a file being written */
 static char last_name[64];     /* the last one written, for the screen */
 static volatile int last_ok = -1;
+static volatile int last_stems; /* how many it has */
 static volatile int last_err;  /* why it wasn't written (errno) */
 
 void bounce_set_dir(const char *d) { bnc_dir = d; }
@@ -29,10 +32,13 @@ static void put32(FILE *f, uint32_t v) { fwrite(&v, 4, 1, f); }
 static void put16(FILE *f, uint16_t v) { fwrite(&v, 2, 1, f); }
 
 typedef struct {
-    int16_t *pcm;
+    int16_t *pcm, *stem[NSTEM];
     int frames, rate;
     char path[512];
 } Job;
+
+static const char *const stem_names[NSTEM] = {"BREAK1", "BREAK2", "BREAK3", "BREAK4", "BASS", "REVERB"};
+#define STEMS_S 120 /* the longest with stems: six more of them have to fit in the memory */
 
 /* why a bounce can't be written, for the screen */
 static const char *why(int err)
@@ -59,42 +65,75 @@ static int sync_dir(const char *dir)
 
 /* the whole file at path, on the card when this returns 1. Without the syncs it would sit in memory for half a
  * minute or so, and a Brick switched off in that time leaves an empty file */
-static int write_file(const Job *j)
+static int write_file(const char *path, const char *dir, const int16_t *pcm, int frames, int rate)
 {
-    char tmp[sizeof j->path + 8];
-    snprintf(tmp, sizeof tmp, "%s.tmp", j->path);
+    char tmp[600];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
     if (!f)
         return 0;
-    uint32_t bytes = (uint32_t)j->frames * 4u;
+    uint32_t bytes = (uint32_t)frames * 4u;
     fwrite("RIFF", 1, 4, f), put32(f, 36 + bytes), fwrite("WAVEfmt ", 1, 8, f);
-    put32(f, 16), put16(f, 1), put16(f, 2), put32(f, (uint32_t)j->rate), put32(f, (uint32_t)j->rate * 4u);
+    put32(f, 16), put16(f, 1), put16(f, 2), put32(f, (uint32_t)rate), put32(f, (uint32_t)rate * 4u);
     put16(f, 4), put16(f, 16), fwrite("data", 1, 4, f), put32(f, bytes);
-    fwrite(j->pcm, 4, (size_t)j->frames, f);
+    fwrite(pcm, 4, (size_t)frames, f);
     int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
     int e = errno;
     if (fclose(f) != 0 && ok)
         ok = 0, e = errno;
-    if (ok && rename(tmp, j->path) != 0)
+    if (ok && rename(tmp, path) != 0)
         ok = 0, e = errno;
     if (!ok) {
         unlink(tmp);
         errno = e;
         return 0;
     }
-    return sync_dir(bnc_dir);
+    return sync_dir(dir);
+}
+
+/* BOUNCEnnn/BASS.wav and so on, those that sounded; how many, or -1 */
+static int write_stems(const Job *j)
+{
+    char dir[sizeof j->path], path[sizeof j->path + 16];
+    snprintf(dir, sizeof dir, "%.*s", (int)strlen(j->path) - 4, j->path);
+    int n = 0;
+    for (int v = 0; v < NSTEM; v++) {
+        size_t i = 0, len = (size_t)j->frames * 2;
+        while (i < len && !j->stem[v][i])
+            i++;
+        if (i == len)
+            continue;
+        if (!n && mkdir(dir, 0755) != 0 && errno != EEXIST)
+            return -1;
+        snprintf(path, sizeof path, "%s/%s.wav", dir, stem_names[v]);
+        if (!write_file(path, dir, j->stem[v], j->frames, j->rate))
+            return -1;
+        n++;
+    }
+    return n;
+}
+
+static void free_all(int16_t *pcm, int16_t **stem)
+{
+    free(pcm);
+    for (int v = 0; v < NSTEM; v++) {
+        free(stem[v]);
+        stem[v] = NULL;
+    }
 }
 
 static void *writer(void *arg)
 {
     Job *j = arg;
-    int ok = write_file(j);
+    int stems = j->stem[0] ? write_stems(j) : 0;
+    int ok = stems >= 0 && write_file(j->path, bnc_dir, j->pcm, j->frames, j->rate);
     last_err = ok ? 0 : errno;
     if (ok)
-        fprintf(stderr, "bounce: %s, %.1f s, on the card\n", j->path, (double)j->frames / j->rate);
+        fprintf(stderr, "bounce: %s, %.1f s, %d stems, on the card\n", j->path, (double)j->frames / j->rate, stems);
     else
         fprintf(stderr, "bounce: %s not written: %s\n", j->path, strerror(last_err));
-    free(j->pcm);
+    last_stems = stems;
+    free_all(j->pcm, j->stem);
     free(j);
     last_ok = ok;
     __sync_synchronize();
@@ -110,7 +149,9 @@ static int next_path(char *path, int n, char *name, int nn)
         snprintf(name, (size_t)nn, "BOUNCE%03d.wav", i);
         snprintf(path, (size_t)n, "%s/%s", bnc_dir, name);
         struct stat st;
-        if (stat(path, &st) != 0)
+        char dir[512];
+        snprintf(dir, sizeof dir, "%s/BOUNCE%03d", bnc_dir, i); /* (a folder of stems alone keeps its number) */
+        if (stat(path, &st) != 0 && stat(dir, &st) != 0)
             return 1;
     }
     return 0;
@@ -119,7 +160,7 @@ static int next_path(char *path, int n, char *name, int nn)
 int bounce_busy(void) { return buf != NULL || writing; }
 
 /* bars 0: the chain once round */
-void bounce_start(int bars)
+void bounce_start(int bars, int stems)
 {
     if (buf) { /* again: stop now and keep what was caught */
         engine_bounce_stop();
@@ -158,41 +199,56 @@ void bounce_start(int bars)
         if (chain_entry_bpm(k) > 0.f && chain_entry_bpm(k) < bpm)
             bpm = chain_entry_bpm(k);
     double frames = bars * 16.0 * rate * 15.0 / (bpm * 0.5) + rate;
-    if (frames > rate * 300.0)
-        frames = rate * 300.0;
+    if (stems && bars * 16.0 * 15.0 / bpm > STEMS_S) {
+        say("WITH STEMS: %d MINUTES AT MOST", STEMS_S / 60);
+        return;
+    }
+    double most = rate * (stems ? (double)STEMS_S : 300.0);
+    if (frames > most)
+        frames = most;
     buf = malloc((size_t)frames * 4);
-    if (!buf) {
+    int room = buf != NULL;
+    for (int v = 0; stems && v < NSTEM; v++) /* (memory is taken as it fills up) */
+        room &= (stem_buf[v] = malloc((size_t)frames * 4)) != NULL;
+    if (!room) {
+        free_all(buf, stem_buf);
+        buf = NULL;
         say("NO ROOM FOR THE BOUNCE");
         return;
     }
     bars_asked = bars, chain_asked = chain;
-    engine_bounce(buf, (int)frames, bars, chain);
+    engine_bounce(buf, stems ? stem_buf : NULL, (int)frames, bars, chain);
     if (!live.playing) {
         live.chain_pos = -1;
         engine_set_playing(1);
-        say("BOUNCING %d BARS FROM THE TOP", bars);
+        say(stems ? "BOUNCING %d BARS + STEMS FROM THE TOP" : "BOUNCING %d BARS FROM THE TOP", bars);
     }
+    else if (chain)
+        say("BOUNCE: FROM THE CHAIN'S FIRST ENTRY (%d BARS%s)", bars, stems ? " + STEMS" : "");
     else
-        say(chain ? "BOUNCE: FROM THE CHAIN'S FIRST ENTRY (%d BARS)" : "BOUNCE: %d BARS FROM THE NEXT BAR LINE", bars);
+        say("BOUNCE: %d BARS%s FROM THE NEXT BAR LINE", bars, stems ? " + STEMS" : "");
 }
 
 /* what was caught goes to its file, on a thread (the audio is done with buf) */
 static void save_caught(int frames)
 {
-    int16_t *pcm = buf;
+    int16_t *pcm = buf, *stem[NSTEM];
+    memcpy(stem, stem_buf, sizeof stem);
+    memset(stem_buf, 0, sizeof stem_buf);
     buf = NULL;
     if (frames <= 0) {
-        free(pcm);
+        free_all(pcm, stem);
         say("BOUNCE CALLED OFF");
         return;
     }
     Job *j = malloc(sizeof *j);
     if (!j || !next_path(j->path, sizeof j->path, last_name, sizeof last_name)) {
-        free(pcm);
+        free_all(pcm, stem);
         free(j);
         say("BOUNCE NOT WRITTEN: NO FILE NAME LEFT");
         return;
     }
+    memcpy(j->stem, stem, sizeof stem);
     j->pcm = pcm, j->frames = frames, j->rate = engine_sample_rate();
     writing = 1;
     pthread_t t;
@@ -213,7 +269,7 @@ void bounce_poll(void)
         said_ok = last_ok;
         last_ok = -1;
         if (said_ok)
-            say("BOUNCED: %s/%s", bnc_dir, last_name);
+            say(last_stems ? "BOUNCED: %s/%s + %d STEMS" : "BOUNCED: %s/%s", bnc_dir, last_name, last_stems);
         else
             say_long("BOUNCE NOT SAVED: %s", why(last_err));
     }

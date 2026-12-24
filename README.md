@@ -602,7 +602,10 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     it starts at the next bar line (the CHAIN's, when the chain comes round to its first entry). It shows
     WAIT, then REC and the bar; A again stops it early and keeps what it has. BOUNCED shows once the whole
     file is on the card; quitting saves what it has caught first. If the
-    card can't be written, it says so instead of starting.
+    card can't be written, it says so instead of starting. **B + A** bounces with **stems**: as well as the mix,
+    a file each for BREAK1 to BREAK4, BASS and REVERB in `bounce/BOUNCE001/`, just as long, so they line up in
+    a DAW. A part that made no sound has none. They are taken before the glue, the sweep, the punch-in effects
+    and the master (each part keeps its own effects, level and pan), and are two minutes at most.
   - **FILL** and **REMIX** show how they are set; A on either plays it, B + START opens its pop-up: up / down
     picks a setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
     all of them as before until changed:
