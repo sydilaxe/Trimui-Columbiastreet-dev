@@ -199,7 +199,8 @@ compiled in as `build/cacert.h` by `tools/mkcacert.py`, and HTTPS refuses to con
 `.muxapp` (`ColumbiaStreet-mustardos-brick.muxapp` or `-brickpro.muxapp`). Only MustardOS is
 built for: no TrimUI OS or Knulli packages. Releases take their version from the tag (CI
 builds with `make VERSION=<tag without v>`, compiled in as `CS_VERSION`); `CS_VERSION` in
-`src/engine.h` is only the default for plain builds. When you change the updater or the package
+`src/engine.h` is the default for plain builds, and must be the tag's version before a release, as must the
+README's **Latest release** line (CI checks). When you change the updater or the package
 layout, run `make update-test`.
 
 ## Identity
