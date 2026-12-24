@@ -32,7 +32,8 @@
 #include "link.h"
 #include "midi.h"
 #include "perflog.h"
-#include "net.h"
+#include "cacert.h" /* cacert_pem: built from dist/ColumbiaStreet/cacert.pem (tools/mkcacert.py) */
+#include "https.h"
 #include "shown.h"
 #include "sync.h"
 #include "ui.h"
@@ -1333,7 +1334,8 @@ int main(int argc, char **argv)
     }
     int update_auto = env_int("CS_UPDATE", 1) != 0, update_tries = 0;
     if (update_auto) {
-        net_init();
+        update_setup(&cs_release);
+        https_init_mem("ColumbiaStreet/" CS_VERSION " (TrimUI Brick)", cacert_pem, sizeof cacert_pem);
         ui_set_update(update_status(), install_update);
         fprintf(stderr, "updates from %s\n", update_asset());
     }

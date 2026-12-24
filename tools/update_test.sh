@@ -1,7 +1,7 @@
 #!/bin/sh
 # The self-update end to end, without the internet (make update-test; CI runs it).
 #
-# tools/fake_github.py serves a v9.9.9 release the way GitHub does: the API's JSON, a
+# lib/brickio/tools/fake_github.py serves a v9.9.9 release the way GitHub does: the API's JSON, a
 # ~1000-character signed redirect, then the MustardOS package (.muxapp, a zip).
 # build/cs_update installs it over an older app folder, as the app does when you press
 # A. First, the same release with a damaged zip must fail and leave the folder as it was.
@@ -49,13 +49,13 @@ z = zipfile.ZipFile(sys.argv[1]); i = z.getinfo("Columbia Street/columbia")
 print(i.header_offset + 30 + len(i.filename) + len(i.extra) + i.compress_size // 2)' $T/bad/$Z)
 printf 'XXXXXXXX' | dd of=$T/bad/$Z bs=1 seek="$off" conv=notrunc 2>/dev/null
 
-python3 tools/fake_github.py $T/rel --port $PORT --tag v9.9.9 --asset $Z &
+python3 lib/brickio/tools/fake_github.py $T/rel --port $PORT --tag v9.9.9 --asset $Z &
 good=$!
-python3 tools/fake_github.py $T/bad --port $((PORT + 1)) --tag v9.9.9 --asset $Z &
+python3 lib/brickio/tools/fake_github.py $T/bad --port $((PORT + 1)) --tag v9.9.9 --asset $Z &
 bad=$!
 # the same release over HTTPS, with a certificate of its own making: not one the app may trust
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout $T/self.key -out $T/self.crt 2>/dev/null
-python3 tools/fake_github.py $T/rel --port $((PORT + 2)) --tag v9.9.9 --asset $Z --tls $T/self.crt $T/self.key &
+python3 lib/brickio/tools/fake_github.py $T/rel --port $((PORT + 2)) --tag v9.9.9 --asset $Z --tls $T/self.crt $T/self.key &
 self=$!
 trap 'kill $good $bad $self 2>/dev/null || true' EXIT
 for i in $(seq 1 50); do
