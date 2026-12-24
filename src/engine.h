@@ -615,6 +615,13 @@ int song_file_load(const char *path); /* song_file_read, then song_file_take */
  *   song_file_take (locked) its banks found in the ones loaded, and switched in as slot_load does */
 void song_save_prepare(float bpm);
 int song_save_write(const char *path);
+/* what song_save_prepare left, to write on another thread (songsave.h); free() it. song_file_put: 0, or errno, once
+ * the card has it. song_save_failed: that error for song_error and the log, on the first thread */
+typedef struct SongFile SongFile;
+SongFile *song_save_copy(void);
+int song_file_put(const SongFile *s, const char *path);
+void song_save_failed(const char *path, int err);
+int song_from_backup(void); /* the last song read was the save before (path.bak): path itself was damaged or gone */
 int song_file_read(const char *path);
 const char *song_file_read_set(void);
 void song_file_take(void);

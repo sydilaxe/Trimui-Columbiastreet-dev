@@ -58,7 +58,7 @@ until the power button slept and woke the device). Once its window is up, the ap
 `wake_screen.sh`, which does what MustardOS does on waking: the framebuffer blanked and unblanked,
 and the saved brightness applied again. `CS_SCREEN_WAKE=` (empty) in `mux_launch.sh` turns it off.
 
-The state autosaves to `columbia.sav` in the app folder. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder. Songs saved by a version with the slices' ATTACK, RELEASE and GATE don't load in versions before it, which start with the default song instead; older songs load in it with those off.
+The state autosaves to `columbia.sav` in the app folder, 15 seconds or so after a change. A save counts once the SD card has all of it, and the save before it stays as `columbia.sav.bak` (`song01.sav.bak` for the song files): if the Brick is switched off in the middle, or the file is damaged, the app opens that one and says so. A song saved on the Miyoo loads as it is: copy its `columbia.sav` into the folder. Songs saved by a version with the slices' ATTACK, RELEASE and GATE don't load in versions before it, which start with the default song instead; older songs load in it with those off.
 
 ### MustardOS's idle
 

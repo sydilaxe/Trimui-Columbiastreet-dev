@@ -42,6 +42,7 @@
 #include "route.h"
 #include "sampler.h"
 #include "usbaudio.h"
+#include "songsave.h"
 #include "uapanel.h"
 
 #ifdef CS_BRICKPRO
@@ -834,23 +835,30 @@ static void switch_poll(void)
 #endif
 }
 
-/* the song is saved at its full tempo, half time or not; a failure is shown
- * once (until a save works again) and logged each time */
+/* the song is saved at its full tempo, half time or not, on a thread of its own (songsave.h) */
 static void save_song(void)
 {
-    static int warned;
-    ui_lock(); /* the song as it is now, copied with the sound locked; the SD card written after, not holding it */
+    ui_lock(); /* the song as it is now, copied with the sound locked; the SD card written after */
     song_save_prepare(ui_full_bpm());
     ui_unlock();
-    int ok = song_save_write(SAVE_PATH);
-    if (ok)
+    if (!songsave_start(SAVE_PATH, SONGSAVE_AUTO))
+        fprintf(stderr, "song: no memory to save %s\n", SAVE_PATH);
+}
+
+/* how that went: a failure is shown once (until a save works again), logged each time, and tried again. 1: try again */
+static int save_song_result(void)
+{
+    static int warned;
+    int r = song_auto_result();
+    if (r > 0)
         warned = 0;
-    else if (!warned) {
+    else if (r < 0 && !warned) {
         warned = 1;
         char msg[80];
         snprintf(msg, sizeof msg, "NOT SAVING: %s", song_error());
-        ui_notice(msg);
+        ui_warn(msg);
     }
+    return r < 0;
 }
 
 /* where the song and the song files live, and whether they can be written there */
@@ -1266,12 +1274,15 @@ int main(int argc, char **argv)
     fprintf(stderr, "%d break banks, %d bass samples\n", nb, ns);
     song_default();
     log_save_place();
-    if (song_load(SAVE_PATH))
+    if (song_load(SAVE_PATH)) {
         fprintf(stderr, "restored %s\n", SAVE_PATH);
+        if (song_from_backup())
+            ui_warn("LAST SONG WAS DAMAGED: THIS IS THE SAVE BEFORE");
+    }
     else if (access(SAVE_PATH, F_OK) == 0) {
         char msg[80];
         snprintf(msg, sizeof msg, "LAST SONG WON'T LOAD: %s", song_error());
-        ui_notice(msg);
+        ui_warn(msg);
     }
 
     joy_map_default();
@@ -1351,7 +1362,7 @@ int main(int argc, char **argv)
     }
     fprintf(stderr, "update check %s\n", update_auto ? "on" : "off");
     fprintf(stderr, "startup: running after %.2f s\n", (now_us() - t_start) / 1e6);
-    Uint32 last = SDL_GetTicks(), last_save = last, update_next = last + 5000, relaunch_at = 0, next_draw = last;
+    Uint32 last = SDL_GetTicks(), last_save = last, save_again = 0, update_next = last + 5000, relaunch_at = 0, next_draw = last;
     while (!ui_quit_requested() && !got_signal) {
         SDL_Event e;
         while (SDL_PollEvent(&e))
@@ -1415,16 +1426,19 @@ int main(int argc, char **argv)
         perf_frame(now_us() - f0);
         perf_tick();
 
+        save_again |= save_song_result();
         if (now - last_save > 15000) {
             last_save = now;
-            if (ui_take_changed())
-                save_song();
+            save_again |= ui_take_changed();
+            if (save_again && !songsave_busy())
+                save_song(), save_again = 0;
         }
         Uint32 spent = SDL_GetTicks() - now;
         next_draw = now + (spent + 2 < 33 ? 33 : spent + 2);
         SDL_Delay(2);
     }
 
+    songsave_wait(); /* (one still being written) */
     save_song();
     switch_close();
     leds_stop();
@@ -1434,6 +1448,8 @@ int main(int argc, char **argv)
         ua_stop();
     else if (dev)
         SDL_CloseAudioDevice(dev);
+    songsave_wait(); /* the song on the card before the app ends */
+    song_saves_poll(); /* (a failure into the log) */
     bounce_quit(); /* (the audio thread is done with its buffer) */
     SDL_Quit();
     breaks_free();

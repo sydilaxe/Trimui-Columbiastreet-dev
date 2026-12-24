@@ -292,6 +292,7 @@ void ui_set_update(const UpdateStatus *status, void (*install)(void))
 }
 
 void ui_notice(const char *msg) { say("%s", msg); }
+void ui_warn(const char *msg) { say_long("%s", msg); }
 int ui_quit_requested(void) { return quit; }
 int ui_page(void) { return page; }
 static int edit_page_set(int p);
@@ -889,6 +890,7 @@ void ui_tick(int ms)
     song_set_poll();
     ui_lock();
     bounce_poll();
+    song_saves_poll();
     groove_edit(ms);
     steppop_tick();
     padpop_tick();
