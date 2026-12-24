@@ -113,7 +113,8 @@ static Uint32 dx_held_at; /* when to log what DUPLEX really holds (0: done) */
 static int mlock_mode = 1, noidle_on = 1, usbpm_on = 1, irq_on = 1, resample_on = 1, native_want;
 static int late_on;     /* <app>_LATELOG=1: late.txt beside audio.txt, where each late moment came from (dxlog.h) */
 static int ride_on = 1; /* <app>_RIDE=0: an output that runs dry stops and restarts, as before 0.9.3 */
-static unsigned dx_seen_rides;
+static unsigned dx_seen_rides, dx_seen_added;
+static Uint32 dx_added_at;
 static int noidle_fd = -1;
 static RtsIrq irq_saved;
 static int tuned_card = -1;
@@ -1327,7 +1328,7 @@ static int start_duplex(const char *o, const char *i)
     int fr = dx_frames();
     atomic_store(&in_block, fr);
     atomic_store_explicit(&have_in, chi > 0, memory_order_release);
-    dx_seen_xruns = 0, dx_seen_rides = 0;
+    dx_seen_xruns = 0, dx_seen_rides = 0, dx_seen_added = 0, dx_added_at = SDL_GetTicks();
     if (ride_on && !dx_rides_out())
         lg("AUDIO", "DUPLEX: a late moment restarts both streams (the newer driver loaded is older than brickio 0.9.3, or ALSA converts the rate)");
     dx_periods_now = per, dx_win_x = 0, dx_win_armed = 0, dx_win_at = SDL_GetTicks() + 3000;
@@ -1705,8 +1706,15 @@ int ua_tick(void)
         unsigned worst, r = dx_rides(&worst);
         if (r != dx_seen_rides) {
             dx_seen_rides = r;
-            lg("AUDIO", "DUPLEX: the app was late, silence until it caught up, no restart (%u since opening, the worst %.1f ms behind)", r,
+            lg("AUDIO", "DUPLEX: the output ran dry, silence until it was full again, no restart (%u since opening, the worst %.1f ms behind)", r,
                worst * 1000.0 / RATE);
+        }
+        if ((Sint32)(now - dx_added_at) >= 10000) {
+            const unsigned a = dx_added();
+            if (a != dx_seen_added)
+                lg("AUDIO", "DUPLEX: the interface took %u frames more than it sent in the last %.0f s: as many put in, so the output doesn't run dry (%u since opening)",
+                   a - dx_seen_added, (now - dx_added_at) / 1000.0, a);
+            dx_seen_added = a, dx_added_at = now;
         }
         if (!dx_alive()) {
             char id[48];

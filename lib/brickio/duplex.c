@@ -299,6 +299,56 @@ static void from_float(const float *src, int fmt, void *dst, size_t n)
     }
 }
 
+/* The output taken faster than the input comes, by an app that is on time: an interface that asks for more than it
+ * sends (the 1010music bluebox: 20 to 100 frames a second more, seconds at a time) takes what the output holds, a
+ * frame here and there, until there is nothing left. Nothing is waiting to be caught up with, so riding it out
+ * left a hole in every period, and a restart only puts back what is taken again. So what the output holds before
+ * each write is watched: its least over 8 periods below a quarter of a period, and a period in two is played one
+ * frame longer (stretched, on a curve through its samples) until it's half a period again, what a start leaves
+ * (prime). Gone all at once, it's put back in one go, in silence: a gap of that length, once.
+ * An app that is late has the input it hasn't read yet to come: that is counted in, so lateness alone adds nothing
+ * (it would be latency, for good). Some is there after each read anyway, by where the packets fall: its least over
+ * the last 8 periods or more is left out.
+ * With an input only: without one, the output's own pace is the loop's */
+#define LEAST_N 8
+static int least_n, topping, odd;
+static sframes least, spare, spare_now; /* the hold's least; the input always there after a read, and this window's */
+static float *sbuf;                   /* a period and a frame */
+static int longer;                    /* this period: a frame longer */
+static atomic_uint added;             /* frames put in, all told */
+static void hold_reset(void) { least_n = 0, topping = 0, odd = 0, spare = 0; }
+
+/* the output's hold before this write (left), with the input waiting (more): what the hold comes to. topping is
+ * whether to play periods longer */
+static sframes hold_watch(sframes left, sframes more)
+{
+    if (!least_n || more < spare_now) spare_now = more;
+    left += more > spare ? more - spare : 0;
+    if (!least_n || left < least) least = left;
+    if (left < frames / 4) topping = 1; /* (at once: it can go in a few periods) */
+    if (++least_n >= LEAST_N) {
+        if (least >= frames / 2) topping = 0;
+        least_n = 0, spare = spare_now < frames ? spare_now : frames - 1; /* (a whole period waiting is an app that is late) */
+    }
+    odd = !odd;
+    return left;
+}
+
+/* n frames of ch channels as n + 1: the first and the last as they were, those between read a little slower */
+static void stretch(const float *in, float *out, int n, int ch)
+{
+    for (int j = 0; j <= n; j++) {
+        const float at = (float)j * (float)(n - 1) / (float)n;
+        int i = (int)at;
+        if (i > n - 2) i = n - 2;
+        const float t = at - (float)i;
+        const float *b = in + (size_t)i * (size_t)ch, *a = i > 0 ? b - ch : b, *c = b + ch, *d = i < n - 2 ? c + ch : c;
+        for (int k = 0; k < ch; k++)
+            out[(size_t)j * (size_t)ch + (size_t)k] =
+                b[k] + 0.5f * t * (c[k] - a[k] + t * (2.f * a[k] - 5.f * b[k] + 4.f * c[k] - d[k] + t * (3.f * (b[k] - c[k]) + d[k] - a[k])));
+    }
+}
+
 /* both from the top: the output's buffer filled with silence, then both started together.
  *
  * With an input, prime() then keeps the output full until the input's first period comes in: a USB
@@ -319,7 +369,7 @@ static int restart(void)
     step = "fill";
     for (int k = 0; k < periods; k++)
         if ((e = (int)A.writei(play, silence, (uframes)frames)) < 0) return e;
-    prime_on = cap != NULL;
+    prime_on = cap != NULL, hold_reset();
     step = "start";
     if (cap && linked) return A.start(cap);
     if ((e = A.start(play)) < 0) return e;
@@ -389,12 +439,20 @@ static int ready(snd_pcm_t *p)
  * the restart after all: a quarter of a second and still behind */
 static int late;
 static uint64_t late_at;
+
 static int ride_out(void)
 {
     const sframes pa = A.avail(play);
+    longer = 0;
     if (pa < 0) return (int)pa;
     const sframes behind = pa - (sframes)out_size;
     dl_left(-behind);
+    sframes hold = 1;
+    if (cap) {
+        const sframes ca = A.avail(cap);
+        if (ca < 0) return (int)ca;
+        hold = hold_watch(-behind, ca), longer = topping && odd;
+    }
     if (behind <= 0) { late = 0; return 0; }
     if (!late) {
         late = 1, late_at = mono_ms();
@@ -403,6 +461,15 @@ static int ride_out(void)
     }
     if ((unsigned)behind > atomic_load_explicit(&ride_worst, memory_order_relaxed)) atomic_store(&ride_worst, (unsigned)behind);
     if (mono_ms() - late_at > 250) return -EPIPE;
+    if (hold <= 0) { /* on time, and behind: what's gone passed over, and half a period of silence before this one */
+        sframes f = A.forward(play, (uframes)behind);
+        if (f >= 0) f = A.writei(play, silence, (uframes)(frames / 2));
+        if (f < 0) return (int)f;
+        atomic_fetch_add_explicit(&added, (unsigned)behind + (unsigned)frames / 2, memory_order_relaxed);
+        late = 0, longer = 0, least_n = 0, topping = 0;
+        return 0;
+    }
+    longer = 0;
     if (behind < frames) return 0;
     const sframes f = A.forward(play, (uframes)frames);
     return f < 0 ? (int)f : f == frames;
@@ -436,14 +503,17 @@ static void *loop(void *arg)
             dl_work();
             if (native_on && cap) to_float(craw, fmt_in, cbuf, (size_t)frames * (size_t)cfg.ch_in);
             cfg.period(cbuf, pbuf, frames, cfg.ud);
-            if (native_on) from_float(pbuf, fmt_out, praw, (size_t)frames * (size_t)cfg.ch_out);
+            int put = 0, all = frames;
+            const float *from = pbuf;
             dl_worked();
-            int put = 0;
-            if (ride && (e = ride_out()) > 0) e = 0, put = frames;
-            while (!e && put < frames) {
+            longer = 0;
+            if (ride && (e = ride_out()) > 0) e = 0, put = all;
+            if (longer) stretch(pbuf, sbuf, frames, cfg.ch_out), from = sbuf, all++, atomic_fetch_add_explicit(&added, 1, memory_order_relaxed);
+            if (native_on && put < all) from_float(from, fmt_out, praw, (size_t)all * (size_t)cfg.ch_out);
+            while (!e && put < all) {
                 if ((e = ready(play)) < 0) break;
-                const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(pbuf + (size_t)put * (size_t)cfg.ch_out);
-                sframes w = A.writei(play, at, (uframes)(frames - put));
+                const void *at = native_on ? (const void *)((const uint8_t *)praw + (size_t)put * out_fb) : (const void *)(from + (size_t)put * (size_t)cfg.ch_out);
+                sframes w = A.writei(play, at, (uframes)(all - put));
                 if (w < 0) { e = (int)w; break; }
                 put += (int)w;
             }
@@ -481,8 +551,8 @@ static void close_streams(void)
 static void close_all(void)
 {
     close_streams();
-    free(cbuf), free(pbuf), free(silence), free(craw), free(praw);
-    cbuf = pbuf = silence = NULL, craw = praw = NULL;
+    free(cbuf), free(pbuf), free(sbuf), free(silence), free(craw), free(praw);
+    cbuf = pbuf = sbuf = silence = NULL, craw = praw = NULL;
 }
 
 /* both streams opened and set up on dev; 0, or -1 with the streams closed and err set */
@@ -553,15 +623,16 @@ static int attempt(const DxConfig *c, int native, int want_link, unsigned rate, 
     if (!out_size) out_size = pp * (uframes)periods;
     cbuf = calloc((size_t)frames * (size_t)(c->ch_in > 0 ? c->ch_in : 1), sizeof(float));
     pbuf = calloc((size_t)frames * (size_t)c->ch_out, sizeof(float));
+    sbuf = calloc((size_t)(frames + 1) * (size_t)c->ch_out, sizeof(float));
     silence = calloc((size_t)frames * (size_t)c->ch_out, 4); /* (zero in every format; 4 bytes a sample at most) */
     if (native) {
         craw = calloc((size_t)frames * (size_t)(c->ch_in > 0 ? c->ch_in : 1), 4);
-        praw = calloc((size_t)frames * (size_t)c->ch_out, 4);
+        praw = calloc((size_t)(frames + 1) * (size_t)c->ch_out, 4);
     }
-    if (!cbuf || !pbuf || !silence || (native && (!craw || !praw))) { snprintf(err, (size_t)n, "out of memory"); close_all(); native_on = 0; return -1; }
+    if (!cbuf || !pbuf || !sbuf || !silence || (native && (!craw || !praw))) { snprintf(err, (size_t)n, "out of memory"); close_all(); native_on = 0; return -1; }
     linked = want_link && cap && A.link(cap, play) == 0;
     atomic_store(&xruns, 0), atomic_store(&done, 0), atomic_store(&out_held, -1), atomic_store(&in_held, -1);
-    atomic_store(&rides, 0), atomic_store(&ride_worst, 0), late = 0;
+    atomic_store(&rides, 0), atomic_store(&ride_worst, 0), atomic_store(&added, 0), late = 0;
     int e = restart();
     if (e < 0) {
         snprintf(err, (size_t)n, "%s: %s", step, A.strerror(e));
@@ -724,6 +795,7 @@ unsigned dx_rides(unsigned *worst)
     if (worst) *worst = atomic_load(&ride_worst);
     return atomic_load(&rides);
 }
+unsigned dx_added(void) { return atomic_load_explicit(&added, memory_order_relaxed); }
 unsigned dx_periods_done(void) { return atomic_load_explicit(&done, memory_order_relaxed); }
 int dx_held(int *out, int *in)
 {

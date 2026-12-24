@@ -58,6 +58,7 @@ int dx_way(void);             /* the way running: DX_WAY_* */
 unsigned dx_xruns(void);      /* periods missed since dx_start */
 int dx_rides_out(void);       /* a late moment is ridden out, not a restart (what the interface's driver allows) */
 unsigned dx_rides(unsigned *worst); /* how many were (in dx_xruns too); *worst: the most the app was behind, in frames */
+unsigned dx_added(void);      /* frames put into the output since dx_start: an interface that takes more than it sends */
 unsigned dx_periods_done(void);
 /* for late_log, from inside period() (they do nothing without it): a step of the app's work has ended (its name, a
  * string that stays), and a lock was found taken: by which thread, and where in the program (NULL not known) */

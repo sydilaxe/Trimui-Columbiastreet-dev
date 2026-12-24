@@ -12,6 +12,7 @@
  *   APP          the app's own work took that long, on the processor
  *   HELD UP      the app's work took that long, but was waiting (a lock, the SD card, memory) or pushed aside
  *   OUTPUT       writing the output took that long
+ *   DRAINED      the app on time all along: the interface took more than it sent, until nothing was held
  *   ADDED UP     no one step: periods each a little longer than there's time for
  *
  * The app's work is timed step by step where it says so (dx_mark), and a lock it waited for with who had it
@@ -69,8 +70,8 @@ typedef struct { /* as the driver's struct bk_trace_ev */
 } DlUsb;
 _Static_assert(sizeof(DlUsb) == 24, "the driver's record: 24 bytes an event");
 
-enum { DL_INPUT, DL_WOKEN, DL_APP, DL_HELD, DL_OUTPUT, DL_SUM, DL_CAUSES };
-static const char *const DL_NAME[DL_CAUSES] = {"INPUT LATE", "WOKEN LATE", "APP", "HELD UP", "OUTPUT", "ADDED UP"};
+enum { DL_INPUT, DL_WOKEN, DL_APP, DL_HELD, DL_OUTPUT, DL_SUM, DL_DRAINED, DL_CAUSES };
+static const char *const DL_NAME[DL_CAUSES] = {"INPUT LATE", "WOKEN LATE", "APP", "HELD UP", "OUTPUT", "ADDED UP", "DRAINED"};
 
 static struct {
     int on, frames, rate, bus, usbdev, traced;
@@ -288,6 +289,9 @@ static void dl_moment_out(unsigned at, int restart, unsigned upto)
     /* a pile of input on waking, and the core awake all along: it came all at once, late */
     const int burst = c == DL_WOKEN && dl.hb_on[0] && dl_beat(0, q->t0, q->woke) < ms / 2;
     if (burst) c = DL_INPUT;
+    double work = 0;
+    for (int i = 0; i < nb; i++) work += (double)(p[i].worked - p[i].work) / 1e6 / nb;
+    if (c == DL_SUM && work < dl.frames * 500.0 / dl.rate) c = DL_DRAINED; /* (half the time to spare) */
     dl.cause[c]++, dl.moments++;
     struct tm tm;
     time_t now = time(NULL) - (time_t)((dl_ns(CLOCK_MONOTONIC) - zero) / 1000000000ull);
@@ -300,11 +304,9 @@ static void dl_moment_out(unsigned at, int restart, unsigned upto)
     else if (c == DL_HELD) dl_say("the app's work took %.1f ms, %.1f of it on the processor (pushed aside %u, waited %u, faults %u, from the card %u)",
                                   (double)(q->worked - q->work) / 1e6, (double)q->cpu_ns / 1e6, q->pushed, q->slept, q->minor, q->major);
     else if (c == DL_OUTPUT) dl_say("the write took %.1f ms", (double)(q->wrote - q->worked) / 1e6);
-    else {
-        double work = 0;
-        for (int i = 0; i < nb; i++) work += (double)(p[i].worked - p[i].work) / 1e6 / nb;
-        dl_say("no one step was long; the app's work took %.2f ms a period of %.2f on average", work, dl.frames * 1e3 / dl.rate);
-    }
+    else
+        dl_say("%s; the app's work took %.2f ms a period of %.2f on average", c == DL_DRAINED ? "the app was on time, and the interface had taken all there was" : "no one step was long",
+               work, dl.frames * 1e3 / dl.rate);
     dl_say("%s\n", restart ? "; both streams restarted" : "");
     if (q->steps && (c == DL_APP || c == DL_HELD)) {
         uint32_t was = 0;
