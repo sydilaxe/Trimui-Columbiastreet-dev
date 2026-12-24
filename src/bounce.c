@@ -21,6 +21,7 @@ static int bars_asked, chain_asked;
 static volatile int writing;   /* a file being written */
 static char last_name[64];     /* the last one written, for the screen */
 static volatile int last_ok = -1;
+static volatile int last_err;  /* why it wasn't written (errno) */
 
 void bounce_set_dir(const char *d) { bnc_dir = d; }
 
@@ -32,6 +33,16 @@ typedef struct {
     int frames, rate;
     char path[512];
 } Job;
+
+/* why a bounce can't be written, for the screen */
+static const char *why(int err)
+{
+    return err == EROFS                    ? "THE SD CARD IS READ-ONLY"
+           : err == ENOSPC                 ? "THE SD CARD IS FULL"
+           : err == EIO                    ? "THE SD CARD HAD AN ERROR"
+           : err == EACCES || err == EPERM ? "NO PERMISSION"
+                                           : "FILE ERROR";
+}
 
 /* the folder's own entries (a file's new name) onto the card; a file system that can't do a folder: all of it */
 static int sync_dir(const char *dir)
@@ -78,10 +89,11 @@ static void *writer(void *arg)
 {
     Job *j = arg;
     int ok = write_file(j);
+    last_err = ok ? 0 : errno;
     if (ok)
         fprintf(stderr, "bounce: %s, %.1f s, on the card\n", j->path, (double)j->frames / j->rate);
     else
-        fprintf(stderr, "bounce: %s not written: %s\n", j->path, strerror(errno));
+        fprintf(stderr, "bounce: %s not written: %s\n", j->path, strerror(last_err));
     free(j->pcm);
     free(j);
     last_ok = ok;
@@ -116,6 +128,14 @@ void bounce_start(int bars)
     }
     if (writing) {
         say("STILL WRITING THE LAST BOUNCE");
+        return;
+    }
+    /* a card that can't be written: said now, not after all its bars */
+    mkdir(bnc_dir, 0755);
+    if (access(bnc_dir, W_OK) != 0) {
+        int e = errno;
+        fprintf(stderr, "bounce: can't write in %s: %s\n", bnc_dir, strerror(e));
+        say_long("CAN'T BOUNCE: %s", why(e));
         return;
     }
     int chain = bars == 0;
@@ -192,7 +212,10 @@ void bounce_poll(void)
     if (last_ok >= 0 && !writing) {
         said_ok = last_ok;
         last_ok = -1;
-        say(said_ok ? "BOUNCED: %s/%s" : "BOUNCE NOT WRITTEN: %s/%s", bnc_dir, last_name);
+        if (said_ok)
+            say("BOUNCED: %s/%s", bnc_dir, last_name);
+        else
+            say_long("BOUNCE NOT SAVED: %s", why(last_err));
     }
     if (!buf)
         return;

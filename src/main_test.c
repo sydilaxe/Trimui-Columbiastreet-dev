@@ -4313,9 +4313,10 @@ int main(int argc, char **argv)
                frames[0], want[0], ok[0], file[0], same[0], frames[1], want[1], ok[1], file[1], same[1], same[2] && ok[2], ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0,
                ok[3] && e_heard3 < 0.1 * e_heard0 && e_file3 > 0.5 * e_heard0 && ok[0] && file[0] && same[0] && ok[1] && file[1] && same[1] && ok[2] && file[2] && same[2]);
         /* quitting: a bounce caught part of the way is kept, one waiting for its bar line leaves nothing, and quitting
-         * just as one ends waits for its file; a folder that can't be written leaves nothing and doesn't hang */
-        int part = 0, none = 0, whole = 0, bad = 0, tmps = 0;
-        for (int k = 0; k < 4; k++) {
+         * just as one ends waits for its file; a folder that can't be written refuses the bounce before it starts, and one
+         * that goes away while it catches leaves nothing and doesn't hang */
+        int part = 0, none = 0, whole = 0, refused = 0, bad = 0, tmps = 0;
+        for (int k = 0; k < 5; k++) {
             song_default();
             engine_init(RATE);
             engine_set_playing(k == 1);
@@ -4326,6 +4327,12 @@ int main(int argc, char **argv)
             if (k == 1)
                 engine_render(pcm, 1); /* past the bar line */
             bounce_start(2);
+            if (k == 3) {
+                refused = !bounce_busy() && !live.playing;
+                continue;
+            }
+            if (k == 4)
+                bounce_set_dir(bad_dir);
             int n = 0;
             for (int i = 0; i < RATE * 12 && engine_bounce_state(&n, NULL) != BNC_DONE && (k > 1 || i < RATE / 2); i++)
                 engine_render(pcm, 1);
@@ -4333,7 +4340,7 @@ int main(int argc, char **argv)
             if (k > 1)
                 bounce_poll(); /* the writer started, then quit at once */
             bounce_quit();
-            snprintf(fp, sizeof fp, "%s/%s", k == 3 ? bad_dir : bd, bounce_last());
+            snprintf(fp, sizeof fp, "%s/%s", k == 4 ? bad_dir : bd, bounce_last());
             struct stat st;
             int there = stat(fp, &st) == 0, len = there && n > 0 && st.st_size == 44 + 4L * n;
             if (k == 0)
@@ -4353,8 +4360,8 @@ int main(int argc, char **argv)
         if (bdir)
             closedir(bdir);
         printf("bounce at quit: part of one kept %d, one not begun leaves no file %d, one just done is waited for %d, a "
-               "folder that can't be written %d, unfinished files left %d (want 1: %d)\n",
-               part, none, whole, bad, tmps, part && none && whole && bad && !tmps);
+               "folder that can't be written refused %d, one gone meanwhile %d, unfinished files left %d (want 1: %d)\n",
+               part, none, whole, refused, bad, tmps, part && none && whole && refused && bad && !tmps);
         bounce_set_dir("bounce");
     }
     /* ---- the step sequencer, a lane at a time: B + START's pop-up switches the lane to steps (the same beat), sets

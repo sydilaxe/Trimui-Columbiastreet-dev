@@ -589,7 +589,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,
     it starts at the next bar line (the CHAIN's, when the chain comes round to its first entry). It shows
     WAIT, then REC and the bar; A again stops it early and keeps what it has. BOUNCED shows once the whole
-    file is on the card; quitting saves what it has caught first.
+    file is on the card; quitting saves what it has caught first. If the
+    card can't be written, it says so instead of starting.
   - **FILL** and **REMIX** show how they are set; A on either plays it, B + START opens its pop-up: up / down
     picks a setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
     all of them as before until changed:

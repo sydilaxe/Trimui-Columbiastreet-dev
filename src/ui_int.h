@@ -47,6 +47,7 @@ extern int scene_on; /* the mute scene on (0, 1) or -1 */
 extern int b_used;   /* B was a modifier this press: letting go of it rolls no rhythm on PATTERN */
 
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a message on screen for a moment */
+void say_long(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* something lost or refused: up for 6 s */
 int ui_modal(void); /* (ui.h) the update prompt, the name pop-up or the MIDI pop-up is up: the buttons are theirs */
 static inline int wrap(int x, int n) { return (x % n + n) % n; }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
