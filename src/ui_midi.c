@@ -13,13 +13,13 @@
  * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
  * its live input (IN, TRIM), 70-74 its filter's resonance, envelope and LFO. Then the ones that came after: 3 the fill, 9 its length, 119 its style, 75-79 the
  * channel's accents and chances, 80 the chain, 81 the remix, 82 its style, 83 mutate. MIDI leaves none free after
- * those, so the PERFORM page's take 92-95, effects depths otherwise (seldom sent): 92 ENERGY, 93 the JOURNEY,
- * 94 the anchor dropped, 95 back to it.
+ * those, so the PERFORM page's take 91-95, effects depths otherwise (seldom sent): 92 ENERGY, 93 the JOURNEY,
+ * 94 the anchor dropped, 95 back to it, 91 the double drop.
  * A CC's 0-127 spans the setting's range; an on / off is on from 64. */
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
        CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM, CCK_FILL, CCK_FILL_LEN,
        CCK_FILL_STYLE, CCK_ACC, CCK_ACC_DEPTH, CCK_CHANCE, CCK_CHAIN, CCK_REMIX, CCK_REMIX_STYLE, CCK_MUTATE,
-       CCK_ENERGY, CCK_JOURNEY, CCK_ANCHOR, CCK_BACK };
+       CCK_ENERGY, CCK_JOURNEY, CCK_ANCHOR, CCK_BACK, CCK_DOUBLE };
 typedef struct {
     unsigned char cc, kind, a, b; /* a, b: the param (b: the bass's, where it isn't a too), or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
@@ -37,6 +37,7 @@ static const CcMap cc_map[] = {
     {79, CCK_CHANCE, ROW_ALT, 0}, {80, CCK_CHAIN, 0, 0}, {81, CCK_REMIX, 0, 0}, {82, CCK_REMIX_STYLE, 0, 0}, {83, CCK_MUTATE, 0, 0},
     {85, CCK_BPM, 0, 0},    {86, CCK_MASTER, 0, 0}, {87, CCK_GLUE, 0, 0},   {88, CCK_DRIVE, 0, 0},
     {89, CCK_VERB, 0, 0},   {90, CCK_VTONE, 0, 0},
+    {91, CCK_DOUBLE, 0, 0},
     {92, CCK_ENERGY, 0, 0}, {93, CCK_JOURNEY, 0, 0}, {94, CCK_ANCHOR, 0, 0}, {95, CCK_BACK, 0, 0},
     {102, CCK_CELL, ROW_HIT, 0},  {103, CCK_CELL, ROW_HIT, 1},  {104, CCK_CELL, ROW_HIT, 2},
     {105, CCK_CELL, ROW_HIT, 3},  {106, CCK_CELL, ROW_ROLL, 0}, {107, CCK_CELL, ROW_ROLL, 1},
@@ -173,6 +174,10 @@ int ui_midi_cc(int ch, int cc, int v)
             say("MIDI: JOURNEY %s", on ? "ON" : "OFF");
         }
         break;
+    case CCK_DOUBLE:
+        if (on != ((live.dd && live.dd_due != 2) || live.dd_due == 1))
+            double_toggle();
+        break;
     case CCK_ANCHOR:
         if (on && !anchor_cc_on) {
             engine_anchor_drop();
@@ -265,7 +270,7 @@ void ui_midi_chart(FILE *f)
                                         "REMIX: plays it, or calls it off", "REMIX STYLE",
                                         "MUTATE: a few small changes to the pattern",
                                         "ENERGY (the PERFORM page's)", "JOURNEY (the PERFORM page's)",
-                                        "ANCHOR: dropped here", "Back to the ANCHOR (and out again)"};
+                                        "ANCHOR: dropped here", "Back to the ANCHOR (and out again)", "DOUBLE DROP (the PERFORM page's)"};
     static const char *const rows[NROW] = {"HIT", "ROLL", "ALT"}, *const fields[4] = {"ON", "STEPS", "HITS", "ROTATE"};
     fprintf(f, "| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NCC_MAP; i++) {
@@ -323,6 +328,7 @@ void ui_midi_chart(FILE *f)
         case CCK_ANCHOR:
         case CCK_BACK: fprintf(f, "| %d | %s | 64-127 after 0-63: a press |\n", m->cc, names[m->kind]); break;
         case CCK_ENERGY: fprintf(f, "| %d | %s | 0 -100, 64 0 (as it is), 127 +100 |\n", m->cc, names[m->kind]); break;
+        case CCK_DOUBLE:
         case CCK_JOURNEY: fprintf(f, "| %d | %s | 0-63 off, 64-127 on |\n", m->cc, names[m->kind]); break;
         case CCK_REMIX: fprintf(f, "| %d | %s | 64-127 after 0-63: a press |\n", m->cc, names[m->kind]); break;
         case CCK_REMIX_STYLE:

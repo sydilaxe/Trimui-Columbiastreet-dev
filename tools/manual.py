@@ -37,6 +37,7 @@ PAGES = [
 # screens shown under a section (by its heading's anchor), each with its caption
 SECTION_SHOTS = {
     "playing-live-perform": [("perform_live", "PERFORM while a journey plays: BRK2 muted, ENERGY up, an anchor dropped"),
+                             ("perform_double", "A double drop: A's breaks over C's bass"),
                              ("journey_pop", "The JOURNEY pop-up (B + START)")],
     "your-own-breaks-sets": [("sets", "The SET stop: loading another set")],
     "the-audio-pop-up": [("routing", "The routing page")],

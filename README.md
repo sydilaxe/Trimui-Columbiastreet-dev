@@ -21,7 +21,8 @@ Jaffedrone, leads other gear from a mono + clock-pulse output, and sends and fol
 over USB.
 
 It opens on **PERFORM**, the page to play on: a button for each channel's mute, one ENERGY control over the whole
-beat, a JOURNEY that wanders through your saved patterns with fills between them, and an ANCHOR to come back to.
+beat, a JOURNEY that wanders through your saved patterns with fills between them, a DOUBLE DROP of two
+patterns at once, and an ANCHOR to come back to.
 L1 + R1 takes you to the editing pages and back.
 
 **Latest release:** [v0.11.0](../../releases/tag/v0.11.0) · [all releases](../../releases) · each release has this manual as a PDF
@@ -176,7 +177,8 @@ edited last, on the channel you last touched, and L1 + R1 again brings you back.
 | B + A | Drop the **ANCHOR** here |
 | B + down | Back to the anchor at the next bar line; again (nothing changed since) and out to where you were |
 | B + X / Y | The fill / the remix |
-| B + START | The **JOURNEY** pop-up |
+| B + SELECT | **DOUBLE DROP** in / out at the next bar line |
+| B + START | The pop-up: the **JOURNEY**, how mutes land, how often a double drop trades |
 | START, SELECT, L1 / R1 | Play / stop, a new beat, the pages, as everywhere |
 
 - **The tiles** light with each channel's hits and show its break (or the bass's wave). A muted one is dark;
@@ -204,6 +206,16 @@ edited last, on the channel you last touched, and L1 + R1 again brings you back.
   B + down brings it all back on the next bar line. B + down again goes back out to where you were, so you can
   flip between the two. Stopped, it comes back at once.
 
+- **DOUBLE DROP** (B + SELECT) plays two slots at once, as a DJ drops two tunes together. From the next bar line your
+  breaks play over another slot's bass; four bars later they trade (its breaks, your bass), and so on until B + SELECT
+  takes you back to yours, on a bar line too.
+  - **The other slot** is the one you used last, or the next one saved. B + left / right changes it while it plays.
+  - **TRADE** (in the B + START pop-up): every 2, 4, 8 or 16 bars, or NEVER (your breaks over its bass all the way).
+  - The tiles say which channels come FROM the other slot, and its letter is outlined in amber.
+  - What you change or mute stays with the side it was on, and yours is still there when it ends. To keep the mix of
+    the two, save it to a slot on SONG while it plays.
+  - The tempo, groove and mixer stay yours. The chain waits and the journey stops; loading a slot ends it.
+
 ## Controls
 
 ### The buttons
@@ -221,7 +233,7 @@ The footer shows them for the page you're on; hold B and it shows what B does th
 | B + d-pad | Its shape: a cell's length (up / down) and rotation (left / right) |
 | B + A | **Keep it**: the pattern into the slot playing (or the slot picked on SONG), a song, CHAIN REC, the anchor on PERFORM, a break's name on CHOP |
 | B + L1 / B + R1 | **Copy / paste** the channel you're on (on SONG, paste into the slot picked; in the SEQUENCER, a step's locks) |
-| B + SELECT | A new rhythm for the cell picked (SELECT alone: a new beat on every channel) |
+| B + SELECT | A new rhythm for the cell picked (SELECT alone: a new beat on every channel); on PERFORM, the DOUBLE DROP |
 | B + START | **Open its pop-up**: the deeper settings of what's picked (a lane's SEQUENCER, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
 | R2 + Y | **Clear it**: a slot, a chain entry, a riff note, a step's locks, the groove |
 | R2 + SELECT / START | Undo / redo |
@@ -239,7 +251,7 @@ These work on every page:
 | R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page and in the pop-ups (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
 | L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
 | B + L1 / B + R1 | Copy the channel you're on / paste it on the channel you're on, or into the SONG page's slot picked |
-| B + SELECT | On PATTERN: a new random Euclidean rhythm for the cell picked |
+| B + SELECT | On PATTERN: a new random Euclidean rhythm for the cell picked. On PERFORM: the double drop |
 | L2 + R1 | **PADS**: the d-pad and the face buttons as eight pads playing a channel live (a break's slices from its SLICE on, the bass a minor scale from its root); L1 / R1 the channel, SELECT **REC**, R2 tapped **REPEAT** (1/8, 1/16, 1/32 or off: a pad held while it plays repeats on the beat), START plays, MENU (or L2 + R1) closes. With REC on, while it plays, what the pads play and the notes coming in over MIDI (channels 1-5) go into the channel's steps where they were heard, each with its slice or note locked (a Euclidean channel switches to steps); a pad held repeating records each repeat (1/32 as ×2 rolls). The footer shows REC while it is on |
 | L2 (hold) | Brick Pro: low-pass sweep, closing over the time set on MIX > MASTER > L2. Brick: see below |
 | R2 + R3 (Brick Pro) | Every break channel's slice LENGTH to 20%; again, back to how they were |

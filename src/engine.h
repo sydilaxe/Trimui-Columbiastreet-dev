@@ -276,11 +276,14 @@ typedef struct {
      *   jr_fill   JR_FILL_*: the fill into each one: AUTO by how much changes, the song's FILL, RANDOM, NONE
      *   perf_beat the PERFORM page's mutes land on the next beat (0: at once) */
     uint8_t jr_bars, jr_order, jr_mix, jr_fill, perf_beat;
+    /* v0.20: DOUBLE DROP: how often the two slots trade breaks and bass, JR_BARS_* or DD_NEVER (0: every 4 bars) */
+    uint8_t dd_bars;
 } Song;
 enum { JR_BARS_4, JR_BARS_2, JR_BARS_8, JR_BARS_16, NJR_BARS };
 enum { JR_ORDER_WALK, JR_ORDER_RANDOM, JR_ORDER_BOUNCE, JR_ORDER_CHAIN, NJR_ORDER };
 enum { JR_MIX_WHOLE, JR_MIX_BLEND, JR_MIX_SPLICE, NJR_MIX };
 enum { JR_FILL_AUTO, JR_FILL_SONG, JR_FILL_RANDOM, JR_FILL_NONE, NJR_FILL };
+#define DD_NEVER NJR_BARS
 int jr_bars_n(int i); /* JR_BARS_* -> bars */
 const char *jr_bars_name(int i);
 const char *jr_order_name(int i);
@@ -414,6 +417,13 @@ typedef struct {
     int8_t mute_due[NV];
     int journey, jr_left, jr_target, jr_fill, jr_due; /* jr_due: the next one made, in at the bar line */
     int anchor, anchor_due, away;
+    /* DOUBLE DROP (engine_double), never saved: two slots at once, the breaks of one over the bass of the other.
+     *   dd        it is on; the chain and the journey wait
+     *   dd_side   0 yours under it: your breaks, their bass; 1 their breaks, your bass
+     *   dd_slot   the other slot (-1 none picked yet), dd_next the one coming in, dd_home yours (-1 not a saved one)
+     *   dd_due    at the next bar line: 1 in (or on to dd_next), 2 out, back to yours
+     *   dd_left   the bars before they trade */
+    int dd, dd_side, dd_slot, dd_next, dd_home, dd_due, dd_left;
 } Live;
 
 extern Song song;
@@ -489,6 +499,11 @@ void chain_clear_entry(int k);
 int engine_change_in(void);
 /* the colour step s plays in: the fill's or the remix's style where one is armed, else 0 (the screen, the LEDs) */
 uint32_t engine_step_rgb(int s);
+/* DOUBLE DROP with a saved slot from the next bar line (stopped: at once), or, on already, on to that slot; -1 back
+ * out to yours. What was asked for and hasn't landed yet is called off by asking for the other. Each side's edits and
+ * mutes stay with it from trade to trade; yours are there when it ends. Under the lock; 1 if it did something */
+int engine_double(int slot);
+int engine_double_theirs(int v); /* channel v is playing the other slot's now */
 void engine_anchor_drop(void);
 int engine_anchor_back(void);
 /* a channel's mute from the PERFORM page: at once, or (song.perf_beat, playing) on the next beat */

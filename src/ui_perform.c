@@ -12,7 +12,8 @@
 
 int perf_v; /* the channel last touched here (or on the page edited): L1 + R1 takes it along */
 static int jp_open, jp_f;
-enum { JP_BARS, JP_ORDER, JP_MIX, JP_FILL, JP_MUTES, JP_N };
+enum { JP_BARS, JP_ORDER, JP_MIX, JP_FILL, JP_MUTES, JP_DOUBLE, JP_N };
+#define C_THEIRS 0xffb43c /* the other slot, in a double drop */
 
 /* the buttons that mute: the d-pad round the four breaks, A the bass */
 static int btn_chan(int b)
@@ -42,8 +43,57 @@ int perform_takes(int b)
     return btn_chan(b) >= 0 || b == BTN_X || b == BTN_Y;
 }
 
+/* the next saved slot from `from` by d, not `skip`; -1 none */
+static int slot_after(int from, int d, int skip)
+{
+    int k = from < 0 ? (d > 0 ? -1 : NSLOT) : from;
+    for (int i = 0; i < NSLOT; i++) {
+        k = wrap(k + d, NSLOT);
+        if (k != skip && *song_slot_used(&song, k))
+            return k;
+    }
+    return -1;
+}
+
+static void double_say(void)
+{
+    const char *at = live.playing ? " AT THE BAR" : "";
+    if (live.dd_due == 2)
+        say("DOUBLE DROP OUT%s: BACK TO YOURS", at);
+    else if (live.dd || live.dd_due)
+        say("DOUBLE DROP WITH %c%s", 'A' + (live.dd_due ? live.dd_next : live.dd_slot), live.dd_due ? at : "");
+    else
+        say("DOUBLE DROP OFF");
+}
+
+/* with the slot it had last, or the next one saved after the one playing */
+void double_toggle(void)
+{
+    if (live.dd_due == 2) /* on its way out: stay */
+        engine_double(live.dd_slot);
+    else if (live.dd || live.dd_due)
+        engine_double(-1);
+    else {
+        int k = live.dd_slot;
+        if (k < 0 || k == live.cur_slot || !*song_slot_used(&song, k))
+            k = slot_after(live.cur_slot, 1, live.cur_slot);
+        if (k < 0) {
+            say("A DOUBLE DROP NEEDS ANOTHER SLOT SAVED (B+A ON SONG)");
+            return;
+        }
+        engine_double(k);
+    }
+    double_say();
+}
+
 static void slot_step(int d)
 {
+    if (live.dd || live.dd_due == 1) { /* the double drop's other slot */
+        int home = live.dd ? live.dd_home : live.cur_slot, k = slot_after(live.dd_due ? live.dd_next : live.dd_slot, d, home);
+        if (k >= 0)
+            engine_double(k), double_say();
+        return;
+    }
     int from = live.queued_slot >= 0 ? live.queued_slot : live.cur_slot, n = 0;
     for (int i = 0; i < NSLOT; i++)
         n += *song_slot_used(&song, i);
@@ -51,11 +101,7 @@ static void slot_step(int d)
         say("NO SLOTS SAVED YET: SAVE ONE WITH B+A ON A SONG SLOT");
         return;
     }
-    int k = from < 0 ? (d > 0 ? -1 : NSLOT) : from;
-    do
-        k = wrap(k + d, NSLOT);
-    while (!*song_slot_used(&song, k));
-    slot_load_say(k); /* (the journey off with it) */
+    slot_load_say(slot_after(from, d, -1)); /* (the journey off with it) */
 }
 
 static void energy_say(void)
@@ -188,6 +234,18 @@ void perfpop_button(int b)
         say("FILL INTO EACH %s: %s", jr_fill_name(song.jr_fill), what[song.jr_fill]);
         break;
     }
+    case JP_DOUBLE: {
+        static const uint8_t order[NJR_BARS + 1] = {JR_BARS_2, JR_BARS_4, JR_BARS_8, JR_BARS_16, DD_NEVER};
+        int i = 0;
+        while (i < NJR_BARS && order[i] != song.dd_bars)
+            i++;
+        song.dd_bars = order[clampi(i + d, 0, NJR_BARS)];
+        if (song.dd_bars == DD_NEVER)
+            say("DOUBLE DROP (B+SELECT): YOUR BREAKS, THEIR BASS");
+        else
+            say("DOUBLE DROP (B+SELECT): THEY TRADE EVERY %s", jr_bars_name(song.dd_bars));
+        break;
+    }
     case JP_MUTES:
         song.perf_beat = !song.perf_beat;
         say(song.perf_beat ? "MUTES LAND ON THE NEXT BEAT" : "MUTES AT ONCE");
@@ -197,10 +255,10 @@ void perfpop_button(int b)
 
 static void draw_perfpop(void)
 {
-    int w = 440, h = 52 + JP_N * 48, x = (SCREEN_W - w) / 2, y = 80;
+    int w = 440, h = 52 + JP_N * 48, x = (SCREEN_W - w) / 2, y = 60;
     pop_frame(x, y, w, h, C_PLAY);
-    gfx_text(x + 14, y + 12, "JOURNEY AND THE MUTES", C_TEXT, FONT_SMALL);
-    static const char *const nm[JP_N] = {"EVERY", "ORDER", "MIX", "FILL", "MUTES"};
+    gfx_text(x + 14, y + 12, "JOURNEY, MUTES, DOUBLE DROP", C_TEXT, FONT_SMALL);
+    static const char *const nm[JP_N] = {"EVERY", "ORDER", "MIX", "FILL", "MUTES", "TRADE"};
     for (int k = 0; k < JP_N; k++) {
         const char *val = "";
         switch (k) {
@@ -208,6 +266,7 @@ static void draw_perfpop(void)
         case JP_ORDER: val = jr_order_name(song.jr_order); break;
         case JP_MIX: val = jr_mix_name(song.jr_mix); break;
         case JP_FILL: val = jr_fill_name(song.jr_fill); break;
+        case JP_DOUBLE: val = song.dd_bars == DD_NEVER ? "NEVER" : jr_bars_name(song.dd_bars); break;
         case JP_MUTES: val = song.perf_beat ? "ON THE BEAT" : "AT ONCE"; break;
         }
         ui_field(x + 12, y + 40 + k * 48, w - 24, 40, jp_f == k, C_PLAY, nm[k], val, C_TEXT);
@@ -235,6 +294,60 @@ static void draw_tile(int v, int x, int y, int w, int h)
         text_c(x + w / 2, y + h - 30, due ? "UNMUTE.." : "MUTED", C_MUTE, FONT_SMALL);
     else if (due)
         text_c(x + w / 2, y + h - 30, "MUTE..", C_MUTE, FONT_SMALL);
+    else if (engine_double_theirs(v)) {
+        char from[8];
+        snprintf(from, sizeof from, "FROM %c", 'A' + live.dd_slot);
+        text_c(x + w / 2, y + h - 30, from, C_THEIRS, FONT_SMALL);
+    }
+}
+
+static void draw_journey(int x, int by, int bw, int bh, int bl)
+{
+    uint32_t jc = live.journey ? C_PLAY : C_LINE;
+    gfx_fill(x, by, bw, bh, C_PANEL);
+    gfx_rect(x, by, bw, bh, live.journey ? 2 : 1, jc);
+    gfx_text(x + 10, by + 8, "JOURNEY", live.journey ? C_PLAY : C_DIM, FONT_SMALL);
+    text_r(x + bw - 10, by + 8, bl ? "B+^" : live.journey ? "ON" : "OFF", live.journey ? C_PLAY : C_DIM, FONT_SMALL);
+    char l1[48], l2[48];
+    snprintf(l1, sizeof l1, "%s  %s  %s", jr_order_name(song.jr_order), jr_mix_name(song.jr_mix),
+             jr_bars_name(song.jr_bars));
+    gfx_text(x + 10, by + 36, l1, live.journey ? C_TEXT : C_DIM, FONT_SMALL);
+    if (live.journey && live.jr_due)
+        snprintf(l2, sizeof l2, "%c AT THE BAR LINE%s%s", live.jr_target >= 0 ? 'A' + live.jr_target : '-',
+                 live.jr_fill >= 0 ? ", " : "", live.jr_fill >= 0 ? fill_style_name(live.jr_fill) : "");
+    else if (live.journey && live.jr_left > 0)
+        snprintf(l2, sizeof l2, "NEXT IN %d BAR%s%s%s", live.jr_left, live.jr_left == 1 ? "" : "S",
+                 live.jr_fill >= 0 ? ", " : "", live.jr_fill >= 0 ? fill_style_name(live.jr_fill) : "");
+    else
+        snprintf(l2, sizeof l2, "%s", live.journey ? "FROM THE NEXT BAR" : "B+START: HOW IT GOES");
+    gfx_text(x + 10, by + 62, l2, live.journey && live.jr_fill >= 0 ? fill_style_rgb(live.jr_fill) : C_DIM, FONT_SMALL);
+}
+
+/* the double drop: whose breaks over whose bass, and when they trade */
+static void draw_double(int x, int by, int bw, int bh)
+{
+    char yours[4] = "-", l1[40], l2[40];
+    int home = live.dd ? live.dd_home : live.cur_slot, their = 'A' + (live.dd ? live.dd_slot : live.dd_next);
+    if (home >= 0)
+        yours[0] = (char)('A' + home);
+    gfx_fill(x, by, bw, bh, C_PANEL);
+    gfx_rect(x, by, bw, bh, 2, C_THEIRS);
+    gfx_text(x + 10, by + 8, "DOUBLE DROP", C_THEIRS, FONT_SMALL);
+    text_r(x + bw - 10, by + 8, live.dd ? "ON" : "..", C_THEIRS, FONT_SMALL);
+    if (live.dd && live.dd_side)
+        snprintf(l1, sizeof l1, "BREAKS %c  BASS %s", their, yours);
+    else
+        snprintf(l1, sizeof l1, "BREAKS %s  BASS %c", yours, their);
+    gfx_text(x + 10, by + 36, l1, live.dd ? C_TEXT : C_DIM, FONT_SMALL);
+    if (live.dd_due == 1 && live.dd)
+        snprintf(l2, sizeof l2, "%c AT THE BAR LINE..", 'A' + live.dd_next);
+    else if (live.dd_due)
+        snprintf(l2, sizeof l2, "%s AT THE BAR LINE..", live.dd_due == 1 ? "IN" : "OUT");
+    else if (song.dd_bars == DD_NEVER)
+        snprintf(l2, sizeof l2, "B+SELECT: OUT");
+    else
+        snprintf(l2, sizeof l2, "TRADE IN %d BAR%s", live.dd_left, live.dd_left == 1 ? "" : "S");
+    gfx_text(x + 10, by + 62, l2, live.dd_due ? C_TEXT : C_DIM, FONT_SMALL);
 }
 
 void draw_perform(void)
@@ -267,9 +380,13 @@ void draw_perform(void)
     for (int i = 0; i < NSLOT; i++) {
         int x = 120 + i * 51, w = 46, used = *song_slot_used(&song, i);
         int cur = live.cur_slot == i, q = live.queued_slot == i, t = live.journey && live.jr_target == i;
+        int dd = live.dd_due == 1 ? live.dd_next == i : live.dd && live.dd_slot == i;
+        cur |= live.dd && live.dd_home == i;
         gfx_fill(x, sy, w, 40, cur ? C_ACCENT : used ? C_PANEL2 : C_PANEL);
         if (q && (now_ms / 200) % 2)
             gfx_rect(x, sy, w, 40, 2, C_TEXT);
+        else if (dd && (!live.dd_due || (now_ms / 200) % 2))
+            gfx_rect(x, sy, w, 40, 3, C_THEIRS);
         else if (t)
             gfx_rect(x, sy, w, 40, 2, C_PLAY);
         else
@@ -278,26 +395,12 @@ void draw_perform(void)
         text_c(x + w / 2, sy + 9, l, cur ? 0x000000 : used ? C_TEXT : C_LINE, FONT_SMALL);
     }
 
-    /* the JOURNEY and the ANCHOR */
+    /* the JOURNEY (or the double drop, while it plays) and the ANCHOR */
     int by = sy + 54, bh = FOOTER_Y - by - 8, bw = 308;
-    uint32_t jc = live.journey ? C_PLAY : C_LINE;
-    gfx_fill(8, by, bw, bh, C_PANEL);
-    gfx_rect(8, by, bw, bh, live.journey ? 2 : 1, jc);
-    gfx_text(18, by + 8, "JOURNEY", live.journey ? C_PLAY : C_DIM, FONT_SMALL);
-    text_r(8 + bw - 10, by + 8, bl ? "B+^" : live.journey ? "ON" : "OFF", live.journey ? C_PLAY : C_DIM, FONT_SMALL);
-    char l1[48], l2[48];
-    snprintf(l1, sizeof l1, "%s  %s  %s", jr_order_name(song.jr_order), jr_mix_name(song.jr_mix),
-             jr_bars_name(song.jr_bars));
-    gfx_text(18, by + 36, l1, live.journey ? C_TEXT : C_DIM, FONT_SMALL);
-    if (live.journey && live.jr_due)
-        snprintf(l2, sizeof l2, "%c AT THE BAR LINE%s%s", live.jr_target >= 0 ? 'A' + live.jr_target : '-',
-                 live.jr_fill >= 0 ? ", " : "", live.jr_fill >= 0 ? fill_style_name(live.jr_fill) : "");
-    else if (live.journey && live.jr_left > 0)
-        snprintf(l2, sizeof l2, "NEXT IN %d BAR%s%s%s", live.jr_left, live.jr_left == 1 ? "" : "S",
-                 live.jr_fill >= 0 ? ", " : "", live.jr_fill >= 0 ? fill_style_name(live.jr_fill) : "");
+    if (live.dd || live.dd_due)
+        draw_double(8, by, bw, bh);
     else
-        snprintf(l2, sizeof l2, "%s", live.journey ? "FROM THE NEXT BAR" : "B+START: HOW IT GOES");
-    gfx_text(18, by + 62, l2, live.journey && live.jr_fill >= 0 ? fill_style_rgb(live.jr_fill) : C_DIM, FONT_SMALL);
+        draw_journey(8, by, bw, bh, bl);
 
     int ax = 8 + bw + 8, aw = SCREEN_W - 8 - ax;
     uint32_t ac = live.anchor ? 0x46b4ff : C_LINE;
@@ -323,6 +426,6 @@ const char *perform_hint(void)
     if (jp_open)
         return "^v:SETTING  X/Y:CHANGE  A/B:CLOSE";
     if (held[BTN_B])
-        return "B+ <>:SLOT  ^:JOURNEY  v:BACK  A:ANCHOR  START:HOW";
+        return "B+ <>:SLOT ^:JOURNEY v:BACK A:ANCHOR SEL:DOUBLE START:HOW";
     return "<^>v A:MUTE (HOLD)  X/Y:ENERGY  B:MORE  L1+R1:EDIT";
 }
