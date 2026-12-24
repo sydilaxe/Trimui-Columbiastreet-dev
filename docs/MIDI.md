@@ -35,7 +35,9 @@ they are plugged in. Everything below works from any page.
 | 1-4 | Break channels 1-4 | Note 36 (C1) is the first slice, 37 the second and so on, round again past the last slice (a 16-slice break repeats every 16 notes). The slice plays at the channel's PITCH, as loud as the key is struck. |
 | 5 | The bass | The key's pitch, with the channel's wave and filter, held while the key is down. A key played while another is held glides to it (the GLIDE setting). |
 
-The notes play over the pattern, whether or not the sequencer is running. A muted channel stays silent.
+The notes play over the pattern, whether or not the sequencer is running. A muted channel stays silent. Each note
+starts on the exact moment it came in, a fixed time later (the sound buffer and the output's own delay), so playing
+keeps its feel at any buffer size.
 
 ## Settings by CC
 

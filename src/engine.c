@@ -2850,18 +2850,23 @@ void engine_audition(int v)
     live.trig_count[v]++;
 }
 
-/* MIDI notes: queued by the MIDI thread, played by the audio thread at the
- * start of each block. Channels 1-4 play their break's slices, note 36 (C1)
+/* MIDI notes: queued by the MIDI thread with the time they came in, played by
+ * the audio thread on the frame that time falls on in the block's stretch of
+ * time (engine_note_time), so each sounds the same time after it was played,
+ * whatever the block. One with no time (the PADS pop-up), and every one when
+ * the block's time isn't known, plays at the block's start. Channels 1-4 play their break's slices, note 36 (C1)
  * the first and each note up the next, round again past the last; channel 5
  * plays the bass at the key's pitch, held while the key is. */
 #define NOTEQ 256
 static volatile uint32_t noteq[NOTEQ];
+static uint64_t noteq_t[NOTEQ]; /* CLOCK_MONOTONIC ns, 0: at once */
 static volatile unsigned noteq_w, noteq_r;
 static int bass_key = -1; /* the key the bass is holding, or -1 */
 
 /* the writers (the MIDI reader, the PADS pop-up on the main thread) take turns; the audio thread reads */
 static volatile char noteq_busy;
-void engine_note(int ch, int note, int vel)
+void engine_note(int ch, int note, int vel) { engine_note_at(ch, note, vel, 0); }
+void engine_note_at(int ch, int note, int vel, uint64_t t_ns)
 {
     if (ch < 0 || ch >= NV)
         return;
@@ -2869,39 +2874,62 @@ void engine_note(int ch, int note, int vel)
         ;
     if (noteq_w - noteq_r < NOTEQ) {
         noteq[noteq_w % NOTEQ] = (uint32_t)ch << 16 | (uint32_t)(note & 127) << 8 | (uint32_t)(vel & 127);
+        noteq_t[noteq_w % NOTEQ] = t_ns;
         __sync_synchronize();
         noteq_w++;
     }
     __atomic_clear(&noteq_busy, __ATOMIC_RELEASE);
 }
 
-static void notes_play(void)
+/* the next block's stretch of time (0 ns a frame: not known), for that block only */
+static uint64_t note_t0;
+static double note_npf;
+void engine_note_time(uint64_t t0_ns, double ns_per_frame) { note_t0 = t0_ns, note_npf = ns_per_frame; }
+
+/* the frame of this block the next note waiting falls on; frames: none in this block */
+static int note_due(int frames)
 {
-    while (noteq_r != noteq_w) {
-        __sync_synchronize();
+    if (noteq_r == noteq_w)
+        return frames;
+    __sync_synchronize();
+    uint64_t t = noteq_t[noteq_r % NOTEQ];
+    if (note_npf <= 0.0 || t <= note_t0)
+        return 0;
+    double f = (double)(t - note_t0) / note_npf;
+    return f < frames ? (int)f : f > frames + 2.0 * sr ? 0 : frames; /* (a time that can't be right: at once) */
+}
+
+/* the notes due by frame n; returns the next one's frame */
+static int notes_play(int n, int frames)
+{
+    int due;
+    while ((due = note_due(frames)) <= n && due < frames) {
         uint32_t m = noteq[noteq_r % NOTEQ];
+        uint64_t t = noteq_t[noteq_r % NOTEQ];
         __sync_synchronize();
         noteq_r++;
         int v = (int)(m >> 16), note = (int)(m >> 8 & 127), vel = (int)(m & 127);
+        int stale = note_npf > 0.0 && t && t + 1000000000ull < note_t0; /* it waited out a silence (no output open) */
         if (v == V_BASS) {
-            if (vel > 0) {
+            if (vel > 0 && !stale) {
                 bass.soft = 0.f;
                 bass_note(note, 1, 0);
                 bass.gate_left = -1; /* held until the key is let go */
                 bass_key = note;
                 live.trig_count[V_BASS]++;
             }
-            else if (note == bass_key) {
+            else if (vel == 0 && note == bass_key) {
                 bass.gate_left = 0; /* lets go at the next sample */
                 bass_key = -1;
             }
             continue;
         }
-        if (vel > 0) {
+        if (vel > 0 && !stale) {
             brk_play(v, note - NOTE_SLICE0, 0, (float)song.pat.param[v][B_PITCH], vel / 127.f);
             live.trig_count[v]++;
         }
     }
+    return due;
 }
 
 static const int ppqn_values[NPPQN] = {1, 2, 4, 8, 16, 24, 32};
@@ -3000,7 +3028,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
     sps = sr * 15.f / song.bpm;
     if (step_phase > sps)
         step_phase = sps;
-    notes_play();
+    int note_n = notes_play(0, frames); /* the next note's frame */
 
     int any_solo = 0;
     for (int v = 0; v < NV; v++)
@@ -3106,6 +3134,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             if (fabsf(lx[v]) > in_pk[v])
                 in_pk[v] = fabsf(lx[v]);
         }
+        if (n >= note_n)
+            note_n = notes_play(n, frames);
         if (live.playing) {
             step_phase -= sync_rate;
             if (step_phase <= 0.0) {
@@ -3329,6 +3359,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         live.in_meter[v] = in_pk[v];
     if (live.playing)
         notes_release_due(engine_position(), 0); /* the notes out whose time is up */
+    note_npf = 0.0; /* the next block says its own */
 }
 
 /* ------------------------------------------------------------ song state */

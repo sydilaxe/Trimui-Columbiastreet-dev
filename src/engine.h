@@ -446,6 +446,10 @@ double brk_shape(int v, int slice, float *atk, float *rel);
 /* a MIDI note for channel ch (0-3 a break's slices, 4 the bass), velocity 0
  * a note off; any thread. Played at the start of the next block. */
 void engine_note(int ch, int note, int vel);
+/* the same, played on the frame t_ns (CLOCK_MONOTONIC) falls on; the audio thread says, before each
+ * engine_render, what stretch of time the block stands for (not said: notes play at its start) */
+void engine_note_at(int ch, int note, int vel, uint64_t t_ns);
+void engine_note_time(uint64_t t0_ns, double ns_per_frame);
 void engine_pad_repeat(int ch, int note, int rate);
 /* the PERFORM page, under the lock. JOURNEY on or off (on: from the next bar line, its first pattern the one
  * playing); the anchor dropped here (the pattern, its mutes and solos, the groove and feel, the slot, the energy

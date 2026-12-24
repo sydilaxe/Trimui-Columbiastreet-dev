@@ -2049,6 +2049,53 @@ int main(int argc, char **argv)
             midi_reset();
         }
 
+        { /* each note on the frame it came in on: the bass at each of several moments, in blocks of several
+           * sizes, starts the same number of frames after it was played */
+            static int16_t nb[1024 * 2];
+            static const int sizes[] = {64, 256, 480, 1024};
+            int lo = 1 << 30, hi = -1, order = 1;
+            for (int z = 0; z < 4; z++)
+                for (int k = 0; k < 7; k++) {
+                    song_default();
+                    engine_init(RATE);
+                    engine_set_playing(0);
+                    midi_reset();
+                    int bs = sizes[z], at = 1500 + 211 * k, first = -1;
+                    double npf = 1e9 / RATE;
+                    uint64_t base = 5000000000ull;
+                    uint32_t trig = live.trig_count[V_BASS];
+                    int sent = 0;
+                    for (int f = 0; f < 6000 && first < 0; f += bs) {
+                        if (!sent && at < f + bs) /* it comes in while this stretch of time passes */
+                            engine_note_at(V_BASS, 45, 100, base + (uint64_t)(at * npf) + 10), sent = 1;
+                        engine_note_time(base + (uint64_t)(f * npf), npf);
+                        engine_render(nb, bs);
+                        for (int i = 0; i < bs && first < 0; i++)
+                            if (nb[2 * i] || nb[2 * i + 1])
+                                first = f + i;
+                    }
+                    order &= first >= at && live.trig_count[V_BASS] == trig + 1;
+                    lo = first - at < lo ? first - at : lo, hi = first - at > hi ? first - at : hi;
+                }
+            /* one for a later block waits for it; one with no time plays at once */
+            song_default(), engine_init(RATE), engine_set_playing(0), midi_reset();
+            uint32_t t0 = live.trig_count[0];
+            engine_note_at(0, 36, 100, 5000000000ull + 7000000ull);
+            engine_note_time(5000000000ull, 1e9 / RATE);
+            engine_render(nb, 256); /* 5.3 ms */
+            int waits = live.trig_count[0] == t0;
+            engine_note_time(5000000000ull + (uint64_t)(256e9 / RATE), 1e9 / RATE);
+            engine_render(nb, 256);
+            waits &= live.trig_count[0] == t0 + 1;
+            engine_note(0, 36, 100);
+            engine_render(nb, 16);
+            waits &= live.trig_count[0] == t0 + 2;
+            printf("midi notes on their frame: first heard %d to %d frames after, in blocks of 64 to 1024 (want within 1: %d), "
+                   "a later one waits its block (want 1: %d)\n", lo, hi, order && hi - lo <= 1, waits);
+            song_default();
+            midi_reset();
+        }
+
         song_default();
         song.bpm = 120.f;
         engine_init(RATE);
