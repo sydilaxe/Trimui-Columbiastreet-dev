@@ -98,7 +98,9 @@ int ui_midi_note(int note); /* a bass note-on from MIDI: on the BASS page's RIFF
 /* BOUNCE (src/bounce.c): bars 0 the chain once round; the files go to bounce/ (bounce_set_dir) */
 void bounce_start(int bars);
 void bounce_poll(void);
+void bounce_quit(void); /* once the sound has stopped: what was caught is kept, the file waited for */
 const char *bounce_last(void);
+int bounce_busy(void); /* catching or writing */
 int bounce_writing(void);
 void bounce_set_dir(const char *d);
 /* for the test harness: the undo history, the PATTERN page's channel, the SONG page's stop */

@@ -47,6 +47,7 @@ extern int scene_on; /* the mute scene on (0, 1) or -1 */
 extern int b_used;   /* B was a modifier this press: letting go of it rolls no rhythm on PATTERN */
 
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a message on screen for a moment */
+void say_long(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* something lost or refused: up for 6 s */
 int ui_modal(void); /* (ui.h) the update prompt, the name pop-up or the MIDI pop-up is up: the buttons are theirs */
 static inline int wrap(int x, int n) { return (x % n + n) % n; }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
@@ -61,7 +62,6 @@ void chan_copy_here(int v);  /* B + L1: the channel v copied (-1: none here) */
 void chan_paste_here(int v); /* B + R1: the channel copied, on channel v, or into the SONG page's slot picked */
 int song_slot_picked(void); /* the SONG page's slot picked, or -1 */
 /* BOUNCE (src/bounce.c, the rest in ui.h): again while it catches stops it */
-int bounce_busy(void);
 void bounce_status(int len_pick, char *val, int n); /* len_pick 0 CHAIN, 1.. 4, 8, 16, 32 BARS */
 /* ui_undo.c: undo_begin before a press, undo_end after it keeps what it changed; undo_step(0) undoes, (1) redoes
  * (undo_forget, undo_count in ui.h) */

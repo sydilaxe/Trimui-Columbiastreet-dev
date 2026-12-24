@@ -579,7 +579,7 @@ enum { BNC_IDLE, BNC_ARMED, BNC_REC, BNC_DONE };
 void engine_bounce(int16_t *buf, int max, int bars, int chain);
 int engine_bounce_state(int *frames, int *bars_left);
 void engine_bounce_stop(void);
-void engine_bounce_reset(void); /* DONE back to IDLE, once the caller has the buffer */
+void engine_bounce_reset(void); /* back to IDLE: once DONE, or with the audio stopped */
 int engine_sample_rate(void);
 /* a few small changes to the song's pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), on
  * channels that are on; what changed, said in out (n bytes). Returns how many */

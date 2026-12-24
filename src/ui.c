@@ -86,6 +86,15 @@ void say(const char *fmt, ...)
     va_end(ap);
     toast_ms = 1400;
 }
+/* something lost or refused: long enough to be seen */
+void say_long(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(toast, sizeof toast, fmt, ap);
+    va_end(ap);
+    toast_ms = 6000;
+}
 
 /* ----------------------------------------------------------- the groove */
 

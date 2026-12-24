@@ -1434,6 +1434,7 @@ int main(int argc, char **argv)
         ua_stop();
     else if (dev)
         SDL_CloseAudioDevice(dev);
+    bounce_quit(); /* (the audio thread is done with its buffer) */
     SDL_Quit();
     breaks_free();
     perf_close();
