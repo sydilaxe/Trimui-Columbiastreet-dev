@@ -16,6 +16,25 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New in 0.11: time-stretch, filter envelopes and LFOs**
+- **FIT: STRETCH** (CHOP) keeps a break in time at its own pitch, and PITCH then moves only the pitch. **GRAIN** goes from SMOOTH
+  to fixed sizes down to 6 ms, for the metallic stretch of the old samplers.
+- **The breaks' filter** has RESO and an envelope (ENV, DECAY) each hit starts, and an **LFO** in time with the song, from 4 bars to
+  1/32, on the filter, pitch, level, pan or sample rate.
+- **The bass** has a filter envelope and a **WOBBLE** in time with the song.
+- CHOP is three columns now: hold B and press left / right to change column. Settings that do nothing as things are, are dimmed.
+- MIDI CCs 70-74 are the filter and the LFO, CC 26 the bass's ENV; CC 19 (FIT) now has three positions.
+- Everything new starts off, so your songs sound the same. **Songs saved by this version won't open in an older Columbia
+  Street.**
+
+**Also in 0.11**
+- **A less crowded SONG page**: ARRANGE is what you play; SETUP, below it, has a setting to a row, each with a line on what it
+  does. SWITCH is now beside TEMPO, and BOUNCE and SYNC are in SETUP.
+- **MIDI notes start on their exact moment**, a fixed time after they are played, whatever the buffer.
+- **IPAD USB** also has 4 and 8 channels each way (RECORD 4 CH / 8 CH, SAMPLE 4 CH / 8 CH).
+- The sampler's LINK source takes the sound of any Brick that sends (the other apps' new BRICK AUDIO row).
+- The updater is now the one every sydilaxe app shares. It takes over from the update after this one.
+
 **New in 0.10: PERFORM, the page to play on**
 - Columbia Street opens on it: a button for each channel's mute (tap, or hold to mute only while held), the pattern
   slots, and **ENERGY** on X / Y, one control over the whole beat, from thin and dark to rolling and driven.
