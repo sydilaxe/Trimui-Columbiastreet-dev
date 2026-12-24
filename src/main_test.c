@@ -1464,6 +1464,17 @@ static void test_motion(const char *out)
     song_default();
 }
 
+/* the engine's */
+static inline float softclip(float x)
+{
+    if (x > 3.f)
+        return 1.f;
+    if (x < -3.f)
+        return -1.f;
+    float x2 = x * x;
+    return x * (27.f + x2) / (27.f + 9.f * x2);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -4258,7 +4269,7 @@ int main(int argc, char **argv)
             }
             unsigned leave = k == 3 ? 0x7fu : 0;
             int bars = k == 1 ? 1 : 2, from = k == 1 ? 16 : 0, to = from + 16 * bars;
-            bounce_start(bars);
+            bounce_start(bars, 0);
             int at = 0, f_from = -1, f_to = -1, cur = live.step;
             while (at < RATE * 12) {
                 engine_render_mc(pcm, NULL, leave, 1);
@@ -4330,7 +4341,7 @@ int main(int argc, char **argv)
             snprintf(was, sizeof was, "%s", bounce_last());
             if (k == 1)
                 engine_render(pcm, 1); /* past the bar line */
-            bounce_start(2);
+            bounce_start(2, 0);
             if (k == 3) {
                 refused = !bounce_busy() && !live.playing;
                 continue;
@@ -4366,6 +4377,63 @@ int main(int argc, char **argv)
         printf("bounce at quit: part of one kept %d, one not begun leaves no file %d, one just done is waited for %d, a "
                "folder that can't be written refused %d, one gone meanwhile %d, unfinished files left %d (want 1: %d)\n",
                part, none, whole, refused, bad, tmps, part && none && whole && refused && bad && !tmps);
+        /* with stems: the same mix, a file as long for each source that sounded and none for one that didn't, and with
+         * nothing on the bus they add up to it */
+        {
+            static float sum[RATE * 12 * 2];
+            int n = 0, as_long = 1, files = 0, quiet, whole2 = 0;
+            double worst = 0;
+            bounce_set_dir(bd);
+            song_default();
+            engine_init(RATE);
+            engine_set_playing(0);
+            song.glue = 0, song.pat.mute[2] = 1, song.send[0] = 40, song.pan[1] = 60;
+            bounce_start(2, 1);
+            int at = 0;
+            for (; at < RATE * 12 && engine_bounce_state(&n, NULL) != BNC_DONE; at++)
+                engine_render(pcm, 1), heard[2 * at] = pcm[0], heard[2 * at + 1] = pcm[1];
+            bounce_poll();
+            for (int t = 0; t < 2000 && bounce_writing(); t++)
+                usleep(5000);
+            bounce_poll();
+            char sd[700], fp[800];
+            snprintf(sd, sizeof sd, "%s/%.9s", bd, bounce_last());
+            memset(sum, 0, sizeof sum);
+            static const char *const nm[] = {"BREAK1", "BREAK2", "BREAK3", "BREAK4", "BASS", "REVERB"};
+            for (int v = 0; v < 6; v++) {
+                snprintf(fp, sizeof fp, "%s/%s.wav", sd, nm[v]);
+                FILE *f = fopen(fp, "rb");
+                if (!f)
+                    continue;
+                files |= 1 << v;
+                fseek(f, 0, SEEK_END);
+                as_long &= ftell(f) == 44 + 4L * n;
+                fseek(f, 44, SEEK_SET);
+                int16_t s2[2];
+                for (int i = 0; i < n && fread(s2, 2, 2, f) == 2; i++)
+                    sum[2 * i] += s2[0] / 32767.f, sum[2 * i + 1] += s2[1] / 32767.f;
+                fclose(f);
+            }
+            quiet = !(files & 4);
+            /* the mix's drive and master on their sum */
+            snprintf(fp, sizeof fp, "%s/%s", bd, bounce_last());
+            FILE *f = fopen(fp, "rb");
+            if (f) {
+                fseek(f, 44, SEEK_SET);
+                int16_t s2[2];
+                float drive = 1.f + song.master_drive * 0.06f, master = song.master / 100.f;
+                master *= master * 1.3f;
+                for (int i = 0; i < n && fread(s2, 2, 2, f) == 2; i++, whole2++)
+                    for (int c = 0; c < 2; c++) {
+                        float x = softclip(softclip(sum[2 * i + c] * drive) / softclip(drive) * master);
+                        worst = fmax(worst, fabs(x - s2[c] / 32767.f));
+                    }
+                fclose(f);
+            }
+            printf("bounce with stems: files %x (3b), as long as the mix %d, a muted break has none %d, added up %.5f off the mix (want 1: %d)\n",
+                   files, as_long, quiet, worst, files == 0x3b && as_long && quiet && whole2 == n && n > 0 && worst < 0.001);
+            engine_set_playing(0);
+        }
         bounce_set_dir("bounce");
     }
     /* ---- the step sequencer, a lane at a time: B + START's pop-up switches the lane to steps (the same beat), sets

@@ -2588,12 +2588,14 @@ static void journey_bar(int s)
 }
 
 /* the bounce (engine_bounce): written by the caller only while IDLE or DONE, then by the audio */
-static int16_t *bnc_buf;
+static int16_t *bnc_buf, *bnc_stem[NSTEM]; /* bnc_stem[0] NULL: the mix alone */
 static volatile int bnc_state, bnc_stop;
 static int bnc_max, bnc_n, bnc_bars, bnc_chain, bnc_left;
 
-void engine_bounce(int16_t *buf, int max, int bars, int chain)
+void engine_bounce(int16_t *buf, int16_t *const *stems, int max, int bars, int chain)
 {
+    for (int v = 0; v < NSTEM; v++)
+        bnc_stem[v] = stems ? stems[v] : NULL;
     bnc_buf = buf, bnc_max = max, bnc_bars = bars < 1 ? 1 : bars, bnc_chain = chain, bnc_n = 0, bnc_left = bnc_bars;
     bnc_stop = 0;
     __sync_synchronize();
@@ -3424,7 +3426,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         mod_tick |= !n; /* (a block starts from the settings) */
         float L = 0.f, R = 0.f, verb_in = 0.f;
         float xL = 0.f, xR = 0.f; /* the lanes left out of the mix (on outputs of their own), for the bounce */
-        float *stem = stems ? stems + (size_t)n * STEM_W : NULL;
+        float bnc_st[STEM_W], *stem = stems ? stems + (size_t)n * STEM_W : bnc_state == BNC_REC && bnc_stem[0] ? bnc_st : NULL;
         if (stem)
             memset(stem, 0, sizeof(float) * STEM_W);
         for (int v = 0; v < NBRK; v++) {
@@ -3635,6 +3637,11 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 int bl = (int)(bL * 32767.f), br = (int)(bR * 32767.f);
                 bnc_buf[2 * bnc_n] = (int16_t)(bl > 32767 ? 32767 : bl < -32768 ? -32768 : bl);
                 bnc_buf[2 * bnc_n + 1] = (int16_t)(br > 32767 ? 32767 : br < -32768 ? -32768 : br);
+                for (int v = 0; bnc_stem[0] && stem && v < 2 * NSTEM; v++) {
+                    float s = stem[3 * (v >> 1) + 1 + (v & 1)] * (v < 2 * NV ? STEM_HEAD / STEM_PAIR : 1.f); /* as in the mix */
+                    int i = (int)(s * 32767.f);
+                    bnc_stem[v >> 1][2 * bnc_n + (v & 1)] = (int16_t)(i > 32767 ? 32767 : i < -32768 ? -32768 : i);
+                }
                 bnc_n++;
             }
             else

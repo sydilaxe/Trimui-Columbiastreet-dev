@@ -97,7 +97,7 @@ void ui_rec_note(int ch, int note); /* a MIDI note on (channel 0-4), played alre
 void ui_set_bass_row(int p); /* the BASS page's stop: -1 the riff's notes, 0.. the params (test harness) */
 int ui_midi_note(int note); /* a bass note-on from MIDI: on the BASS page's RIFF stop, written into the riff; 1 if it was */
 /* BOUNCE (src/bounce.c): bars 0 the chain once round; the files go to bounce/ (bounce_set_dir) */
-void bounce_start(int bars);
+void bounce_start(int bars, int stems); /* stems: each source's own file too, in bounce/BOUNCEnnn/ */
 void bounce_poll(void);
 void song_saves_poll(void); /* the song saves that have finished: said (ui_tick does it) */
 int song_auto_result(void); /* the song kept by itself (songsave.h): 1 saved, -1 not (song_error), 0 nothing new */

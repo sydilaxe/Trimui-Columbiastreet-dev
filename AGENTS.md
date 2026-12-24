@@ -121,7 +121,7 @@ follow the counts. Undo and redo (`src/ui_undo.c`) keep the bytes of `song` each
 switched since (`live.pat_gen`) leaves `song.pat` alone. Mutate (`pattern_mutate`, L2 + SELECT, CC 83), copy and paste
 of a channel (B + L1, B + R1, `src/ui_pattern.c`), the riff from MIDI channel 5 on the riff stop (`midi_take_note`,
 `ui_midi_note`) and the bounce (`engine_bounce`, frame-exact from a bar line; `src/bounce.c` writes `bounce/BOUNCEnnn.wav`
-on a thread) are checked by `make test` (`undo`, `chain endings`, `more styles`, `mutate`, `riff from keys`,
+on a thread, and with B + A the stems to `bounce/BOUNCEnnn/`) are checked by `make test` (`undo`, `chain endings`, `more styles`, `mutate`, `riff from keys`,
 `copy and paste`, `bounce`).
 
 v0.16 (`"CST4"`) appended to `Pattern` the step sequencer, a lane (channel) at a time: `step_seq[NV]` and each cell's
