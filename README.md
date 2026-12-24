@@ -24,7 +24,7 @@ It opens on **PERFORM**, the page to play on: a button for each channel's mute, 
 beat, a JOURNEY that wanders through your saved patterns with fills between them, and an ANCHOR to come back to.
 L1 + R1 takes you to the editing pages and back.
 
-**Latest release:** [v0.10.0](../../releases/tag/v0.10.0) · [all releases](../../releases) · each release has this manual as a PDF
+**Latest release:** [v0.11.0](../../releases/tag/v0.11.0) · [all releases](../../releases) · each release has this manual as a PDF
 
 ## Install
 
