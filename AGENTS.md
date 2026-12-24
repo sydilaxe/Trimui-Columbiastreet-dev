@@ -211,6 +211,10 @@ builds with `make VERSION=<tag without v>`, compiled in as `CS_VERSION`); `CS_VE
 README's **Latest release** line (CI checks). When you change the updater or the package
 layout, run `make update-test`.
 
+MIDI's notes land on their own frame: the reader's thread queues each with its arrival time (`engine_note_at`), the
+audio callback says what stretch of time a block stands for (`engine_note_time`, from brickio's `ua_block_time`), and
+`engine_render_mc` plays each on the frame it falls on. The harness's "midi notes on their frame" line checks it.
+
 ## Identity
 
 This repo is in the `sydilaxe` lane: commits are authored and pushed as `sydilaxe` (that account's

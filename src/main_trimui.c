@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "aclock.h"
+#include "blocktime.h"
 #include "breaks.h"
 #include "engine.h"
 #include "gfx.h"
@@ -132,6 +133,11 @@ static void audio_cb(void *ud, Uint8 *stream, int len)
     (void)ud;
     uint64_t t0 = perf_audio_begin(len / 4); /* the log's load and dropout counters */
     aclock_request(t0, len / 4);
+    static BlockTime bt; /* the notes on their own frames */
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    bt_update(&bt, (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec, len / 4, rate);
+    engine_note_time(bt.t0, bt.npf);
     render(NULL, (int16_t *)stream, len / 4, NULL, 0);
     perf_audio_output((const int16_t *)stream, len / 4); /* JUMP: a click made here */
     leds_audio((const short *)stream, len / 4);          /* the top bar's level meter (Brick Pro) */
@@ -177,6 +183,9 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
     unsigned leave = route_leave(&pl);
     uint64_t t0 = perf_audio_begin(frames);
     aclock_request(t0, frames);
+    uint64_t bt0; /* the time this block stands for: the MIDI notes on their own frames */
+    double npf;
+    ua_block_time(&bt0, &npf);
     for (int done = 0; done < frames;) {
         int n = frames - done < BIO_MAX ? frames - done : BIO_MAX;
         if (live_in)
@@ -184,6 +193,7 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
                 if (own[v] == v)
                     route_in(&pl, v, in + (size_t)done * (size_t)in_ch, in_ch, st[v], n);
         pthread_mutex_lock(&bio_mx);
+        engine_note_time(bt0 + (uint64_t)(done * npf), npf);
         render(live_in ? ins : NULL, s, n, sm, leave);
         pthread_mutex_unlock(&bio_mx);
         route_out(&pl, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);

@@ -166,12 +166,12 @@ int midi_take_note(int *ch, int *note)
     return 1;
 }
 
-static void message(void)
+static void message(uint64_t t_ns)
 {
     /* notes: channels 1-4 the breaks' slices, 5 the bass (a note on at
      * velocity 0 is a note off) */
     if ((status & 0xf0) == 0x90 || (status & 0xf0) == 0x80)
-        engine_note(status & 15, data[0], (status & 0xf0) == 0x90 ? data[1] : 0);
+        engine_note_at(status & 15, data[0], (status & 0xf0) == 0x90 ? data[1] : 0, t_ns);
     if ((status & 0xf0) == 0x90 && (status & 15) < NV && data[1] && noteq_w - noteq_r < NOTEQ) {
         noteq[noteq_w % NOTEQ] = (uint16_t)((status & 15) << 8 | (data[0] & 127));
         __sync_synchronize();
@@ -186,7 +186,7 @@ static void message(void)
 
 static pthread_mutex_t pmx = PTHREAD_MUTEX_INITIALIZER;
 
-static void feed_notes(const uint8_t *b, int n)
+static void feed_notes(const uint8_t *b, int n, uint64_t t_ns)
 {
     pthread_mutex_lock(&pmx);
     for (int i = 0; i < n; i++) {
@@ -208,7 +208,7 @@ static void feed_notes(const uint8_t *b, int n)
             continue;
         data[ndata++] = c;
         if (ndata >= data_len(status)) {
-            message();
+            message(t_ns);
             ndata = 0; /* running status: the same kind again */
         }
     }
@@ -221,14 +221,14 @@ void midi_feed(const uint8_t *b, int n, uint64_t t)
         init_clock(0);
     apply();
     mcio_feed(b, n, t);
-    feed_notes(b, n);
+    feed_notes(b, n, t * 1000);
 }
 
 /* a port's bytes, on brickio's reader thread (its clock hook has had the clock already) */
 static void on_raw(int dev, const uint8_t *b, int n, uint64_t t_ns, void *ud)
 {
-    (void)dev, (void)t_ns, (void)ud;
-    feed_notes(b, n);
+    (void)dev, (void)ud;
+    feed_notes(b, n, t_ns);
 }
 
 void midi_reset(void)
