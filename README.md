@@ -551,9 +551,10 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     of its group still sounding (and their rolls), as an open hat cut by a closed one, or two breaks taking
     turns without piling up.
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), B + A saves the
-  pattern into it, with its kept groove (a G marks the slot), R2 + Y clears it. Below them are the
-  CHAIN, the FILL row, TEMPO and the Wi-Fi SYNC mode (one row), the GROOVE row and the last row,
-  SWITCH, SONG, MIDI and START: left / right picks a setting, X / Y changes it.
+  pattern into it, with its kept groove (a G marks the slot), R2 + Y clears it. The page has two views, and up / down goes
+  from one into the other: **ARRANGE**, what you play (the slots, the CHAIN, FILL and REMIX, TEMPO and SWITCH, and the GROOVE), and below it
+  **SETUP**, a setting to a row (the SONG files, BOUNCE, the Wi-Fi SYNC mode, MIDI and START). Up from slot A is the bottom of SETUP.
+  Left / right picks along a row, X / Y changes what is picked.
   - **CHAIN** plays the slots as a song: up to 16 entries, each a slot for 1-16 bars, then the next, round
     again. A on CHAIN turns it on or off. **B + A on CHAIN records it** (CHAIN REC, the field red): from the next bar
     line, or from START when stopped, the slot playing, each slot you load and each mute scene you switch
@@ -567,7 +568,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead), and **SCENE**, a mute
     scene (M1 or M2) switched on as it starts, a red mark on the entry; R2 + Y takes it out; A on **+** adds one. Loading a slot by hand lets the chain go. It is saved with
     the song.
-  - **BOUNCE** (on the FILL row) writes the sound as you hear it to `bounce/BOUNCE001.wav` and on: X / Y pick
+  - **BOUNCE** (in SETUP) writes the sound as you hear it to `bounce/BOUNCE001.wav` and on: X / Y pick
     4, 8, 16 or 32 bars, or the CHAIN once round, and A starts it. Stopped, it plays from the top; playing,
     it starts at the next bar line (the CHAIN's, when the chain comes round to its first entry). It shows
     WAIT, then REC and the bar; A again stops it early and keeps what it has.
