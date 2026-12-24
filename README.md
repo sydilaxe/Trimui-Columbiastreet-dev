@@ -273,12 +273,12 @@ runs it, B or MENU closes it.
 | --- | --- |
 | OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name |
 | OUT CH, IN CH | The channel pair of a multichannel interface: the mix goes out on OUT CH, and a break's MAIN IN is IN CH |
-| CLOCK | An interface with more than one clock (the MCHStreamer ADAT): its own (INTERNAL) or its ADAT input's. Kept for that interface (`clock@<vendor:product>=` in `audio.txt`); CLOCK ... NOT LOCKED shows when the chosen clock isn't there |
 | BUFFER | AUTO or 32-2048 frames, with the delay it makes; A keeps the buffer running now (AUTO's, after it grew for an interface that needed more) as that interface's own |
 | LATENCY | A: the round trip, measured with a cable from the output to the input |
 | AUDIO MODE | The processor at full speed and interrupts off the audio cores: OFF at once, ON from the next start |
 | DRIVER | brickio's newer USB audio driver (NEW) or the kernel's own (BUILT-IN), from the next start |
 | WI-FI | Wi-Fi on or off now (audio mode only; see [Wi-Fi sync](#wi-fi-sync)) |
+| CLOCK, USB MIDI, IPAD USB | Shown when they apply: see below |
 
 Under **COLUMBIA STREET**, the app's own row: **ROUTING**, brickio's routing page (the same page as in
 TrimFX, RadioScan and HI5). Left / right step its presets, MIX ONLY (the default), STEMS and STEMS ONLY, and A
@@ -286,6 +286,29 @@ closes the pop-up and opens the page (see [Multichannel outputs](#multichannel-o
 
 Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
+
+<!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
+**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+
+- **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
+  (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
+  device at the other end of the optical cable must be on and sending.
+- **USB MIDI**, when the output is an interface with MIDI of its own: OFF leaves that interface's MIDI alone, notes and
+  clock both ways. It is for one whose MIDI makes the sound stall, such as the bluebox. Other MIDI devices keep working.
+- **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
+  - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
+    app plays on through its own output too.
+  - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
+    output.
+  - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
+  - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
+    starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
+    this is OFF again.
+  - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+
+CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
+`midi@<vendor:product>=off`.
+<!-- end brickio popup-rows -->
 
 ### The fill
 
