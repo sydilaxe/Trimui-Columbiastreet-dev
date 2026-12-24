@@ -1,6 +1,7 @@
 /* Pages, controls and drawing. Platform code feeds button edges and time. */
 #pragma once
 #include <stdint.h>
+#include "engine.h"
 #include <stdio.h>
 
 enum {
@@ -111,4 +112,18 @@ int mix_channel(void);
 void mix_set_row(int r);
 int chop_channel(void);          /* the CHOP page's channel */
 int ui_modal(void);              /* a pop-up has the buttons */ /* (the PATTERN page's channel; the test harness too) */
+/* the SONG page's stops, top to bottom, on two views the cursor goes between by itself: ARRANGE, what is played (slots A..J in two
+ * rows of five, then rows of fields, left / right picks one), and past its end SETUP, a setting to a row */
+enum {
+    SG_CHAIN = NSLOT, /* CHAIN (on / off), then its entries, then + */
+    SG_FILL,          /* FILL and REMIX, as they are set: A plays, B + START their pop-up */
+    SG_TEMPO,         /* TEMPO, SWITCH (when a slot or song comes in) */
+    SG_GRV,           /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
+    SG_SONG,          /* SETUP: the song files */
+    SG_BOUNCE,        /* X / Y its length, A starts */
+    SG_SYNC,
+    SG_MIDI,          /* A: the MIDI pop-up */
+    SG_START,
+    SG_N
+};
 void ui_set_song_row(int i);

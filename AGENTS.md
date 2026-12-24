@@ -70,6 +70,9 @@ pop-up (`namepop`, drawn and fed by `src/ui_chop.c`, `ui_modal()` while it is up
 or a break of a user set (not DIRT), renamed and moved into a set folder or a new one (`breaks_bank_file`,
 `breaks_bank_move`, keeping what followed the old name's first `_`); `make test` checks it (`name pop-up`).
 
+The SONG page is two views the cursor goes between by itself (`SG_*` in `src/ui.h`): ARRANGE, what is played, and SETUP, a
+setting to a row. A new setting goes in SETUP or a pop-up unless it is reached for while playing; an empty slot is an outline.
+
 The mute scenes (M1, M2: the mixer's mutes and solos, saved in the song after the v0.3 fields;
 F1 / F2, or R2 + L1 / R1 where there are no function buttons) live in `src/ui.c` and are new on the
 TrimUI; the Miyoo version doesn't have them yet, so its loader rejects a song saved here (this one

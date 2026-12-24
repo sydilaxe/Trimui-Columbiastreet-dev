@@ -19,23 +19,15 @@ static const char *const sync_mode_names[NSYNCMODE] = {"OFF", "AUTO", "LEAD", "F
 static int song_cur;
 int song_pending = -1; /* the song waiting for its set to load */
 
-/* song page stops: slots A..J (two rows of five), then the rows below them, top to bottom (each with its
- * fields, left / right picks one) */
-#define SG_COLS 5
-#define SG_CHAIN NSLOT       /* CHAIN (on / off), then its entries, then + */
-#define SG_FILL (NSLOT + 1)  /* FILL and REMIX, as they are set: A their pop-up; BOUNCE, X/Y its length, A starts */
-#define SG_TEMPO (NSLOT + 2) /* TEMPO, SYNC */
-#define SG_GRV (NSLOT + 3)   /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
-#define SG_PLAY (NSLOT + 4)  /* SWITCH ON, SONG, MIDI (its A: the MIDI pop-up), START */
-#define SG_N (NSLOT + 5)
+#define SG_COLS 5 /* of the slots */
+#define on_setup() (song_cur >= SG_SONG)
 static int ts_f, grv_f;
-static int play_f;
 static int chain_f; /* 0 CHAIN, 1 .. song.chain_n its entries, chain_n + 1 the + after them */
 static int fill_f;
 static int bnc_len = 2; /* BOUNCE: 0 the chain, 1.. 4, 8, 16, 32 bars */
 #define NBNC_LEN 5
 #define ROW_H 36    /* a row's height */
-#define ROW_STEP 41 /* from one row to the next */
+#define ROW_STEP 41 /* from one row of a pop-up to the next */
 /* song files songs/song01.sav .. song16.sav: the one picked, the one last
  * loaded or saved (-1), which exist (a bit each), and a save over one waiting
  * for a second B */
@@ -137,9 +129,6 @@ static void grv_action(int b, int repeats)
         say(song.breath ? "BREATH %d" : "NO BREATH", song.breath);
 }
 
-/* the SONG page's last row: SWITCH ON (when a slot or song switches in) and
- * SONG (the song files: X / Y picks one, A loads it, B saves the set to it,
- * a second B to save over one) */
 static const char *const midi_mode_names[NMIDIMODE] = {"AUTO", "SEND", "FOLLOW", "OFF"};
 
 /* Song n in: first its set of breaks, when it was saved with another one and
@@ -263,57 +252,58 @@ static void song_save_here(void)
     io_save = song_no;
 }
 
-static void play_action(int b, int repeats)
+/* SETUP: SONG (X / Y picks a file, A loads it, B + A saves to it), BOUNCE, SYNC, MIDI and START */
+static void setup_action(int b, int repeats)
 {
-    if (play_f == 3) { /* START: follow the clock's START / STOP, or the clock only */
-        if ((b == BTN_X || b == BTN_Y || b == BTN_A) && !repeats) {
-            song.midi_clock_only = !song.midi_clock_only;
-            say(song.midi_clock_only ? "START/STOP IGNORED: THE CLOCK ONLY" : "START/STOP FOLLOWED");
-        }
-        return;
-    }
-    if (play_f == 2) { /* MIDI: which way the clock goes over USB; A the MIDI pop-up */
-        if (b == BTN_A && !repeats) { /* (or B + START) */
-            mp_open = POP_MIDI, mp_f = 0;
-            return;
-        }
-        if ((b == BTN_X || b == BTN_Y) && !repeats) {
-            song.midi_mode = (uint8_t)wrap(song.midi_mode + (b == BTN_Y ? -1 : 1), NMIDIMODE);
-            static const char *const what[NMIDIMODE] = {"SENDS CLOCK, FOLLOWS ONE COMING IN", "SENDS CLOCK ALWAYS",
-                                                        "FOLLOWS CLOCK ONLY", "NO CLOCK"};
-            say("MIDI %s: %s", midi_mode_names[song.midi_mode], what[song.midi_mode]);
-        }
-        return;
-    }
-    if (play_f == 0) {
-        if ((b == BTN_X || b == BTN_Y || b == BTN_A) && !repeats) {
-            song.switch_div = (uint8_t)clampi(song.switch_div + (b == BTN_Y ? -1 : 1), 0, NSWITCH - 1);
-            say("SLOTS AND SONGS SWITCH ON THE NEXT %s", switch_name(song.switch_div));
-        }
-        return;
-    }
-    char p[512];
-    song_path(song_no, p, sizeof p);
-    switch (b) {
-    case BTN_X:
-    case BTN_Y:
-        song_no = clampi(song_no + (b == BTN_X ? 1 : -1), 0, NSONG - 1);
+    int change = b == BTN_X || b == BTN_Y, d = b == BTN_Y ? -1 : 1;
+    if (song_cur == SG_SONG && change) {
+        song_no = clampi(song_no + d, 0, NSONG - 1);
         song_confirm = -1;
-        break;
-    case BTN_A:
-        if (repeats)
-            break;
-        if (held[BTN_B]) {
+        return;
+    }
+    if ((!change && b != BTN_A) || repeats)
+        return;
+    switch (song_cur) {
+    case SG_SONG:
+        if (held[BTN_B])
             song_save_here();
-            break;
-        }
-        if (!(songs_there >> song_no & 1)) {
+        else if (!(songs_there >> song_no & 1))
             say("SONG %d IS EMPTY", song_no + 1);
+        else
+            song_open(song_no);
+        break;
+    case SG_BOUNCE:
+        if (held[BTN_B])
+            break;
+        if (!change)
+            bounce_start(bnc_len ? 2 << bnc_len : 0);
+        else if (!bounce_busy()) {
+            bnc_len = wrap(bnc_len + d, NBNC_LEN);
+            char v[24];
+            bounce_status(bnc_len, v, sizeof v);
+            say("BOUNCE: %s  (A: GO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
+        }
+        break;
+    case SG_SYNC:
+        song.sync_mode = wrap(song.sync_mode + d, NSYNCMODE);
+        engine_set_rate(1.0);
+        say(wifi_sync_held() && song.sync_mode != SYNC_OFF ? "WIFI SYNC  %s: OFF WITH USB AUDIO" : "WIFI SYNC  %s",
+            sync_mode_names[song.sync_mode]);
+        break;
+    case SG_MIDI: /* which way the clock goes over USB; A (or B + START) the MIDI pop-up */
+        if (!change) {
+            mp_open = POP_MIDI, mp_f = 0;
             break;
         }
-        song_open(song_no);
+        song.midi_mode = (uint8_t)wrap(song.midi_mode + d, NMIDIMODE);
+        static const char *const what[NMIDIMODE] = {"SENDS CLOCK, FOLLOWS ONE COMING IN", "SENDS CLOCK ALWAYS",
+                                                    "FOLLOWS CLOCK ONLY", "NO CLOCK"};
+        say("MIDI %s: %s", midi_mode_names[song.midi_mode], what[song.midi_mode]);
         break;
-
+    case SG_START: /* follow the clock's START / STOP, or the clock only */
+        song.midi_clock_only = !song.midi_clock_only;
+        say(song.midi_clock_only ? "START/STOP IGNORED: THE CLOCK ONLY" : "START/STOP FOLLOWED");
+        break;
     }
 }
 
@@ -419,22 +409,11 @@ static void chain_action(int b, int repeats)
     }
 }
 
-/* the FILL row: A plays the fill or the remix picked (B + START its pop-up); BOUNCE: X / Y its length, A goes */
+/* the FILL row: A plays the fill or the remix picked (B + START its pop-up) */
 static void fill_action(int b, int repeats)
 {
     if ((b != BTN_X && b != BTN_Y && b != BTN_A) || repeats || held[BTN_B])
         return;
-    if (fill_f == 2) { /* BOUNCE */
-        if (b == BTN_A)
-            bounce_start(bnc_len ? 2 << bnc_len : 0);
-        else if (!bounce_busy()) {
-            bnc_len = wrap(bnc_len + (b == BTN_X ? 1 : -1), NBNC_LEN);
-            char v[24];
-            bounce_status(bnc_len, v, sizeof v);
-            say("BOUNCE: %s  (A: GO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
-        }
-        return;
-    }
     if (b == BTN_A) {
         if (fill_f)
             remix_toggle();
@@ -448,9 +427,9 @@ static void fill_action(int b, int repeats)
 /* B + START: the pop-up of what's picked: the FILL's, the REMIX's, MIDI's, a chain entry's */
 int song_pop(void)
 {
-    if (song_cur == SG_FILL && fill_f < 2)
+    if (song_cur == SG_FILL)
         mp_open = fill_f ? POP_REMIX : POP_FILL;
-    else if (song_cur == SG_PLAY && play_f == 2)
+    else if (song_cur == SG_MIDI)
         mp_open = POP_MIDI;
     else if (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n)
         mp_open = POP_CHAIN, chain_pk = chain_f - 1;
@@ -730,10 +709,8 @@ void song_action(int b, int repeats)
             ts_f = wrap(ts_f + d, 2);
         else if (song_cur == SG_GRV)
             grv_f = wrap(grv_f + d, 4);
-        else if (song_cur == SG_PLAY)
-            play_f = wrap(play_f + d, 4);
         else if (song_cur == SG_FILL)
-            fill_f = wrap(fill_f + d, 3);
+            fill_f = wrap(fill_f + d, 2);
         else if (song_cur == SG_CHAIN)
             chain_f = wrap(chain_f + d, chain_fields());
         song_confirm = -1;
@@ -747,8 +724,8 @@ void song_action(int b, int repeats)
         fill_action(b, repeats);
         return;
     }
-    if (song_cur == SG_PLAY) {
-        play_action(b, repeats);
+    if (on_setup()) {
+        setup_action(b, repeats);
         return;
     }
     if (song_cur == SG_GRV) {
@@ -764,12 +741,8 @@ void song_action(int b, int repeats)
     }
     if (song_cur == SG_TEMPO) {
         if ((b == BTN_X || b == BTN_Y || b == BTN_A) && !repeats) {
-            song.sync_mode = wrap(song.sync_mode + (b == BTN_Y ? -1 : 1), NSYNCMODE);
-            engine_set_rate(1.0);
-            if (wifi_sync_held() && song.sync_mode != SYNC_OFF)
-                say("WIFI SYNC  %s: OFF WITH USB AUDIO", sync_mode_names[song.sync_mode]);
-            else
-                say("WIFI SYNC  %s", sync_mode_names[song.sync_mode]);
+            song.switch_div = (uint8_t)clampi(song.switch_div + (b == BTN_Y ? -1 : 1), 0, NSWITCH - 1);
+            say("SLOTS AND SONGS SWITCH ON THE NEXT %s", switch_name(song.switch_div));
         }
         return;
     }
@@ -861,126 +834,147 @@ static void draw_chain(int y)
     }
 }
 
-void draw_song(void)
+static void sync_status_name(char *val, int n)
 {
-    for (int i = 0; i < NSLOT; i++) {
-        int x = 8 + (i % SG_COLS) * 125, y = BODY_Y + 4 + (i / SG_COLS) * 66, w = 120, h = 62;
-        int sel = song_cur == i, used = *song_slot_used(&song, i);
-        int cur = live.cur_slot == i, queued = live.queued_slot == i;
+    const SyncStatus *ss = sync_status();
+    const char *mode = sync_mode_names[song.sync_mode];
+    if (song.sync_mode == SYNC_OFF)
+        snprintf(val, n, "OFF");
+    else if (wifi_sync_held())
+        snprintf(val, n, "%s  OFF: USB AUDIO", mode);
+    else if (ss->following)
+        snprintf(val, n, "%s  FOLLOWING %+.0fMS", mode, ss->offset_ms);
+    else if (ss->leading && ss->peers)
+        snprintf(val, n, "%s  LEADING %d", mode, ss->peers);
+    else
+        snprintf(val, n, "%s  ALONE", mode);
+}
+
+/* the clock over MIDI: blue while following one, green while sending one */
+static uint32_t midi_colour(void)
+{
+    int in = midi_following();
+    int out = live.playing && midi_ports() && !in && (song.midi_mode == MIDI_AUTO || song.midi_mode == MIDI_SEND);
+    return in ? 0x46b4ff : out ? C_PLAY : song.midi_mode == MIDI_OFF || !midi_ports() ? C_DIM : C_TEXT;
+}
+
+static void draw_slot(int i, int x, int y, int w, int h)
+{
+    int sel = song_cur == i, cur = live.cur_slot == i, queued = live.queued_slot == i, used = *song_slot_used(&song, i);
+    if (used || cur) /* an empty one is its outline */
         gfx_fill(x, y, w, h, cur ? gfx_mix(C_PANEL, C_ACCENT, 0.35f) : C_PANEL);
-        gfx_rect(x, y, w, h, sel ? 3 : 1, sel ? C_TEXT : queued ? C_ACCENT : C_LINE);
-        char s[4] = {(char)('A' + i), 0};
-        gfx_text(x + 8, y + 2, s, used ? C_TEXT : C_DIM, FONT_LARGE);
-        if (used) {
-            /* a sketch of the stored hit cells, and a G when it keeps a groove */
-            for (int v = 0; v < NV; v++) {
-                const Pattern *sp = song_slot(&song, i);
-                for (int k = 0; k < 16; k++)
-                    if (sp->cell[v][ROW_HIT].on && cell_hit(sp, v, ROW_HIT, k))
-                        gfx_fill(x + 34 + k * 5, y + 7 + v * 10, 4, 8, vcol[v]);
-            }
-            if (song.slot_groove[i][0] || song.slot_groove[i][1] || song.slot_feel[i][0] || song.slot_feel[i][1])
-                gfx_text(x + 10, y + h - 24, "G", C_GROOVE, FONT_SMALL);
-        }
-        else
-            text_c(x + w / 2 + 12, y + 20, "EMPTY", C_DIM, FONT_SMALL);
-        if (queued) {
-            gfx_fill_a(x + w - 48, y + h - 24, 44, 22, 0x000000, 200);
-            text_r(x + w - 6, y + h - 24, "NEXT", C_ACCENT, FONT_SMALL);
-        }
+    gfx_rect(x, y, w, h, sel ? 3 : 1, sel ? C_TEXT : queued ? C_ACCENT : C_LINE);
+    char s[4] = {(char)('A' + i), 0};
+    gfx_text(x + 8, y + 2, s, used ? C_TEXT : C_DIM, FONT_LARGE);
+    if (used) {
+        /* a sketch of the stored hit cells, and a G when it keeps a groove */
+        const Pattern *sp = song_slot(&song, i);
+        for (int v = 0; v < NV; v++)
+            for (int k = 0; k < 16; k++)
+                if (sp->cell[v][ROW_HIT].on && cell_hit(sp, v, ROW_HIT, k))
+                    gfx_fill(x + 34 + k * 5, y + 7 + v * 10, 4, 8, vcol[v]);
+        if (song.slot_groove[i][0] || song.slot_groove[i][1] || song.slot_feel[i][0] || song.slot_feel[i][1])
+            gfx_text(x + 10, y + h - 24, "G", C_GROOVE, FONT_SMALL);
     }
-    int y = BODY_Y + 138;
-    draw_chain(y);
-    y += ROW_STEP;
-    /* the fill and the remix, as set in their pop-up */
-    {
-        int row = song_cur == SG_FILL;
-        char fv[32];
-        snprintf(fv, sizeof fv, "%s  %s", fill_len_name(song.fill_len), fill_style_name(song.fill_style));
-        field(8, y, 202, row && fill_f == 0, C_SOLO, "FILL", fv, C_TEXT);
-        field(8 + 210, y, 202, row && fill_f == 1, C_SOLO, "REMIX", remix_style_name(song.remix_style), C_TEXT);
-        char bv[24];
-        bounce_status(bnc_len, bv, sizeof bv);
-        field(8 + 420, y, 202, row && fill_f == 2, C_SOLO, "BOUNCE", bv, bounce_busy() ? C_MUTE : C_TEXT);
-    }
-    y += ROW_STEP;
-    /* TEMPO and SYNC in one row */
-    for (int k = 0; k < 2; k++) {
-        char val[48];
-        if (k == 0)
-            snprintf(val, sizeof val, "%.1f BPM", song.bpm);
-        else {
-            const SyncStatus *ss = sync_status();
-            if (song.sync_mode == SYNC_OFF)
-                snprintf(val, sizeof val, "OFF");
-            else if (wifi_sync_held())
-                snprintf(val, sizeof val, "%s  OFF: USB AUDIO", sync_mode_names[song.sync_mode]);
-            else if (ss->following)
-                snprintf(val, sizeof val, "%s  FOLLOWING %+.0fMS", sync_mode_names[song.sync_mode], ss->offset_ms);
-            else if (ss->leading && ss->peers)
-                snprintf(val, sizeof val, "%s  LEADING %d", sync_mode_names[song.sync_mode], ss->peers);
-            else
-                snprintf(val, sizeof val, "%s  ALONE", sync_mode_names[song.sync_mode]);
-        }
-        field(8 + k * 316, y, 308, song_cur == SG_TEMPO && ts_f == k, C_ACCENT, k ? "SYNC" : "TEMPO", val, C_TEXT);
-    }
-    y += ROW_STEP;
-    /* the groove kept with the pattern */
-    {
-        int row = song_cur == SG_GRV;
-        static const char *const nm[4] = {"LOCK", "GHOSTS", "SWING", "BREATH"};
-        for (int k = 0; k < 4; k++) {
-            char val[16];
-            int l = song.groove_lock, g = song.groove_ghost, on;
-            if (k == 0)
-                on = l != 0, snprintf(val, sizeof val, l ? "%c%d" : "OFF", l > 0 ? 'B' : 'C', l > 0 ? l : -l);
-            else if (k == 1)
-                on = g != 0, snprintf(val, sizeof val, g ? "%c%d" : "OFF", g > 0 ? '>' : '<', g > 0 ? g : -g);
-            else if (k == 2)
-                on = song.swing != 0, snprintf(val, sizeof val, "%d%%", 50 + song.swing);
-            else
-                on = song.breath != 0, snprintf(val, sizeof val, song.breath ? "%d" : "OFF", song.breath);
-            field(8 + k * 157, y, 150, row && grv_f == k, C_GROOVE, nm[k], val, on ? C_GROOVE : C_DIM);
-        }
-    }
-    y += ROW_STEP;
-    /* when a slot or song switches in, and the song files */
-    {
-        int row = song_cur == SG_PLAY;
-        for (int k = 0; k < 4; k++) {
-            int x = 8 + k * 157, w = 150, sel = row && play_f == k;
-            char val[24];
-            if (k == 3)
-                field(x, y, w, sel, C_ACCENT, "START", song.midi_clock_only ? "IGNORE" : "FOLLOW",
-                      song.midi_clock_only ? C_ACCENT : C_TEXT);
-            else if (k == 2) {
-                /* LINK while Bricks follow this one (or it follows one); the mode blue
-                 * while following a clock, green while sending one */
-                int links = midi_links(), lf = link_follow_state();
-                int in = midi_following(), out = live.playing && midi_ports() && !in &&
-                                                  (song.midi_mode == MIDI_AUTO || song.midi_mode == MIDI_SEND);
-                field(x, y, w, sel, C_ACCENT, links || lf == 2 ? "LINK" : "MIDI",
-                      midi_mode_names[clampi(song.midi_mode, 0, NMIDIMODE - 1)],
-                      in ? 0x46b4ff : out ? C_PLAY : song.midi_mode == MIDI_OFF || !midi_ports() ? C_DIM : C_TEXT);
-            }
-            else if (k == 0)
-                field(x, y, w, sel, C_ACCENT, "SWITCH", switch_name(song.switch_div), C_TEXT);
-            else {
-                int next = live.queued_song != NULL;
-                /* orange: the song last loaded or saved; dim: nothing saved there yet */
-                int there = songs_there >> song_no & 1;
-                snprintf(val, sizeof val, "%d", song_no + 1);
-                field(x, y, w, sel, C_ACCENT, next ? "NEXT" : "SONG", val,
-                      song_no == song_cur_no ? C_ACCENT : there ? C_TEXT : C_DIM);
-                if (next) { /* NEXT in orange, the box too */
-                    gfx_rect(x, y, w, ROW_H, sel ? 2 : 1, C_ACCENT);
-                    gfx_text(x + 8, y + 7, "NEXT", C_ACCENT, FONT_SMALL);
-                }
-            }
-        }
+    if (queued) {
+        gfx_fill_a(x + w - 48, y + h - 24, 44, 22, 0x000000, 200);
+        text_r(x + w - 6, y + h - 24, "NEXT", C_ACCENT, FONT_SMALL);
     }
 }
 
+/* ARRANGE: the slots, the chain, and what plays with them */
+#define AR_STEP 44
+static void draw_arrange(void)
+{
+    for (int i = 0; i < NSLOT; i++)
+        draw_slot(i, 8 + (i % SG_COLS) * 125, BODY_Y + 4 + (i / SG_COLS) * 66, 120, 62);
+    char val[48];
+    int y = BODY_Y + 142, row = song_cur == SG_FILL;
+    draw_chain(y);
+    y += AR_STEP; /* the fill and the remix, as set in their pop-up */
+    snprintf(val, sizeof val, "%s  %s", fill_len_name(song.fill_len), fill_style_name(song.fill_style));
+    field(8, y, 308, row && fill_f == 0, C_SOLO, "FILL", val, C_TEXT);
+    field(324, y, 308, row && fill_f == 1, C_SOLO, "REMIX", remix_style_name(song.remix_style), C_TEXT);
+    y += AR_STEP, row = song_cur == SG_TEMPO;
+    snprintf(val, sizeof val, "%.1f BPM", song.bpm);
+    field(8, y, 308, row && ts_f == 0, C_ACCENT, "TEMPO", val, C_TEXT);
+    field(324, y, 308, row && ts_f == 1, C_ACCENT, "SWITCH", switch_name(song.switch_div), C_TEXT);
+    y += AR_STEP, row = song_cur == SG_GRV; /* the groove kept with the pattern */
+    static const char *const nm[4] = {"LOCK", "GHOSTS", "SWING", "BREATH"};
+    for (int k = 0; k < 4; k++) {
+        int l = song.groove_lock, g = song.groove_ghost, on;
+        if (k == 0)
+            on = l != 0, snprintf(val, sizeof val, l ? "%c%d" : "OFF", l > 0 ? 'B' : 'C', l > 0 ? l : -l);
+        else if (k == 1)
+            on = g != 0, snprintf(val, sizeof val, g ? "%c%d" : "OFF", g > 0 ? '>' : '<', g > 0 ? g : -g);
+        else if (k == 2)
+            on = song.swing != 0, snprintf(val, sizeof val, "%d%%", 50 + song.swing);
+        else
+            on = song.breath != 0, snprintf(val, sizeof val, song.breath ? "%d" : "OFF", song.breath);
+        field(8 + k * 157, y, 153, row && grv_f == k, C_GROOVE, nm[k], val, on ? C_GROOVE : C_DIM);
+    }
+    /* what is below: a word on it, and a bounce going on */
+    y += AR_STEP;
+    gfx_text(16, y, "v SETUP", C_DIM, FONT_SMALL);
+    if (bounce_busy()) {
+        char bv[24];
+        bounce_status(bnc_len, bv, sizeof bv);
+        snprintf(val, sizeof val, "BOUNCE %s", bv);
+        text_r(SCREEN_W - 16, y, val, C_MUTE, FONT_SMALL);
+    }
+    else {
+        snprintf(val, sizeof val, live.queued_song ? "NEXT: SONG %d" : "SONG %d", (live.queued_song || song_cur_no < 0 ? song_no : song_cur_no) + 1);
+        if (live.queued_song || song_cur_no >= 0)
+            text_r(SCREEN_W - 16, y, val, live.queued_song ? C_ACCENT : C_DIM, FONT_SMALL);
+    }
+}
+
+/* SETUP: a setting to a row, its name and value over a line on what it does */
+static void draw_setup(void)
+{
+    static const char *const what[SG_N - SG_SONG] = {
+        "SLOTS, MIXER, TEMPO AND SET, KEPT ON THE CARD",
+        "THE SOUND WRITTEN TO THE CARD AS A WAV",
+        "TEMPO AND BEAT OVER WI-FI WITH THE OTHER APPS",
+        "CLOCK OVER USB   A: NOTES OUT AND CLOCK OUT",
+        "WHAT A MIDI CLOCK'S START AND STOP DO HERE",
+    };
+    for (int k = 0; k < SG_N - SG_SONG; k++) {
+        int y = BODY_Y + 4 + k * 68, h = 62, sel = song_cur == SG_SONG + k;
+        const char *name = "SONG";
+        char val[48];
+        uint32_t c = C_TEXT;
+        switch (SG_SONG + k) {
+        case SG_SONG: /* orange: the song last loaded or saved; dim: nothing saved there yet */
+            snprintf(val, sizeof val, "%d%s", song_no + 1,
+                     live.queued_song ? "  NEXT" : song_no == song_cur_no ? "  THIS ONE" : songs_there >> song_no & 1 ? "" : "  EMPTY");
+            c = live.queued_song || song_no == song_cur_no ? C_ACCENT : songs_there >> song_no & 1 ? C_TEXT : C_DIM;
+            break;
+        case SG_BOUNCE: name = "BOUNCE", bounce_status(bnc_len, val, sizeof val), c = bounce_busy() ? C_MUTE : C_TEXT; break;
+        case SG_SYNC: name = "SYNC", sync_status_name(val, sizeof val); break;
+        case SG_MIDI: /* LINK while Bricks follow this one (or it follows one) */
+            name = midi_links() || link_follow_state() == 2 ? "LINK" : "MIDI";
+            snprintf(val, sizeof val, "%s", midi_mode_names[clampi(song.midi_mode, 0, NMIDIMODE - 1)]), c = midi_colour();
+            break;
+        default:
+            name = "START", snprintf(val, sizeof val, "%s", song.midi_clock_only ? "IGNORE" : "FOLLOW");
+            c = song.midi_clock_only ? C_ACCENT : C_TEXT;
+        }
+        gfx_fill(8, y, SCREEN_W - 16, h, sel ? C_PANEL2 : C_PANEL);
+        gfx_rect(8, y, SCREEN_W - 16, h, sel ? 2 : 1, sel ? C_ACCENT : C_LINE);
+        gfx_text(20, y + 8, name, C_TEXT, FONT_SMALL);
+        text_r(SCREEN_W - 20, y + 8, val, c, FONT_SMALL);
+        gfx_text(20, y + 34, what[k], C_DIM, FONT_SMALL);
+    }
+}
+
+void draw_song(void)
+{
+    if (on_setup())
+        draw_setup();
+    else
+        draw_arrange();
+}
 
 void ui_set_song_row(int i) { song_cur = clampi(i, 0, SG_N - 1), mp_open = POP_NONE, chain_f = 0; }
 
@@ -1011,7 +1005,7 @@ int song_repeatable(int b)
 {
     (void)b;
     return (song_cur == SG_TEMPO && ts_f == 0) || (song_cur == SG_GRV && grv_f != 2) ||
-           (song_cur == SG_PLAY && play_f == 1) || (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n);
+           song_cur == SG_SONG || (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n);
 }
 
 const char *song_hint(void)
@@ -1021,11 +1015,11 @@ const char *song_hint(void)
     if (song_cur < NSLOT)
         return "A:LOAD  B+A:SAVE  R2+Y:CLEAR  B+R1:PASTE";
     if (song_cur == SG_TEMPO)
-        return ts_f == 0 ? "<>:SETTING  X/Y:TEMPO  B+X/Y:10s  R2+X:TAP" : "<>:SETTING  X/Y:SYNC MODE";
+        return ts_f == 0 ? "<>:SETTING  X/Y:TEMPO  B+X/Y:10s  R2+X:TAP" : "<>:SETTING  X/Y:SWITCH ON";
     if (song_cur == SG_GRV)
         return "<>:SETTING  X/Y:+/-  B+X/Y:10s  A:OFF";
     if (song_cur == SG_FILL)
-        return fill_f == 2 ? "<>:SETTING  X/Y:LENGTH  A:BOUNCE / STOP" : "<>:SETTING  A:PLAY IT  B+START:SETTINGS";
+        return "<>:SETTING  A:PLAY IT  B+START:SETTINGS";
     if (song_cur == SG_CHAIN) {
         if (chain_f == 0)
             return engine_chain_rec_state(NULL) ? "B+A:END CHAIN REC" : "<>:ENTRY  A:CHAIN ON / OFF  B+A:REC";
@@ -1033,7 +1027,8 @@ const char *song_hint(void)
             return "<>:ENTRY  A:ADD A SLOT";
         return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+START:MORE  R2+Y:OUT";
     }
-    static const char *const play[4] = {"<>:SETTING  X/Y:SWITCH ON", "<>:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE",
-                                        "<>:SETTING  X/Y:MIDI CLOCK  A:MORE", "<>:SETTING  X/Y:FOLLOW / IGNORE START"};
-    return play[play_f];
+    static const char *const setup[SG_N - SG_SONG] = {
+        "^v:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE", "^v:SETTING  X/Y:LENGTH  A:BOUNCE / STOP", "^v:SETTING  X/Y:SYNC MODE",
+        "^v:SETTING  X/Y:MIDI CLOCK  A:MORE", "^v:SETTING  X/Y:FOLLOW / IGNORE START"};
+    return setup[song_cur - SG_SONG];
 }

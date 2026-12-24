@@ -2855,8 +2855,10 @@ int main(int argc, char **argv)
         void (*was_lock)(void) = ui_lock, (*was_unlock)(void) = ui_unlock;
         ui_lock = tl_lock, ui_unlock = tl_unlock, tl_watch = 1;
         ui_set_page(PAGE_SONG);
-        ui_button(BTN_UP, 1), ui_button(BTN_UP, 0);       /* from A up to the last row */
-        ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* SONG */
+        ui_set_song_row(0);
+        ui_button(BTN_UP, 1), ui_button(BTN_UP, 0); /* from A up to SETUP's last row, and up to its first */
+        for (int k = SG_START; k > SG_SONG; k--)
+            ui_button(BTN_UP, 1), ui_button(BTN_UP, 0);
         for (int k = 0; k < 2; k++)
             ui_button(BTN_X, 1), ui_button(BTN_X, 0); /* song 3 */
         song.bpm = 150.f;
@@ -3625,7 +3627,8 @@ int main(int argc, char **argv)
         song.breath = 0;
         /* the GROOVE row: from SWITCH / SONG up one row, right to SWING */
         ui_set_page(PAGE_SONG);
-        ui_button(BTN_UP, 1), ui_button(BTN_UP, 0);
+        ui_set_song_row(SG_SONG);
+        ui_button(BTN_UP, 1), ui_button(BTN_UP, 0); /* from SETUP back up to ARRANGE's GROOVE row */
         ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0);
         ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0);
         ui_button(BTN_X, 1), ui_button(BTN_X, 0);
@@ -3747,8 +3750,7 @@ int main(int argc, char **argv)
         /* on the page: the last row's third setting */
         song_default();
         ui_set_page(PAGE_SONG);
-        ui_button(BTN_DOWN, 1), ui_button(BTN_DOWN, 0); /* from the GROOVE row */
-        ui_button(BTN_RIGHT, 1), ui_button(BTN_RIGHT, 0); /* from SONG, where the song files test left it */
+        ui_set_song_row(SG_MIDI);
         ui_button(BTN_X, 1), ui_button(BTN_X, 0);
         int page = song.midi_mode == MIDI_SEND;
         ui_draw(fb);
@@ -3787,7 +3789,7 @@ int main(int argc, char **argv)
         song_default();
         engine_init(RATE);
         ui_set_page(PAGE_SONG);
-        PRESS(BTN_UP), PRESS(BTN_UP), PRESS(BTN_UP); /* the FILL row */
+        ui_set_song_row(SG_FILL);
         ui_button(BTN_B, 1), PRESS(BTN_START), ui_button(BTN_B, 0); /* B + START: its pop-up */
         int fill_open = songpop_is_open();
         PRESS(BTN_DOWN), PRESS(BTN_X); /* STYLE: CHOPS, and with it its SHAPE and CLIMB */
@@ -3890,7 +3892,7 @@ int main(int argc, char **argv)
         TAP(BTN_B);
         /* other pages: the MIX page's master, then undone */
         ui_set_page(PAGE_SONG);
-        ui_set_song_row(NSLOT + 2); /* TEMPO */
+        ui_set_song_row(SG_TEMPO);
         float bpm = song.bpm;
         TAP(BTN_X);
         int tempo = song.bpm != bpm;
@@ -4182,13 +4184,11 @@ int main(int argc, char **argv)
         printf("copy and paste: a break whole %d, the bass its cells %d, undone %d, into an empty slot %d, on CHOP %d; "
                "B+SELECT a new rhythm %d, B+A kept %d (want 1: %d)\n",
                brk, bass, undone, slot, chop, rolled, kept, brk && bass && undone && slot && chop && rolled && kept);
-        ui_set_song_row(NSLOT + 1); /* the FILL row, BOUNCE picked, for the screenshot */
-        TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        ui_set_song_row(SG_BOUNCE); /* for the screenshot */
         ui_draw(fb);
         char bp2[600];
         snprintf(bp2, sizeof bp2, "%s/bounce_row.ppm", out);
         write_ppm(bp2, fb);
-        TAP(BTN_LEFT), TAP(BTN_LEFT);
         ui_set_page(PAGE_PATTERN);
     }
     /* ---- bounce: from the top (stopped), or from the next bar line (playing), exactly its bars, the sound as it
@@ -4520,7 +4520,7 @@ int main(int argc, char **argv)
         engine_set_playing(0);
         /* the entry's pop-up: B + START on entry 2, TEMPO from 120 down one, B + X up 10 */
         ui_set_page(PAGE_SONG);
-        ui_set_song_row(NSLOT);
+        ui_set_song_row(SG_CHAIN);
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         WITH(BTN_B, BTN_START);
         song.chain_bpm[1] = 120;
@@ -4711,7 +4711,7 @@ int main(int argc, char **argv)
         ui_set_page(PAGE_SONG);
         for (int b = 0; b < BTN_COUNT; b++)
             ui_button(b, 0);
-        ui_set_song_row(NSLOT);
+        ui_set_song_row(SG_CHAIN);
         WITH(BTN_B, BTN_A); /* CHAIN REC armed */
         int armed = engine_chain_rec_state(NULL) == 1;
         engine_set_playing(1);
@@ -4831,7 +4831,7 @@ int main(int argc, char **argv)
         snprintf(qp, sizeof qp, "%s/footer_groove.ppm", out);
         write_ppm(qp, fb);
         ui_set_page(PAGE_SONG);
-        ui_set_song_row(NSLOT);
+        ui_set_song_row(SG_CHAIN);
         song.chain_n = 1;
         TAP(BTN_RIGHT);
         ui_draw(fb);
@@ -6133,7 +6133,7 @@ int main(int argc, char **argv)
                 ui_button(BTN_B, 1);
             for (int p = 0; p < PAGE_COUNT; p++) {
                 ui_set_page(p);
-                int rows = p == PAGE_CHOP ? 4 : p == PAGE_SONG ? NSLOT + 6 : 1;
+                int rows = p == PAGE_CHOP ? 4 : p == PAGE_SONG ? SG_N : 1;
                 for (int r = 0; r < rows; r++) {
                     if (p == PAGE_CHOP)
                         ui_set_chop_row(r - 3);
