@@ -928,12 +928,13 @@ from its `device/tui-brick*` controller maps), and updates from its device's `.m
 
 CI (`.github/workflows/build.yml`) builds both MustardOS packages with zig and runs the tests on
 every push.
-To publish a release, push a tag (`git tag v1.2.3 && git push origin v1.2.3`), or run the
-workflow from the Actions tab with the tag in `release_tag` (`v1.2.3` or `1.2.3`). The version
-comes from the tag: CI builds the release with `make package VERSION=1.2.3`, which the app
-compares with the latest release's tag to tell whether it's out of date, so there's nothing to
-bump first. A tag must be `v` and dotted numbers. Plain builds use `CS_VERSION` in `src/engine.h`
-(`make version` prints the version a build gets); keep it, and the README's **Latest release** line, at the latest release (CI checks the two match). Releases are full releases marked Latest, since the updater and `install.sh`
+To publish a release, set the new version in `CS_VERSION` (`src/engine.h`) and in the **Latest release** line at the
+top, merge that, then push a tag (`git tag v1.2.3 && git push origin v1.2.3`), or run the
+workflow from the Actions tab with the tag in `release_tag` (`v1.2.3` or `1.2.3`). CI
+builds the release with `make package VERSION=1.2.3`, which the app compares with the latest release's
+tag to tell whether it's out of date. A tag must be `v` and dotted numbers. Plain builds use `CS_VERSION`
+(`make version` prints the version a build gets). CI fails when the tag isn't that version, when the
+**Latest release** line differs from it, or when it is behind the newest tag. Releases are full releases marked Latest, since the updater and `install.sh`
 read GitHub's latest release, and that skips pre-releases. They have
 `ColumbiaStreet-mustardos-brick.muxapp` and `ColumbiaStreet-mustardos-brickpro.muxapp` attached, and the manual,
 `ColumbiaStreet-manual.pdf`, and `.github/release-notes.md` as their notes. Running again for the same tag replaces
