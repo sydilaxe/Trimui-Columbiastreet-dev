@@ -16,6 +16,41 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New in 0.10: PERFORM, the page to play on**
+- Columbia Street opens on it: a button for each channel's mute (tap, or hold to mute only while held), the pattern
+  slots, and **ENERGY** on X / Y, one control over the whole beat, from thin and dark to rolling and driven.
+- **JOURNEY** (B + up) plays your saved patterns by itself, whole, blended or spliced, with a fill into each one.
+- **ANCHOR** (B + A) marks a place to come back to: B + down returns to it on the next bar line.
+- **L1 + R1** together go to the page you edited last, and back.
+
+**Changed in 0.10: the buttons mean the same on every page**
+- D-pad picks, X / Y change, A does it, **B tapped mutes** the channel you're on. Holding B goes deeper: B + X / Y big
+  steps or the second setting, **B + A keeps it** (a slot, a song), **B + L1 / R1 copy / paste**, B + SELECT a new
+  rhythm, **B + START opens its pop-up**. R2 + Y clears. Hold B and the footer shows them.
+- So some have moved: on MIX, B mutes and A solos; on SONG, B + A saves a slot (it was X) or a song (it was B).
+
+**New in 0.10: step by step**
+- **Step locks**: in the SEQUENCER pop-up each HIT step can have its own SLICE, PITCH, CHANCE, ROLL, ALT and COND (every
+  other time round, in a fill, the first time ...). Hold L1 to erase steps as they pass.
+- **PADS** (L2 + R1): eight buttons play a channel live, with REC into its steps and REPEAT.
+- **CHAIN REC** (B + A on CHAIN) records the chain as you play it. An entry can have its own tempo, reached by a JUMP or
+  a GLIDE, and a mute scene.
+- **CHOKE** on MIX: a hit cuts the others of its group.
+- Five more slice modes: BACK, BOUNCE, SHUF, BEAT and KIT.
+- **The LEDs show what's coming**: green counts down the bar before a change, and white flashes as it lands.
+
+**Fixed in 0.10**
+- Songs from 0.9 and before load as they are. Songs saved now don't load in 0.9.
+- **Saving and loading never hold up the sound**, and a full SD card no longer costs your settings.
+- Song switching, position jumps from a MIDI clock, the end of a PERFORM hold, pasting and undo, from a full review.
+- Small text is brighter, and a picture that hasn't changed isn't sent to the screen again.
+- **The updater only installs from a server it can check**: it no longer goes on without certificates or over plain
+  HTTP. A set's ready-chopped banks now come with an update.
+- **iPad over USB**: the row says whether the iPad is there, and closing the app with it on lets go of the bottom port
+  (brickio 0.7.7).
+- The licences are in the package: the app's own code is MIT, and built with brickio the app as a whole is under the GPL.
+- The manual comes as a PDF with each release.
+
 **Held buttons repeat at the same pace as the other sydilaxe apps (brickio's shared controls)**
 - Hold the d-pad, X or Y and it repeats after 320 ms, the d-pad steadily, X / Y faster after a second and a half,
   the same as RadioScan, TrimFX, Jaffedrone, Conduit and HI5. The buttons themselves are unchanged: X up, Y down,
