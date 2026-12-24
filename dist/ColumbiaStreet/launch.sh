@@ -31,6 +31,8 @@ export LD_LIBRARY_PATH="/usr/lib:$LD_LIBRARY_PATH"
 #   CS_DRIVER=builtin  the Brick's own 4.9 USB audio driver, not Linux 5.15's (snd-usb-audio-bk.ko). A run with the
 #                      newer one that doesn't end cleanly writes driver-off.txt and turns it off: delete that file
 #                      to try it again
+#   CS_LATELOG=1       late.txt: where each late moment of a USB interface's sound came from (the run before's in
+#                      late-prev.txt), for finding dropouts
 #   CS_AUDIO_PATH=sdl  the old audio path (SDL, 512 frames, no input to sample from)
 #   CS_REC_OFFSET=3    the sampler's input later by 3 ms (or earlier: -3), trimmed by ear
 #   CS_SYNC_LATENCY=N  the output's latency in frames, for an interface whose converters add more

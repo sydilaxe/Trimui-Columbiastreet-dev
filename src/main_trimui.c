@@ -27,6 +27,7 @@
 #include "blocktime.h"
 #include "breaks.h"
 #include "engine.h"
+#include "duplex.h"
 #include "gfx.h"
 #include "leds.h"
 #include "link.h"
@@ -89,10 +90,12 @@ static int rate, bufsz;
 /* the UI's and MIDI's edits against the audio callback; dev_mx keeps the
  * device from being swapped (USB audio plugged in) while one is held */
 static pthread_mutex_t dev_mx = PTHREAD_MUTEX_INITIALIZER;
-static void lock(void)
+static const void *volatile lock_at; /* where the lock was last taken (late.txt, CS_LATELOG=1) */
+static __attribute__((noinline)) void lock(void)
 {
     if (use_bio) {
         pthread_mutex_lock(&bio_mx);
+        lock_at = __builtin_return_address(0);
         return;
     }
     pthread_mutex_lock(&dev_mx);
@@ -193,13 +196,20 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
             for (int v = 0; v < RT_NREC; v++)
                 if (own[v] == v)
                     route_in(&pl, v, in + (size_t)done * (size_t)in_ch, in_ch, st[v], n);
-        pthread_mutex_lock(&bio_mx);
+        dx_mark("inputs");
+        if (pthread_mutex_trylock(&bio_mx) != 0) { /* the screen or MIDI has it: who, for the record of late moments */
+            dx_waited(bio_mx.__data.__owner, lock_at);
+            pthread_mutex_lock(&bio_mx);
+        }
+        dx_mark("lock");
         engine_note_time(bt0 + (uint64_t)(done * npf), npf);
         render(live_in ? ins : NULL, s, n, sm, leave);
         pthread_mutex_unlock(&bio_mx);
+        dx_mark("engine");
         route_out(&pl, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
         perf_audio_output(s, n);
         leds_audio(s, n);
+        dx_mark("outputs");
         done += n;
     }
     if (g0 < 1.f || g1 < 1.f) /* a change of routing: out over 10 ms, changed while silent, back in over 10 ms */
