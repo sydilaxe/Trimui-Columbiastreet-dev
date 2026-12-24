@@ -205,7 +205,7 @@ void draw_bass(void)
     float m = meter_disp[V_BASS];
     gfx_fill(8, y0 + 92, 624, 6, C_PANEL2);
     gfx_fill(8, y0 + 92, (int)(624 * fminf(1.f, m)), 6, col);
-    draw_params(V_BASS, NBASS_P, NULL, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 46);
+    draw_params(V_BASS, NBASS_P, NULL, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 34);
 }
 
 const char *bass_hint(void)

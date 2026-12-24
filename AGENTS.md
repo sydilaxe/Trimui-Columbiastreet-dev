@@ -170,6 +170,14 @@ BOUNCE, SHUF (`BrkCh.deck`), BEAT and KIT (by the slices' tags), after the four 
 Miyoo harness's) starts on PATTERN (`ui_set_page`); `make test` checks the rest (`perform`, `energy`, `anchor and
 journey`, `sample modes`).
 
+v0.19 (`"CST6"`) widened the channels' params again (`NP` 24, was `NP_V18` 16; the bass's own `NBASS_P` 16, was 12): FIT
+STRETCH and its GRAIN (`Head.stretch`: two crossfading grains read at the slice's own pitch while `pos` keeps the song's time;
+SMOOTH places each where it best matches the one before, `grain_match`; no grain reads past the slice), RESO, the filter's
+envelope (`BrkCh.env`, started by every hit in `brk_play_ex`) and the LFO (`lfo_at`, from the song's position, so a bar plays the
+same each time), applied every `MOD_N` samples by `brk_mod` and `bass_mod`. `song_upgrade` gives an older song the new params'
+defaults (not all 0: `ParamDef.def`). With them at their defaults the sound is as before; `make test` checks them
+(`stretch`, `filter and LFO`) and writes `stretch.wav` to listen to.
+
 The buttons follow one grammar on every page and pop-up (README's "The buttons"; `ui_button` / `action` in `src/ui.c`):
 the d-pad picks, X / Y change, A does, B tapped mutes the channel you're on (`b_tap`, on B's release when nothing used
 it as the shift: `b_used`; in a pop-up it closes it, `pop_route`), B + X / Y the second setting or big steps, B + d-pad

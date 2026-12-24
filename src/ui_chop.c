@@ -276,23 +276,28 @@ static void recut_action(int b)
         say("%s CUT AT %s: %d SLICES", bk->name, chop_name(style), bk->nslices);
 }
 
-/* the CHOP page's params as laid out: the first column picks and plays the
- * slice, the second shapes it (LENGTH, GATE, ATTACK, RELEASE) and colours it */
+/* the CHOP page's params as laid out: the first column picks the slice and its pitch, the second plays and shapes it
+ * and colours it, the third is its filter and what moves it */
 static const int8_t chop_order[NP] = {
-    B_BANK, B_SLICE, B_MODE, B_RANGE, B_PITCH, B_FIT, B_ROLL, B_ALT,
-    B_LEN,  B_GATE,  B_ATK,  B_REL,   B_TONE,  B_BITS, B_RATE, B_COMP,
+    B_BANK, B_SLICE, B_MODE, B_RANGE, B_PITCH, B_FIT,   B_GRAIN, B_ROLL,
+    B_ALT,  B_LEN,   B_GATE, B_ATK,   B_REL,   B_BITS,  B_RATE,  B_COMP,
+    B_TONE, B_RESO,  B_ENV,  B_DECAY, B_LFO,   B_SHAPE, B_DEPTH, B_TO,
 };
 #define CHOP_ROWS 8
+
+static int chop_at(int p)
+{
+    for (int i = 0; i < NP; i++)
+        if (chop_order[i] == p)
+            return i;
+    return p;
+}
 
 /* the stop dir away from p, up or down the page: the stops above the params
  * (SAMPLE, CHOP, SET), then the params in chop_order */
 static int chop_step(int p, int dir)
 {
-    int at = p;
-    if (p >= 0)
-        for (int i = 0; i < NP; i++)
-            if (chop_order[i] == p)
-                at = i;
+    int at = p < 0 ? p : chop_at(p);
     at = wrap(at - CHOP_TOP + dir, NP - CHOP_TOP) + CHOP_TOP;
     return at < 0 ? at : chop_order[at];
 }
@@ -320,8 +325,13 @@ void chop_action(int b, int repeats)
         if (chop_p == -1 && breaks_nsets() && (set_pick < 0 || breaks_switch_state() == SWITCH_IDLE))
             set_pick = breaks_set_current() >= 0 ? breaks_set_current() : 0;
         break;
-    case BTN_LEFT: chop_v = wrap(chop_v - 1, NBRK); break;
-    case BTN_RIGHT: chop_v = wrap(chop_v + 1, NBRK); break;
+    case BTN_LEFT:
+    case BTN_RIGHT:
+        if (held[BTN_B] && chop_p >= 0) /* B + left / right: the next column */
+            chop_p = chop_order[wrap(chop_at(chop_p) + (b == BTN_RIGHT ? CHOP_ROWS : -CHOP_ROWS), NP)];
+        else
+            chop_v = wrap(chop_v + (b == BTN_RIGHT ? 1 : -1), NBRK);
+        break;
     case BTN_X: adjust_param(chop_v, chop_p, +1, repeats); break;
     case BTN_Y: adjust_param(chop_v, chop_p, -1, repeats); break;
     case BTN_A: engine_audition(chop_v); break;
@@ -525,7 +535,7 @@ void draw_chop(void)
         snprintf(info, sizeof info, "SLICE %d", ls + 1);
         text_r(SCREEN_W - 10, iy, info, vcol[v], FONT_SMALL);
     }
-    draw_params(v, NP, chop_order, chop_p, 8, wy + wh + 28, 316, CHOP_ROWS, 26);
+    draw_params(v, NP, chop_order, chop_p, 8, wy + wh + 28, 211, CHOP_ROWS, 26);
 }
 
 static void np_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud, gfx_fill(x, y, w, h, rgb); }
@@ -550,5 +560,5 @@ const char *chop_hint(void)
         return held[BTN_B] ? "B+ A or START:NAME IT, MOVE IT" : "X/Y:CUT IT AGAIN, LIVE  A:PLAY  B+A:NAME / MOVE";
     if (chop_p < 0)
         return "^v:PARAMS  X/Y:PICK A SET (OR + NEW)  A:LOAD IT  B:MUTE";
-    return held[BTN_B] ? "B+ X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "<>:CHANNEL  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
+    return held[BTN_B] ? "B+ <>:COLUMN  X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "<>:CHANNEL  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
 }

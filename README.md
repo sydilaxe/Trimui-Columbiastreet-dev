@@ -505,17 +505,26 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     another (never the same slice twice running). BEAT holds one a beat (SLICE on the first, the next on the
     second...). KIT plays them by kind: a kick slice on beats 1 and 3, a snare on 2 and 4, a hat between,
     a different one of each each bar (SLICE where the break has none of the kind).
-  - **PITCH** in semitones. **FIT** speeds the break up or slows it down to the tempo, as
-    jungle does.
+  - **PITCH** in semitones. **FIT** keeps the break to the tempo: ON speeds it up or slows it down, its pitch
+    with it, as jungle does; **STRETCH** keeps its own pitch, whatever the tempo, and PITCH then moves the pitch
+    alone. **GRAIN** is how it is stretched: SMOOTH joins the pieces where they match, and a fixed size, 90 ms
+    down to 6, gives the metallic stretch of the old samplers, the smaller the harder.
   - **ROLL** is the ratchet count, **ALT** what the ALT cell does.
-  - The right-hand column shapes the slice. **LENGTH** cuts it short. **GATE** cuts every hit at
+  - The middle column shapes the slice and colours it. **LENGTH** cuts it short. **GATE** cuts every hit at
     most a 1/32, 1/16 or 1/8 long, whatever the slice, for choppy edits without setting lengths.
     **ATTACK** fades each hit in and **RELEASE** lets it decay, each in % of the length it plays
     (after LENGTH and GATE), so the shape follows the slice as you shorten it; together over 100%
     they meet in a peak. OFF and OFF play the slice as it is. While any of them is set, the
     waveform dims each slice past where it is cut, and a box in its corner draws the shape of
     a hit of SLICE. Ghost notes and rolls are shaped too.
-  - **FILTER**: left of OPEN is a low-pass, right a high-pass.
+  - The right-hand column is the filter and what moves it (hold B, left / right: the next column). **FILTER**: left
+    of OPEN is a low-pass, right a high-pass. **RESO** its resonance. **ENV** is how far each hit opens it (above
+    0) or closes it (below), as loud as the hit is, and **DECAY** how long it takes to come back: 10 ms to 2 s.
+    With the live input through the channel (IN), the hits play its filter too.
+  - **LFO**: a movement in time with the song, a cycle every 4 bars down to every 1/32. **SHAPE**: SINE, TRI, SAW,
+    SQUARE or RANDOM (a new value each cycle, the same at the same place in the song). **DEPTH**: how much, OFF at 0.
+    **TO**: what it moves, the FILTER, the PITCH (low down a vibrato, at 100 an octave each way), the LEVEL, the PAN
+    or CRUSH (the RATE, lower). A setting that does nothing as the others stand is dimmed.
   - **BITS**: 24 down to 1. **RATE**: sample-rate reduction down to 1.5 kHz.
   - **COMP**: 0 is off; higher lowers the threshold and raises the ratio together (to -36 dB
     and 8:1, 2 ms attack), with make-up gain. The bar under it shows the gain reduction.
@@ -528,7 +537,9 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   MIDI channel 5 while the riff's notes are up go into it, one after the other from the note picked (on
   **+**, one more), an octave at a time into its range. LENGTH is the note length in 16ths, or HOLD. Also GLIDE, CUTOFF,
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
-  octave down, slide, rest).
+  octave down, slide, rest). **ENV** opens the filter (or closes it, below 0) on each note and **DECAY** is how
+  long it takes to come back; a note glided to doesn't start it again. **WOBBLE** moves the filter in time with the
+  song, a cycle every 4 bars down to every 1/32, as far as **DEPTH** says.
 - **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN, TRIM and CHOKE) and the master
   (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). B mutes, A solos; B + X / Y change
   in 10s (PAN in 25s); R2 + L1 / R1

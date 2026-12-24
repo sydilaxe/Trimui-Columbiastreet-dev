@@ -1109,6 +1109,16 @@ void ui_field(int x, int y, int w, int h, int sel, uint32_t ring, const char *na
         text_r(x + w - 8, ty, val, vc, FONT_SMALL);
 }
 
+/* a setting that does nothing as the others stand: GRAIN with no STRETCH, DECAY with no ENV, an LFO with no DEPTH */
+static int param_idle(int v, int p)
+{
+    const int *P = song.pat.param[v];
+    if (v == V_BASS)
+        return (p == S_DECAY && !P[S_ENV]) || (p == S_WOBBLE && !P[S_DEPTH]);
+    return (p == B_GRAIN && P[B_FIT] != FIT_STRETCH) || (p == B_DECAY && !P[B_ENV]) ||
+           ((p == B_LFO || p == B_SHAPE || p == B_TO) && !P[B_DEPTH]);
+}
+
 void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int colw, int rows, int rowh)
 {
     for (int i = 0; i < n; i++) {
@@ -1121,7 +1131,7 @@ void draw_params(int v, int n, const int8_t *order, int sel, int x0, int y0, int
         gfx_text(x + 8, y + (rowh - 4 - 22) / 2, param_def(v, p)->name, s ? C_TEXT : C_DIM, FONT_SMALL);
         char val[24];
         param_format(v, p, val, sizeof val);
-        text_r(x + colw - 18, y + (rowh - 4 - 22) / 2, val, C_TEXT, FONT_SMALL);
+        text_r(x + colw - 18, y + (rowh - 4 - 22) / 2, val, param_idle(v, p) && !s ? C_DIM : C_TEXT, FONT_SMALL);
         /* the compressor's gain reduction under its value */
         if (v < NBRK && p == B_COMP && song.pat.param[v][B_COMP]) {
             float gr = fminf(1.f, live.gr[v] / 18.f);
