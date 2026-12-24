@@ -307,32 +307,35 @@ static void from_float(const float *src, int fmt, void *dst, size_t n)
  * frame longer (stretched, on a curve through its samples) until it's half a period again, what a start leaves
  * (prime). Gone all at once, it's put back in one go, in silence: a gap of that length, once.
  * An app that is late has the input it hasn't read yet to come: that is counted in, so lateness alone adds nothing
- * (it would be latency, for good). Some is there after each read anyway, by where the packets fall: its least over
- * the last 8 periods or more is left out, taken only while the output holds something: an app catching up has
- * much waiting for longer than that, and it isn't the packets' doing.
+ * (it would be latency, for good). Some is there after most reads anyway, by where the packets fall (a period of 64
+ * from packets of 48: none, 16 or 32), and the output holds that much less then, on time or not: the most there was
+ * over the last 8 periods is left out. A whole period waiting is an app catching up, not the packets' doing.
  * With an input only: without one, the output's own pace is the loop's */
 #define LEAST_N 8
-static int least_n, topping, odd;
-static sframes least, spare, spare_now; /* the hold's least; the input always there after a read, and this window's */
+static int least_n, spare_n, topping, odd;
+static sframes least, spare, spare_now; /* the hold's least; the input there after a read on time, at most, and this window's */
 static float *sbuf;                   /* a period and a frame */
 static int longer;                    /* this period: a frame longer */
 static atomic_uint added;             /* frames put in, all told */
-static void hold_reset(void) { least_n = 0, topping = 0, odd = 0, spare = 0; }
+static void hold_reset(void) { least_n = 0, spare_n = 0, topping = 0, odd = 0, spare = 0; }
 
 /* the output's hold before this write (left), with the input waiting (more): what the hold comes to, 0 or less when it's
  * drained. topping is whether to play periods longer */
 static sframes hold_watch(sframes left, sframes more)
 {
-    if (left < 0) least_n = 0; /* (late, or run dry: not a time to learn from) */
-    const sframes held = left;
-    if (more - spare >= frames) return left > 0 ? left : 1; /* a period waiting and more: catching up, judged after it */
-    if (!least_n || more < spare_now) spare_now = more;
-    left += more > spare ? more - spare : 0;
+    const sframes held = left, was = spare;
+    if (more < frames) { /* (for the periods after these: a late one isn't measured by itself) */
+        if (!spare_n || more > spare_now) spare_now = more;
+        if (++spare_n >= LEAST_N) spare = spare_now, spare_n = 0;
+    }
+    if (left < 0) least_n = 0;
+    if (more - was >= frames) return left > 0 ? left : 1; /* a period waiting and more: catching up, judged after it */
+    left += more > was ? more - was : 0;
     if (!least_n || left < least) least = left;
     if (left < frames / 4) topping = 1; /* (at once: it can go in a few periods) */
     if (held >= 0 && ++least_n >= LEAST_N) {
         if (least >= frames / 2) topping = 0;
-        least_n = 0, spare = spare_now < frames ? spare_now : frames - 1; /* (a whole period waiting is an app that is late) */
+        least_n = 0;
     }
     odd = !odd;
     return left;
