@@ -16,7 +16,7 @@ they are plugged in. Everything below works from any page.
 | Aftertouch | none | no | |
 | Pitch bend | none | no | |
 | Control change | none | yes | The settings in the CC table below. |
-| Program change | none | no | |
+| Program change | none | yes | 1-10 load the pattern slots A-J, on any channel, as A on the SONG page does: at the next SWITCH ON while playing, and the chain and the JOURNEY let go. An empty slot changes nothing; 11-128 are ignored. `CS_MIDI_PROGRAM=0` in `launch.sh` ignores them all. |
 | System exclusive | none | no | |
 | Song position | none | yes | Places the sequencer, in 16ths. |
 | Song select | none | no | |

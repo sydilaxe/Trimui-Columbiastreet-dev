@@ -23,7 +23,8 @@
  * Which way the clock goes is the SONG page's MIDI setting (song.midi_mode:
  * AUTO as above, SEND always, FOLLOW only, OFF neither). In launch.sh:
  * CS_MIDI=0 turns MIDI off, CS_MIDI_CLOCK=0 never sends clock, CS_MIDI_FOLLOW=0
- * never follows it, whatever the setting. */
+ * never follows it, whatever the setting; CS_MIDI_PROGRAM=0 ignores program
+ * changes. */
 #pragma once
 #include <stdint.h>
 
@@ -56,6 +57,7 @@ int midi_ports(void);        /* the MIDI ports open, links included (for the scr
 int midi_links(void);        /* Bricks following this one over the USB clock link (link.h) */
 /* a message for the screen, any thread (fmt with one %s) */
 void midi_notice(const char *fmt, const char *arg);
+#define CC_PROGRAM 128 /* a program change, in the CCs' queue (v: the program, 0-127), so both keep their order */
 /* the next CC (for ui_midi_cc), main thread; 0 when there's none */
 int midi_take_cc(int *ch, int *cc, int *v);
 int midi_take_note(int *ch, int *note); /* a note-on on channels 1-5 (ch 0-4), for ui_midi_note / ui_rec_note; 0 when none */
