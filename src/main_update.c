@@ -1,45 +1,22 @@
-/* Host updater: does what the app does when you press A on the update prompt,
- * from the command line, for tests (tools/fake_github.py) and for trying a
- * release before it reaches the TrimUI.
+/* Columbia Street's update on its own, for tools/update_test.sh: checks GitHub (or CS_UPDATE_API) and installs into a
+ * folder, with the certificates compiled in, as the app has them.
  *
- * usage: cs_update APP_DIR [--force]
- *   checks GitHub (or CS_UPDATE_API) for a release newer than CS_VERSION and
- *   installs it into APP_DIR (HTTPS checked with the certificates compiled in)
- *        cs_update --certs
- *   says how many certificates are compiled in, and fails if none load */
+ *   build/cs_update APP_DIR [--force]
+ *   build/cs_update --certs             how many certificates are compiled in; fails if none load */
 #include <stdio.h>
 #include <string.h>
 
-#include "engine.h"
-#include "net.h"
+#include "cacert.h"
+#include "https.h"
 #include "update.h"
 
 int main(int argc, char **argv)
 {
-    if (argc < 2) {
-        fprintf(stderr, "usage: cs_update APP_DIR [--force] | --certs\n");
-        return 2;
-    }
-    if (!strcmp(argv[1], "--certs")) {
-        int ok = net_init() == 0;
-        printf("certificates compiled in: %d\n", net_ca_count());
+    int ok = https_init_mem("ColumbiaStreet update test", cacert_pem, sizeof cacert_pem) == 0;
+    if (argc == 2 && !strcmp(argv[1], "--certs")) {
+        printf("certificates compiled in: %d\n", https_ca_count());
         return ok ? 0 : 1;
     }
-    const char *dir = argv[1];
-    int force = argc > 2 && !strcmp(argv[2], "--force");
-    net_init();
-    const UpdateStatus *u = update_status();
-    if (update_check()) {
-        fprintf(stderr, "%s\n", u->err);
-        return 1;
-    }
-    printf("this is v" CS_VERSION ", the latest release is v%s\n", u->latest);
-    if (u->state != UP_AVAILABLE && !force)
-        return 0;
-    if (update_install(dir)) {
-        fprintf(stderr, "update failed: %s\n", u->err);
-        return 1;
-    }
-    printf("installed v%s into %s\n", u->latest, dir);
-    return 0;
+    update_setup(&cs_release);
+    return update_main(argc, argv);
 }

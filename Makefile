@@ -30,10 +30,10 @@ BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO
 BIOH   := $(wildcard $(BIO)/*.h)
 SRC    := src/engine.c src/breaks.c src/ui.c src/ui_perform.c src/ui_pattern.c src/ui_chop.c src/ui_bass.c src/ui_mix.c src/ui_song.c src/ui_midi.c src/ui_undo.c src/ui_pads.c src/bounce.c src/gfx.c src/sampler.c src/route.c $(BIO)/uaroute.c $(BIO)/namepop.c $(BIO)/samplefs.c $(BIO)/padnav.c
 HDR    := src/engine.h src/breaks.h src/ui.h src/ui_int.h src/gfx.h src/sampler.h src/route.h src/font_data.h src/update.h $(BIOH)
-NET    := src/net.c src/update.c # the self-updater, on the device and in build/cs_update
+NET    := lib/brickio/https.c lib/brickio/appupdate.c src/update.c # the self-updater, on the device and in build/cs_update
 CA_H   := build/cacert.h # the CA certificates it checks GitHub with, compiled in (tools/mkcacert.py)
 PLAT   := src/midi.c src/leds.c src/main_trimui.c $(BIO_CLOCK) $(BIO_AUDIO)
-PLATH  := src/midi.h src/net.h src/leds.h
+PLATH  := src/midi.h src/leds.h
 CFLAGS := -O2 -std=gnu11 -Wall -Wextra -Wno-missing-field-initializers -fno-math-errno -I$(BIO)
 APP    := dist/ColumbiaStreet
 SAMPLES := $(APP)/breaks/DIRT/AMEN_153bpm.wav
@@ -68,38 +68,27 @@ src/font_data.h: tools/mkfont.py
 	python3 tools/mkfont.py /usr/share/fonts/google-noto/NotoSansMono-Bold.ttf $@
 
 # a stand-in for the device's libSDL2-2.0.so.0, to link against (the device has the real one)
-build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py src/main_trimui.c $(BIO_AUDIO)
+build/sdl2/libSDL2-2.0.so.0: lib/brickio/tools/mksdlstub.py src/main_trimui.c $(BIO_AUDIO)
 	@mkdir -p build/sdl2
-	python3 tools/mksdlstub.py build/sdl2/sdl2_stub.c src/main_trimui.c $(BIO_AUDIO)
+	python3 lib/brickio/tools/mksdlstub.py build/sdl2/sdl2_stub.c src/main_trimui.c $(BIO_AUDIO)
 	$(ZIG) cc -target $(TARGET) -shared -Wl,-soname,libSDL2-2.0.so.0 -o $@ build/sdl2/sdl2_stub.c
 
 # Mbed TLS (Apache-2.0) for the updater's HTTPS, from a pinned release, not committed; each
-# toolchain builds its own libmbedtls.a from it with tools/mbedtls.mk
-MBED_VER := 3.6.7
-MBED_SHA := a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
-MBED_DIR := third_party/mbedtls
-MBED_URL := https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$(MBED_VER)/mbedtls-$(MBED_VER).tar.bz2
-MBED_SRC := $(MBED_DIR)/.v$(MBED_VER)
-$(MBED_SRC):
-	rm -rf $(MBED_DIR) && mkdir -p $(MBED_DIR)
-	curl -sSL -o $(MBED_DIR).tar.bz2 $(MBED_URL) || wget -qO $(MBED_DIR).tar.bz2 $(MBED_URL)
-	echo "$(MBED_SHA)  $(MBED_DIR).tar.bz2" | sha256sum -c --quiet || (rm -f $(MBED_DIR).tar.bz2; false)
-	tar -xjf $(MBED_DIR).tar.bz2 -C $(MBED_DIR) --strip-components=1
-	rm $(MBED_DIR).tar.bz2
-	touch $@
+# toolchain builds its own libmbedtls.a from it
+include lib/brickio/tools/mbedtls.mk
 
 # the binary carries Mbed TLS, so the app folder carries its licence
 $(APP)/LICENSE-mbedtls.txt: $(MBED_SRC)
 	cp $(MBED_DIR)/LICENSE $@
 
 build/zig/libmbedtls.a: $(MBED_SRC)
-	$(MAKE) -f tools/mbedtls.mk OUT=build/zig MBED_DIR=$(MBED_DIR) \
-		CC="$(ZIG) cc -target $(TARGET) -mcpu=$(CPU)" AR="$(ZIG) ar" MBED_CFLAGS=-O2
+	$(MAKE) -f $(MBED_MK) MBED_OUT=build/zig \
+		CC="$(ZIG) cc -target $(TARGET) -mcpu=$(CPU)" AR="$(ZIG) ar"
 
 build/host/libmbedtls.a: $(MBED_SRC)
-	$(MAKE) -f tools/mbedtls.mk OUT=build/host MBED_DIR=$(MBED_DIR) CC=cc AR=ar MBED_CFLAGS=-O2
+	$(MAKE) -f $(MBED_MK) MBED_OUT=build/host CC=cc AR=ar
 
-DEVICE_CC = $(ZIG) cc -target $(TARGET) -mcpu=$(CPU) $(CFLAGS) $(VERDEF) -I$(SDL_INC) -I$(MBED_DIR)/include -Isrc -Ibuild
+DEVICE_CC = $(ZIG) cc -target $(TARGET) -mcpu=$(CPU) $(CFLAGS) $(VERDEF) -I$(SDL_INC) $(MBED_INC) -Isrc -Ibuild
 DEVICE_LINK = build/zig/libmbedtls.a build/sdl2/libSDL2-2.0.so.0 -lm -lpthread -ldl -Wl,--allow-shlib-undefined -s
 
 build/brick/columbia: $(SRC) $(NET) $(PLAT) $(HDR) $(PLATH) $(CA_H) build/version build/sdl2/libSDL2-2.0.so.0 build/zig/libmbedtls.a
@@ -120,8 +109,8 @@ test: build/cs_test $(SAMPLES)
 	@! grep -E '\(want [^)]*: 0\)' build/test/results.txt || { echo "make test: the checks above failed"; exit 1; }
 	cd build/test && for f in *.ppm; do $(MAGICK) $$f $${f%.ppm}.png && rm $$f; done
 
-build/cs_update: $(NET) src/main_update.c src/engine.h src/net.h src/update.h $(CA_H) build/version build/host/libmbedtls.a
-	cc $(CFLAGS) $(VERDEF) -I$(MBED_DIR)/include -Ibuild -o $@ $(NET) src/main_update.c build/host/libmbedtls.a -lpthread
+build/cs_update: $(NET) src/main_update.c src/engine.h src/update.h $(CA_H) build/version build/host/libmbedtls.a
+	cc $(CFLAGS) $(VERDEF) $(MBED_INC) -Ibuild -o $@ $(NET) src/main_update.c build/host/libmbedtls.a -lpthread
 
 update-test: build/cs_update
 	sh tools/update_test.sh

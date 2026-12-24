@@ -82,8 +82,8 @@ jobs:
           done
           # the two builds differ by the Brick Pro's sticks (and the package each updates from)
           if cmp -s build/brick/columbia build/brickpro/columbia; then echo "::error::the two builds are the same"; exit 1; fi
-          strings build/brick/columbia | grep -qx "/ColumbiaStreet-mustardos-brick.muxapp"
-          strings build/brickpro/columbia | grep -qx "/ColumbiaStreet-mustardos-brickpro.muxapp"
+          strings build/brick/columbia | grep -qx "ColumbiaStreet-mustardos-brick.muxapp"
+          strings build/brickpro/columbia | grep -qx "ColumbiaStreet-mustardos-brickpro.muxapp"
           # the version the binaries were built as, which the updater compares with the release
           strings build/brick/columbia | grep -qx "THIS IS V$v"
           strings build/brickpro/columbia | grep -qx "THIS IS V$v"

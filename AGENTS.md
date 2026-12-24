@@ -204,8 +204,8 @@ When you change a control or a screen, update the README's Controls section (and
 table for the sticks) and the footer hints (each page's `<page>_hint` in `src/ui_<page>.c`). When you change the engine, run `make
 test` and keep its checks passing (CI greps for them in `.github/workflows/build.yml`).
 
-The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through
-Mbed TLS, fetched at a pinned release like the samples; the CA certificates `dist/ColumbiaStreet/cacert.pem`
+The app updates itself from the latest GitHub release of this repo (brickio's `appupdate`; `src/update.c` says which
+release and which files are the player's; HTTPS through Mbed TLS, fetched at a pinned release like the samples; the CA certificates `dist/ColumbiaStreet/cacert.pem`
 compiled in as `build/cacert.h` by `tools/mkcacert.py`, and HTTPS refuses to connect without them): each build fetches its own
 `.muxapp` (`ColumbiaStreet-mustardos-brick.muxapp` or `-brickpro.muxapp`). Only MustardOS is
 built for: no TrimUI OS or Knulli packages. Releases take their version from the tag (CI
