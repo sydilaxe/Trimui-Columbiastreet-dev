@@ -9,6 +9,7 @@
 #include "gfx.h"
 #include "link.h"
 #include "midi.h"
+#include "songsave.h"
 #include "sync.h"
 #include "ui_int.h"
 
@@ -212,21 +213,21 @@ void song_io_run(void)
         int n = io_save;
         io_save = -1;
         song_path(n, p, sizeof p);
-        if (song_folder_ready(song_dir) && song_save_write(p)) {
-            songs_there |= 1u << n;
-            song_cur_no = n;
-            say("SAVED SONG %d", n + 1);
-        }
+        if (!song_folder_ready(song_dir))
+            say_long("SONG %d NOT SAVED: %s", n + 1, song_error());
+        else if (!songsave_start(p, n))
+            say_long("SONG %d NOT SAVED: NO MEMORY", n + 1);
         else
-            say("SONG %d NOT SAVED: %s", n + 1, song_error());
+            say("SAVING SONG %d...", n + 1);
     }
     for (int open = 1; open >= 0; open--) { /* a song to open (its set first, maybe), then one to take in */
         int *want = open ? &io_open : &io_in, n = *want;
         if (n < 0)
             continue;
         *want = -1;
+        songsave_wait(); /* (it may be the one being written) */
         song_path(n, p, sizeof p);
-        int rd = song_file_read(p);
+        int rd = song_file_read(p), older = rd && song_from_backup();
         ui_lock();
         undo_begin(); /* (a song in while stopped is an edit to undo, as on the pages) */
         if (open)
@@ -235,8 +236,39 @@ void song_io_run(void)
             song_in_read(n, rd, io_note);
         undo_end(0);
         ui_unlock();
+        if (older)
+            say_long("SONG %d WAS DAMAGED: THIS IS THE SAVE BEFORE", n + 1);
         changed = 1;
     }
+}
+
+static int auto_state; /* the song kept by itself: 1 saved, -1 not, since song_auto_result was last asked */
+
+/* the saves that have finished, said once the card has them */
+void song_saves_poll(void)
+{
+    char p[512];
+    int n, err;
+    while (songsave_done(&n, p, sizeof p, &err)) {
+        if (err)
+            song_save_failed(p, err);
+        if (n == SONGSAVE_AUTO)
+            auto_state = err ? -1 : 1;
+        else if (err)
+            say_long("SONG %d NOT SAVED: %s", n + 1, song_error());
+        else {
+            songs_there |= 1u << n;
+            song_cur_no = n;
+            say("SAVED SONG %d", n + 1);
+        }
+    }
+}
+
+int song_auto_result(void)
+{
+    int r = auto_state;
+    auto_state = 0;
+    return r;
 }
 
 /* B + A on SONG: everything kept in the song picked (twice to save over one) */
@@ -268,7 +300,7 @@ static void setup_action(int b, int repeats)
         if (held[BTN_B])
             song_save_here();
         else if (!(songs_there >> song_no & 1))
-            say("SONG %d IS EMPTY", song_no + 1);
+            say(songsave_busy() ? "SONG %d: STILL SAVING" : "SONG %d IS EMPTY", song_no + 1);
         else
             song_open(song_no);
         break;

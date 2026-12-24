@@ -9,6 +9,7 @@
 
 #include "aclock.h"
 #include "breaks.h"
+#include "songsave.h"
 
 /* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, "CST3" from v0.13, when they grew the ACC
  * cells, the chances and the bass's own riff, "CST4" from v0.16 (released as v0.9.0), when they grew the step
@@ -4171,25 +4172,47 @@ static void song_pack(const Song *src)
              breaks_set_current() >= 0 ? breaks_set_name(breaks_set_current()) : "");
 }
 
+struct SongFile { /* the file, byte for byte */
+    Song song;
+    Names nm[1 + NSLOT];
+};
+_Static_assert(sizeof(SongFile) == sizeof(Song) + sizeof(Names) * (1 + NSLOT), "no gap between the song and the names");
+
+SongFile *song_save_copy(void)
+{
+    SongFile *f = malloc(sizeof *f);
+    if (f)
+        f->song = pack, memcpy(f->nm, pack_nm, sizeof f->nm);
+    return f;
+}
+
+/* whether path looks whole: a song's header, and all the song it says it has */
+static int song_whole(const char *path)
+{
+    uint32_t hdr[2];
+    struct stat st;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    int ok = fread(hdr, sizeof hdr, 1, f) == 1 && stat(path, &st) == 0;
+    fclose(f);
+    return ok && (hdr[0] == SONG_MAGIC || hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 ||
+                  hdr[0] == SONG_MAGIC_V4 || hdr[0] == SONG_MAGIC_V5) &&
+           (uint64_t)st.st_size >= (uint64_t)hdr[1] + sizeof(Names) * (1 + NSLOT_V4);
+}
+
+int song_file_put(const SongFile *s, const char *path) { return file_keep(path, s, sizeof *s, song_whole); }
+
+void song_save_failed(const char *path, int err) { song_fail("save", path, err); }
+
 static int song_pack_write(const char *path)
 {
-    char tmp[512];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) {
-        song_fail("save", path, errno);
-        return 0;
-    }
-    int ok = fwrite(&pack, sizeof pack, 1, f) == 1 && fwrite(pack_nm, sizeof pack_nm, 1, f) == 1, err = ok ? 0 : errno;
-    if (fclose(f) != 0 && ok)
-        ok = 0, err = errno;
-    if (ok && rename(tmp, path) != 0)
-        ok = 0, err = errno;
-    if (!ok) {
-        song_fail("save", path, err ? err : EIO);
-        remove(tmp);
-    }
-    return ok;
+    SongFile *f = song_save_copy();
+    int err = f ? song_file_put(f, path) : ENOMEM;
+    free(f);
+    if (err)
+        song_fail("save", path, err);
+    return !err;
 }
 
 static int song_write(const char *path, const Song *src)
@@ -4277,7 +4300,7 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 /* a song file into s, checked and in range; 0 if it isn't one */
 /* the song at path into s, its banks' names into nm[1 + NSLOT] (to find in the banks loaded: song_resolve); the
  * file alone, so nothing here needs the sound locked */
-static int song_read_file(const char *path, Song *s, Names *nm)
+static int song_read_one(const char *path, Song *s, Names *nm)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -4413,6 +4436,30 @@ static int song_read_file(const char *path, Song *s, Names *nm)
         for (int v = 0; v < NV; v++)
             s->scene_mute[k][v] = s->scene_mute[k][v] != 0, s->scene_solo[k][v] = s->scene_solo[k][v] != 0;
     }
+    return 1;
+}
+
+/* the song at path; damaged or gone, the one saved before it (path.bak), if that is whole */
+static int from_backup;
+int song_from_backup(void) { return from_backup; }
+
+static int song_read_file(const char *path, Song *s, Names *nm)
+{
+    char bak[520], why[sizeof song_err];
+    from_backup = 0;
+    if (song_read_one(path, s, nm))
+        return 1;
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    struct stat st;
+    if (stat(bak, &st) != 0)
+        return 0;
+    memcpy(why, song_err, sizeof why);
+    if (!song_read_one(bak, s, nm)) {
+        memcpy(song_err, why, sizeof why);
+        return 0;
+    }
+    fprintf(stderr, "song: %s from the save before it, %s\n", path, bak);
+    from_backup = 1;
     return 1;
 }
 

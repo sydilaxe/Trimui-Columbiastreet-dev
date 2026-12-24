@@ -15,9 +15,12 @@ BASE=https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/$REV
 get() { # get SRC DEST
     [ -s "$APP/$2" ] && return 0
     mkdir -p "$(dirname "$APP/$2")"
-    if ! curl -fsSL -o "$APP/$2.part" "$BASE/$1" 2>/dev/null; then
-        wget -qO "$APP/$2.part" "$BASE/$1" || { rm -f "$APP/$2.part"; echo "failed: $1" >&2; return 1; }
-    fi
+    try=1 # one refused download out of the hundred shouldn't fail a build
+    until curl -fsSL -o "$APP/$2.part" "$BASE/$1" 2>/dev/null || wget -qO "$APP/$2.part" "$BASE/$1"; do
+        [ $try -lt 4 ] || { rm -f "$APP/$2.part"; echo "failed: $1" >&2; return 1; }
+        sleep $((try * 2))
+        try=$((try + 1))
+    done
     mv "$APP/$2.part" "$APP/$2"
 }
 

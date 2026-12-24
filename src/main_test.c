@@ -11,6 +11,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #include "midi.h"
 #include "perflog.h"
 #include "route.h"
+#include "songsave.h"
 #include "sync.h"
 #include "ui.h"
 #include "update.h"
@@ -1122,7 +1124,8 @@ static void test_input_more(void)
 
 /* the song files' reads and writes, watched: how many were opened with the sound locked (ui_lock held), which they
  * never should be (the SD card can be slow: the audio would wait) */
-static int tl_held, tl_watch, tl_io_locked, tl_io;
+static __thread int tl_held; /* (this thread's: the saves have their own) */
+static int tl_watch, tl_io_locked, tl_io;
 static void tl_lock(void) { tl_held++; }
 static void tl_unlock(void) { tl_held--; }
 FILE *fopen(const char *path, const char *mode)
@@ -2901,6 +2904,7 @@ int main(int argc, char **argv)
         song.groove_lock = 30;
         song.switch_div = SW_HALF;
         ui_button(BTN_B, 1), ui_button(BTN_A, 1), ui_button(BTN_A, 0), ui_button(BTN_B, 0);
+        songsave_wait(), ui_tick(10); /* (written in the background) */
         int saved = access(f3, R_OK) == 0;
         song_default();
         song.out_mode = OUT_MONO_CLOCK;
@@ -5610,6 +5614,51 @@ int main(int argc, char **argv)
         printf("save errors: save into a missing folder fails %d (%s), a junk file %d (%s), a missing one %d (%s), the song "
                "untouched %d; the songs folder made %d, a file in its way said %d (want 1: %d)\n",
                save_fails, why_save, load_fails, why_load, missing_fails, why_missing, untouched, made, blocked, ok);
+    }
+
+    /* ---- a power cut during or after a save: the song or the one saved before it, never none */
+    {
+        fflush(stdout);
+        char p[700], b[710], t[710], cmd[2200];
+        snprintf(p, sizeof p, "%s/cut.sav", out);
+        snprintf(b, sizeof b, "%s.bak", p), snprintf(t, sizeof t, "%s.tmp", p);
+        unlink(p), unlink(b);
+        const Song keep = song;
+        const float bpm[3] = {101.f, 102.f, 103.f};
+        for (int k = 0; k < 2; k++)
+            song.bpm = bpm[k], song_save_prepare(bpm[k]), songsave_start(p, SONGSAVE_AUTO);
+        songsave_wait();
+        int tag, err, n = 0, oks = 1;
+        char q[700];
+        while (songsave_done(&tag, q, sizeof q, &err))
+            n++, oks &= tag == SONGSAVE_AUTO && !err && !strcmp(p, q);
+        int whole = n == 2 && oks && song_load(p) && song.bpm == 102.f && !song_from_backup() && access(t, F_OK) != 0;
+        /* cut while the new one is written: a part of it in .tmp */
+        snprintf(cmd, sizeof cmd, "head -c 1000 '%s' > '%s'", p, t);
+        int part = system(cmd) == 0 && song_load(p) && song.bpm == 102.f;
+        /* between the two renames: only the one before */
+        rename(p, t);
+        int between = song_load(p) && song.bpm == 101.f && song_from_backup();
+        rename(t, p);
+        /* the file damaged: empty, a part of it, zeros */
+        int hurt = 1;
+        const char *how[3] = {": > '%s'", "truncate -s 5000 '%s'", "truncate -s 0 '%1$s'; truncate -s 200000 '%1$s'"};
+        for (int k = 0; k < 3; k++) {
+            snprintf(cmd, sizeof cmd, how[k], p);
+            hurt &= system(cmd) == 0 && song_load(p) && song.bpm == 101.f && song_from_backup();
+        }
+        /* saved again over the damaged one: the good one before it is kept */
+        song.bpm = 103.f;
+        int again = song_save(p) && song_load(p) && song.bpm == 103.f && !song_from_backup();
+        unlink(p);
+        again &= song_load(p) && song.bpm == 101.f;
+        /* a save that can't be: said, and the old file as it was */
+        snprintf(q, sizeof q, "%s/no_such_folder/x.sav", out);
+        song_save_prepare(99.f), songsave_start(q, 4), songsave_wait();
+        int fails = songsave_done(&tag, q, sizeof q, &err) && tag == 4 && err == ENOENT;
+        song = keep;
+        printf("save, power cut: whole %d, a part written %d, between the renames %d, damaged %d, saved over it %d, a failure said %d "
+               "(want 1: %d)\n", whole, part, between, hurt, again, fails, whole && part && between && hurt && again && fails);
     }
 
     /* ---- sets of breaks: each folder in breaks/ is one, loose files one more;

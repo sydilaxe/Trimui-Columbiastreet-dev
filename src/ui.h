@@ -33,6 +33,7 @@ int ui_quit_requested(void);
 int ui_take_changed(void);
 int ui_page(void);
 void ui_notice(const char *msg); /* a message on screen (main thread only): USB devices coming and going */
+void ui_warn(const char *msg); /* the same, up for 6 s: something lost or refused */
 /* MIDI CC: the important settings, by CC number (any channel); 1 if it was
  * one. Main thread. ui_midi_chart writes the CC table of the MIDI chart. */
 int ui_midi_cc(int ch, int cc, int v);
@@ -98,6 +99,8 @@ int ui_midi_note(int note); /* a bass note-on from MIDI: on the BASS page's RIFF
 /* BOUNCE (src/bounce.c): bars 0 the chain once round; the files go to bounce/ (bounce_set_dir) */
 void bounce_start(int bars);
 void bounce_poll(void);
+void song_saves_poll(void); /* the song saves that have finished: said (ui_tick does it) */
+int song_auto_result(void); /* the song kept by itself (songsave.h): 1 saved, -1 not (song_error), 0 nothing new */
 void bounce_quit(void); /* once the sound has stopped: what was caught is kept, the file waited for */
 const char *bounce_last(void);
 int bounce_busy(void); /* catching or writing */
