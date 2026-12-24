@@ -13,8 +13,9 @@
 /* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, "CST3" from v0.13, when they grew the ACC
  * cells, the chances and the bass's own riff, "CST4" from v0.16 (released as v0.9.0), when they grew the step
  * sequencer, and "CST5" after it, when the steps grew their locks (and Song the chain's tempos, scenes and the choke
- * groups after it): older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
-#define SONG_MAGIC 0x35545343u    /* "CST5": the steps' locks */
+ * groups after it), "CST6" from v0.19, when the channels grew the stretch, the filter's envelope and the LFO: older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
+#define SONG_MAGIC 0x36545343u    /* "CST6": NP params a channel */
+#define SONG_MAGIC_V5 0x35545343u /* "CST5": up to v0.18, NP_V18 params a channel */
 #define SONG_MAGIC_V4 0x34545343u /* "CST4": v0.9.0, the steps without their locks */
 #define SONG_MAGIC_V3 0x33545343u /* "CST3": v0.13 .. v0.15 */
 #define SONG_MAGIC_V2 0x32545343u /* "CST2": v0.12 */
@@ -36,19 +37,21 @@ static int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x;
 
 static const ParamDef brk_defs[NP] = {
     {"BREAK", 0, 0, 0},   {"SLICE", 0, 0, 0},  {"MODE", 0, NMODE - 1, MODE_FIX},
-    {"RANGE", 1, 16, 4},  {"PITCH", -24, 24, 0}, {"FIT", 0, 1, 1},
+    {"RANGE", 1, 16, 4},  {"PITCH", -24, 24, 0}, {"FIT", 0, NFIT - 1, FIT_ON},
     {"LENGTH", 5, 100, 100}, {"ROLL", 0, 4, 1}, {"ALT", 0, NALT - 1, ALT_REV},
     {"FILTER", -50, 50, 0}, {"BITS", 1, 24, 24}, {"RATE", 0, 40, 0},
     {"COMP", 0, 100, 0},     {"ATTACK", 0, 100, 0}, {"RELEASE", 0, 100, 0},
-    {"GATE", 0, NGATE - 1, GATE_OFF},
+    {"GATE", 0, NGATE - 1, GATE_OFF}, {"GRAIN", 0, NGRAIN - 1, GRAIN_SMOOTH}, {"RESO", 0, 100, 0},
+    {"ENV", -100, 100, 0},   {"DECAY", 0, 100, 50},  {"LFO", 0, NLFO - 1, LFO_1_4},
+    {"SHAPE", 0, NSHAPE - 1, SHAPE_SINE}, {"DEPTH", 0, 100, 0}, {"TO", 0, NTO - 1, TO_FILTER},
 };
 static const ParamDef bass_defs[NP] = {
     {"WAVE", 0, 0, WAVE_SUB}, {"ROOT", 0, 11, 5},   {"OCTAVE", 0, 3, 1},
     {"RIFF", 0, 0, 0},        {"LENGTH", 1, 17, 6}, {"GLIDE", 0, 100, 20},
     {"CUTOFF", 0, 100, 60},   {"RESO", 0, 100, 20}, {"WIDTH", 0, 100, 40},
     {"DRIVE", 0, 100, 20},    {"ROLL", 0, 4, 0},    {"ALT", 0, NBALT - 1, BALT_OCTUP},
-    {"", 0, 0, 0},            {"", 0, 0, 0},         {"", 0, 0, 0},
-    {"", 0, 0, 0},
+    {"ENV", -100, 100, 0},    {"DECAY", 0, 100, 50}, {"WOBBLE", 0, NLFO - 1, LFO_1_8},
+    {"DEPTH", 0, 100, 0},
 };
 
 static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED", "CHOP", "DUCK"};
@@ -61,6 +64,18 @@ static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#",
 static const int roll_counts[5] = {2, 3, 4, 6, 8};
 static const char *const gate_names[NGATE] = {"OFF", "1/32", "1/16", "1/8"};
 static const float gate_steps[NGATE] = {0.f, 0.5f, 1.f, 2.f}; /* in 16ths */
+static const char *const fit_names[NFIT] = {"OFF", "ON", "STRETCH"};
+static const char *const lfo_names[NLFO] = {"4 BARS", "2 BARS", "1 BAR", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/32"};
+static const float lfo_steps[NLFO] = {64.f, 32.f, 16.f, 8.f, 4.f, 2.f, 4.f / 3.f, 1.f, 0.5f}; /* in 16ths */
+static const char *const shape_names[NSHAPE] = {"SINE", "TRI", "SAW", "SQUARE", "RANDOM"};
+static const char *const to_names[NTO] = {"FILTER", "PITCH", "LEVEL", "PAN", "CRUSH"};
+static const float grain_ms[NGRAIN] = {40.f, 6.f, 10.f, 16.f, 25.f, 40.f, 60.f, 90.f}; /* half a grain; SMOOTH first */
+static float decay_ms(int x) { return 10.f * powf(200.f, clampi(x, 0, 100) / 100.f); }
+static void decay_format(int x, char *b, int n)
+{
+    float ms = decay_ms(x);
+    snprintf(b, n, ms < 999.5f ? "%.0fms" : "%.1fs", ms < 999.5f ? ms : ms / 1000.f);
+}
 
 /* bass riffs in semitones from the root; a hit plays the next note, and the
  * riff starts again every two bars */
@@ -179,6 +194,10 @@ void param_format(int v, int p, char *b, int n)
             return;
         case S_ROLL: snprintf(b, n, "x%d", roll_counts[clampi(x, 0, 4)]); return;
         case S_ALT: snprintf(b, n, "%s", balt_names[clampi(x, 0, NBALT - 1)]); return;
+        case S_ENV: snprintf(b, n, x ? "%+d" : "OFF", x); return;
+        case S_DECAY: decay_format(x, b, n); return;
+        case S_WOBBLE: snprintf(b, n, "%s", lfo_names[clampi(x, 0, NLFO - 1)]); return;
+        case S_DEPTH: snprintf(b, n, x ? "%d" : "OFF", x); return;
         default: snprintf(b, n, "%d", x); return;
         }
     }
@@ -187,7 +206,19 @@ void param_format(int v, int p, char *b, int n)
     case B_SLICE: snprintf(b, n, "%d", x + 1); return;
     case B_MODE: snprintf(b, n, "%s", mode_names[clampi(x, 0, NMODE - 1)]); return;
     case B_PITCH: snprintf(b, n, "%+d", x); return;
-    case B_FIT: snprintf(b, n, "%s", x ? "ON" : "OFF"); return;
+    case B_FIT: snprintf(b, n, "%s", fit_names[clampi(x, 0, NFIT - 1)]); return;
+    case B_GRAIN:
+        if (x == GRAIN_SMOOTH)
+            snprintf(b, n, "SMOOTH");
+        else
+            snprintf(b, n, "%.0fms", grain_ms[clampi(x, 0, NGRAIN - 1)]);
+        return;
+    case B_ENV: snprintf(b, n, x ? "%+d" : "OFF", x); return;
+    case B_DECAY: decay_format(x, b, n); return;
+    case B_LFO: snprintf(b, n, "%s", lfo_names[clampi(x, 0, NLFO - 1)]); return;
+    case B_SHAPE: snprintf(b, n, "%s", shape_names[clampi(x, 0, NSHAPE - 1)]); return;
+    case B_DEPTH: snprintf(b, n, x ? "%d" : "OFF", x); return;
+    case B_TO: snprintf(b, n, "%s", to_names[clampi(x, 0, NTO - 1)]); return;
     case B_LEN: snprintf(b, n, "%d%%", x); return;
     case B_ROLL: snprintf(b, n, "x%d", roll_counts[clampi(x, 0, 4)]); return;
     case B_ALT: snprintf(b, n, "%s", alt_names[clampi(x, 0, NALT - 1)]); return;
@@ -525,6 +556,7 @@ static inline float softclip(float x)
     return x * (27.f + x2) / (27.f + 9.f * x2);
 }
 
+static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 static inline float db_to_lin(float db) { return expf(db * 0.11512925f); }
 static inline float lin_to_db(float x) { return 8.6858896f * logf(x > 1e-9f ? x : 1e-9f); }
 
@@ -622,6 +654,13 @@ typedef struct {
     float env_a, env_r;
     int in;               /* 0 a slice; HEAD_LIVE an opening of the live input (GATED: pos counts output samples,
                            * inc 1); HEAD_RING a slice of the input's ring (CHOP: pos a frame of it, b NULL) */
+    /* STRETCH: pos goes through the slice (lo..hi) in time with the song, and the sound is read by two grains at
+     * the slice's own pitch, rr a sample: the old one (g0) giving way to the new (g1) over hop samples (ph 0..1), when
+     * the new one is the old and another starts at pos */
+    int stretch, smooth;
+    double g0, g1, rr;
+    float ph, dph;
+    int lo, hi;
 } Head;
 
 enum { HEAD_SLICE, HEAD_LIVE, HEAD_RING };
@@ -656,6 +695,92 @@ static inline float head_env_gain(const Head *h, double remain)
     return e;
 }
 
+/* a sample of the slice, held at its ends */
+static inline float grain_read(const Head *h, double pos)
+{
+    if (pos < h->lo)
+        pos = h->lo;
+    else if (pos > h->hi - 1)
+        pos = h->hi - 1;
+    return hermite(h->b->data, h->b->len, pos);
+}
+
+/* where near at, from lo to hi, a new grain runs on from the old one with the least of a seam: the best match, within
+ * 10 ms, of the next 11 ms of the old one (every 8th sample: about 9000 multiplies, every 40 ms a head) */
+static double grain_match(const Head *h, double at, double lo, double hi)
+{
+    enum { N = 64 };
+    const float *d = h->b->data;
+    float want[N];
+    int off[N], reach = (int)(0.010f * sr), best = 0;
+    double room = (h->rr > 0 ? h->hi - 1 - at : at - h->lo) / fabs(h->rr) / (N - 1), every = room < 8 ? room : 8;
+    for (int i = 0; i < N; i++) {
+        off[i] = (int)(h->rr * every * i);
+        want[i] = grain_read(h, h->g0 + off[i]);
+    }
+    int last = off[N - 1];
+    if (lo < h->lo - last)
+        lo = h->lo - last;
+    if (hi > h->hi - 1 - last)
+        hi = h->hi - 1 - last;
+    float top = 0.f;
+    for (int step = 8, from = -reach, to = reach; step; step = step == 8 ? 2 : step == 2 ? 1 : 0) {
+        for (int k = from; k <= to; k += step) {
+            int p = (int)at + k;
+            if (k && (p < lo || p > hi))
+                continue;
+            float dot = 0.f, own = 1e-9f;
+            for (int i = 0; i < N; i++) {
+                float x = d[p + off[i]];
+                dot += x * want[i];
+                own += x * x;
+            }
+            float score = dot > 0.f ? dot * dot / own : 0.f;
+            if (score > top)
+                top = score, best = k;
+        }
+        from = best - step + 1, to = best + step - 1;
+    }
+    return at + best;
+}
+
+/* the next grain, inside the slice for as long as it is heard: what comes after the slice is another hit */
+static void grain_next(Head *h)
+{
+    h->ph -= 1.f;
+    h->g0 = h->g1;
+    double at = h->pos + h->inc; /* (the sample after this one) */
+    double len = h->rr * fmin(2.0 / h->dph, (h->end - at) / h->inc - 1.0);
+    double lo = h->lo + (len < 0 ? -len : 0), hi = h->hi - 1 - (len > 0 ? len : 0);
+    at = at > hi ? hi : at < lo ? lo : at;
+    h->g1 = h->smooth ? grain_match(h, at, lo, hi) : at;
+}
+
+static void head_stretch(Head *h, double pitch, int grain, int lo, int hi)
+{
+    h->stretch = 1;
+    h->smooth = grain == GRAIN_SMOOTH;
+    h->lo = lo, h->hi = hi;
+    h->rr = h->inc < 0 ? -pitch : pitch;
+    double hop = grain_ms[clampi(grain, 0, NGRAIN - 1)] * 0.001 * sr, most = (hi - lo - 1) / pitch * 0.5;
+    if (hop > most) /* a short slice, or a high pitch: smaller grains */
+        hop = most;
+    h->dph = 1.f / (float)(hop < 16 ? 16 : hop);
+    h->ph = 0.f;
+    h->g0 = h->g1 = h->pos; /* the hit itself is played as it is */
+}
+
+static inline float stretch_tick(Head *h, double pm)
+{
+    float w = h->ph * h->ph * (3.f - 2.f * h->ph);
+    float x = grain_read(h, h->g0) * (1.f - w) + grain_read(h, h->g1) * w;
+    h->g0 += h->rr * pm, h->g1 += h->rr * pm;
+    h->ph += h->dph;
+    if (h->ph >= 1.f)
+        grain_next(h);
+    return x;
+}
+
 typedef struct {
     Head h[2]; /* the hit, and the previous one fading out under it */
     Svf flt;
@@ -666,6 +791,10 @@ typedef struct {
     /* ratchets */
     int rat_left, rat_cd, rat_int, rat_slice, rat_rev;
     float rat_semis, rat_vel;
+    float env;             /* the filter's envelope, falling from each hit's loudness */
+    double pm;             /* the LFO on the pitch: how much faster it plays, 1 none */
+    float lev, pan;        /* and on the level and the pan, followed within 2 ms */
+    float lev_to, pan_to;
 } BrkCh;
 
 static BrkCh brk[NBRK];
@@ -835,6 +964,7 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
     note_out(v, slice, vel, 1.0);
     const int *P = song.pat.param[v];
     int im = song.in_mode[v];
+    c->env = vel; /* (with the input through the channel too: the hits play its filter) */
     if (im == IN_THRU) { /* the input plays all the time; the hit plays nothing */
         live.slice[v] = slice;
         return;
@@ -843,7 +973,7 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
     double len = (hi - lo) * P[B_LEN] / 100.0;
     if (len < 32)
         len = 32;
-    double rate = pow(2.0, semis / 12.0);
+    double pitch = pow(2.0, semis / 12.0), rate = P[B_FIT] == FIT_STRETCH ? 1.0 : pitch;
     if (P[B_FIT])
         rate *= song.bpm / b->bpm;
     int gate = clampi(P[B_GATE], 0, NGATE - 1);
@@ -878,7 +1008,7 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
     c->h[1] = c->h[0];
     head_release(&c->h[1]);
     Head *h = &c->h[0];
-    h->in = 0;
+    h->in = h->stretch = 0;
     h->on = 1;
     h->b = b;
     h->slice = slice;
@@ -901,6 +1031,8 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
         if ((h->end - h->pos) / h->inc > sps * gate_steps[gate])
             h->end = h->pos + most;
     }
+    if (P[B_FIT] == FIT_STRETCH)
+        head_stretch(h, pitch, P[B_GRAIN], b->start[slice], grid ? (int)hi : b->start[slice + 1]);
     head_env(h, P);
     live.slice[v] = slice;
 }
@@ -916,7 +1048,7 @@ double brk_shape(int v, int slice, float *atk, float *rel)
     double len = (b->start[slice + 1] - b->start[slice]) * P[B_LEN] / 100.0;
     if (len < 32)
         len = 32;
-    double rate = pow(2.0, P[B_PITCH] / 12.0) * (P[B_FIT] ? song.bpm / b->bpm : 1.0);
+    double rate = (P[B_FIT] == FIT_STRETCH ? 1.0 : pow(2.0, P[B_PITCH] / 12.0)) * (P[B_FIT] ? song.bpm / b->bpm : 1.0);
     int gate = clampi(P[B_GATE], 0, NGATE - 1);
     double most = sr * 15.0 / song.bpm * gate_steps[gate] * rate;
     if (gate && len > most)
@@ -1157,8 +1289,8 @@ static void brk_ghost(int v, float vel)
 }
 
 /* one sample of a head: a slice, an opening of the live input (lx, the channel's this frame, trimmed) or a slice
- * of its ring (rg, trimmed by trim); its gain added to *g_out (DUCK dips the input by it) */
-static inline float head_tick(Head *h, float lx, const float *rg, float trim, float *g_out)
+ * of its ring (rg, trimmed by trim), its pitch moved by pm (the LFO's; 1 none); its gain added to *g_out (DUCK dips the input by it) */
+static inline float head_tick(Head *h, float lx, const float *rg, float trim, double pm, float *g_out)
 {
     if (!h->on)
         return 0.f;
@@ -1171,6 +1303,7 @@ static inline float head_tick(Head *h, float lx, const float *rg, float trim, fl
             return 0.f;
         }
         x = lx;
+        pm = 1.0;
     }
     else if (h->in == HEAD_RING) {
         if (remain <= 0.0) {
@@ -1184,9 +1317,14 @@ static inline float head_tick(Head *h, float lx, const float *rg, float trim, fl
             h->on = 0;
             return 0.f;
         }
-        x = hermite(b->data, b->len, h->pos);
+        if (h->stretch) {
+            x = stretch_tick(h, pm);
+            pm = 1.0; /* (its time goes on as it was) */
+        }
+        else
+            x = hermite(b->data, b->len, h->pos);
     }
-    h->pos += h->inc;
+    h->pos += h->inc * pm;
     float g = h->vel;
     float tail = (float)(remain / (0.003 * sr)); /* 3 ms fade at the slice end */
     if (tail < 1.f)
@@ -1207,6 +1345,33 @@ static inline float head_tick(Head *h, float lx, const float *rg, float trim, fl
     return x * g;
 }
 
+/* the LFOs' place in the song in 16ths, and on from where it stopped while it doesn't play; moved every MOD_N
+ * samples (mod_n), as the filters they and the envelopes move are */
+#define MOD_N 16
+#define ENV_OCT 6.f /* how far ENV and the LFO move a filter at their most, in octaves */
+#define LFO_OCT 3.f
+static double mod_pos;
+static unsigned mod_n;
+
+/* -1..1 */
+static float lfo_at(int shape, int rate)
+{
+    double c = mod_pos / lfo_steps[clampi(rate, 0, NLFO - 1)], n = floor(c);
+    float p = (float)(c - n);
+    switch (shape) {
+    case SHAPE_TRI: return p < 0.25f ? 4.f * p : p < 0.75f ? 2.f - 4.f * p : 4.f * p - 4.f;
+    case SHAPE_SAW: return 1.f - 2.f * p;
+    case SHAPE_SQUARE: return p < 0.5f ? 1.f : -1.f;
+    case SHAPE_RANDOM: { /* one a cycle, the same at the same place in the song */
+        uint32_t h = (uint32_t)(int64_t)n * 0x9e3779b1u + 0x7f4a7c15u;
+        h = (h ^ (h >> 15)) * 0x85ebca6bu;
+        h ^= h >> 13;
+        return (h & 0xffff) / 32767.5f - 1.f;
+    }
+    default: return sinf(2.f * (float)M_PI * p);
+    }
+}
+
 /* --------------------------------------------------------------- bass */
 
 typedef struct {
@@ -1215,7 +1380,7 @@ typedef struct {
     float env;
     float lf, lf_target, glide_k; /* frequency in log2 Hz */
     double ph[3];
-    float pitch_env;
+    float pitch_env, fenv; /* the 808's, and the filter's */
     double spos, srate;
     const BassSample *smp;
     float lfo;
@@ -1244,6 +1409,7 @@ static void bass_note(int note, int legato_ok, int slide)
         bass.lf = lt;
         bass.glide_k = 1.f;
         bass.pitch_env = 1.f;
+        bass.fenv = 1.f - bass.soft;
     }
     int w = P[S_WAVE];
     if (w >= NWAVE_SYNTH && w - NWAVE_SYNTH < nbass) {
@@ -1346,9 +1512,18 @@ static inline float sine_ph(double *ph, double dt)
 
 typedef struct {
     SvfK flt;
-    float width, drive, drive_norm, att_k, rel_k, lfo_inc;
-    int wave;
+    float width, drive, drive_norm, att_k, rel_k, lfo_inc, env_k;
+    int wave, mod;
 } BassK;
+
+/* every MOD_N samples: its filter where its envelope and wobble have it */
+static void bass_mod(BassK *k, const int *P)
+{
+    float oct = P[S_CUT] / 100.f * 7.5f + bass.fenv * P[S_ENV] / 100.f * ENV_OCT;
+    if (P[S_DEPTH])
+        oct += P[S_DEPTH] / 100.f * LFO_OCT * lfo_at(SHAPE_SINE, P[S_WOBBLE]);
+    k->flt = svf_coef(40.f * exp2f(clampf(oct, -1.f, 8.8f)), 0.6f + P[S_RES] * 0.08f);
+}
 
 static inline float bass_tick(const BassK *k)
 {
@@ -2952,7 +3127,26 @@ typedef struct {
     CompK comp;
     int comp_on;
     float gL, gR, send;
+    /* the envelope and the LFO; to is what the LFO moves, or -1 */
+    int mod, to;
+    float hz, res, hold0, gain, pan, env_k;
 } BrkK;
+
+/* every MOD_N samples: channel v's filter, pitch, level, pan and rate where its envelope and LFO have them */
+static void brk_mod(BrkCh *c, BrkK *k, const int *P)
+{
+    float d = P[B_DEPTH] / 100.f, x = k->to >= 0 ? lfo_at(P[B_SHAPE], P[B_LFO]) : 0.f;
+    if (k->flt_on) {
+        float oct = c->env * P[B_ENV] / 100.f * ENV_OCT + (k->to == TO_FILTER ? x * d * LFO_OCT : 0.f);
+        float hz = k->hz * exp2f(oct);
+        k->flt = svf_coef(hz < 20.f ? 20.f : hz > 18000.f ? 18000.f : hz, k->res);
+    }
+    c->pm = k->to == TO_PITCH ? exp2f(x * d * d) : 1.0; /* an octave at the most; a vibrato low down */
+    c->lev_to = k->to == TO_LEVEL ? 1.f - d * (0.5f - 0.5f * x) : 1.f;
+    c->pan_to = k->to == TO_PAN ? clampf(k->pan + x * d, -1.f, 1.f) : k->pan;
+    if (k->to == TO_CRUSH)
+        k->hold = k->hold0 * exp2f(d * (2.f + 2.f * x));
+}
 
 /* tiny numbers in the reverb's decaying tails are flushed to zero on 64-bit
  * ARM (the TrimUI), so they never slow the sound down; the audio thread's
@@ -3027,13 +3221,20 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         const int *P = song.pat.param[v];
         BrkK *k = &bk[v];
         int t = P[B_TONE];
-        k->flt_on = t != 0;
+        k->to = P[B_DEPTH] ? clampi(P[B_TO], 0, NTO - 1) : -1;
+        k->mod = P[B_ENV] || k->to >= 0;
+        k->flt_on = t != 0 || P[B_ENV] || P[B_RESO] || k->to == TO_FILTER;
         k->hp = t > 0;
-        if (t < 0)
-            k->flt = svf_coef(18000.f * powf(150.f / 18000.f, -t / 50.f), 0.9f);
-        else if (t > 0)
-            k->flt = svf_coef(20.f * powf(4000.f / 20.f, t / 50.f), 0.9f);
-        k->hold = P[B_RATE] ? powf(2.f, P[B_RATE] / 8.f) : 1.f;
+        k->res = 0.9f + 9.f * (P[B_RESO] / 100.f) * (P[B_RESO] / 100.f);
+        k->hz = t > 0 ? 20.f * powf(4000.f / 20.f, t / 50.f) : 18000.f * powf(150.f / 18000.f, -t / 50.f);
+        if (k->flt_on)
+            k->flt = svf_coef(k->hz, k->res);
+        k->env_k = expf(-3.f / (decay_ms(P[B_DECAY]) * 0.001f * sr)); /* 5% left after DECAY */
+        k->gain = gain[v];
+        k->pan = clk_out ? 0.f : song.pan[v] / 100.f;
+        if (!k->mod)
+            brk[v].pm = 1.0, brk[v].lev = 1.f, brk[v].pan = k->pan;
+        k->hold = k->hold0 = P[B_RATE] ? powf(2.f, P[B_RATE] / 8.f) : 1.f;
         k->one_bit = P[B_BITS] <= 1;
         k->q = P[B_BITS] >= 24 ? 0.f : (float)(1 << (P[B_BITS] - 1));
         k->iq = k->q > 0.f ? 1.f / k->q : 0.f;
@@ -3054,6 +3255,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         bq.drive = 1.f + P[S_DRIVE] * 0.03f;
         bq.drive_norm = 1.f / softclip(bq.drive);
         bq.flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
+        bq.mod = P[S_ENV] || P[S_DEPTH];
+        bq.env_k = expf(-3.f / (decay_ms(P[S_DECAY]) * 0.001f * sr));
         bq.att_k = 1.f - expf(-1.f / (0.002f * sr));
         int rings = bq.wave == WAVE_808 || bq.wave >= NWAVE_SYNTH;
         bq.rel_k = 1.f - expf(-1.f / ((rings ? 0.12f : 0.04f) * sr));
@@ -3115,6 +3318,10 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             else if (defer_s >= 0 && (defer_cd -= sync_rate) <= 0.0)
                 play_step(defer_s, defer_fill);
         }
+        int mod_tick = !(mod_n++ % MOD_N);
+        if (mod_tick)
+            mod_pos = live.playing ? live.step + 1.0 - step_phase / sps : mod_pos + MOD_N / (double)sps;
+        mod_tick |= !n; /* (a block starts from the settings) */
         float L = 0.f, R = 0.f, verb_in = 0.f;
         float xL = 0.f, xR = 0.f; /* the lanes left out of the mix (on outputs of their own), for the bounce */
         float *stem = stems ? stems + (size_t)n * STEM_W : NULL;
@@ -3122,7 +3329,7 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             memset(stem, 0, sizeof(float) * STEM_W);
         for (int v = 0; v < NBRK; v++) {
             BrkCh *c = &brk[v];
-            const BrkK *k = &bk[v];
+            BrkK *k = &bk[v];
             if (c->rat_left > 0 && --c->rat_cd <= 0) {
                 c->rat_left--;
                 c->rat_cd = c->rat_int;
@@ -3132,13 +3339,20 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 out_ok = 0;
             }
             int im = song.in_mode[v], thru = in[v] && (im == IN_THRU || im == IN_DUCK);
-            if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru) {
+            if (k->mod) {
+                if (mod_tick)
+                    brk_mod(c, k, song.pat.param[v]);
+                c->env *= k->env_k;
+            }
+            int rings = k->res > 0.9f && fabsf(c->flt.ic1) + fabsf(c->flt.ic2) > 1e-4f; /* (RESO, after the hit) */
+            if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru && !rings) {
                 if (chan_n)
                     chan_out[v][n] = 0.f;
                 continue;
             }
             float hg = 0.f;
-            float x = head_tick(&c->h[0], lx[v], ring[v], trim[v], &hg) + head_tick(&c->h[1], lx[v], ring[v], trim[v], &hg);
+            float x = head_tick(&c->h[0], lx[v], ring[v], trim[v], c->pm, &hg) +
+                      head_tick(&c->h[1], lx[v], ring[v], trim[v], c->pm, &hg);
             if (thru) /* DUCK: the input dips under the slices, as deep as they are loud */
                 x += lx[v] * (im == IN_THRU ? 1.f : hg < 1.f ? 1.f - hg : 0.f);
             if (k->flt_on) {
@@ -3159,20 +3373,30 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
                 x = floorf(x * k->q + 0.5f) * k->iq;
             if (k->comp_on)
                 x *= comp_gain(&c->comp, &k->comp, fabsf(x));
+            float pL = k->gL, pR = k->gR;
+            if (k->mod) {
+                c->lev += (c->lev_to - c->lev) * 0.01f;
+                c->pan += (c->pan_to - c->pan) * 0.01f;
+                x *= c->lev;
+                if (k->to == TO_PAN && !clk_out) {
+                    pL = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f - c->pan));
+                    pR = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f + c->pan));
+                }
+            }
             if (chan_n)
                 chan_out[v][n] = x;
             if (stem) {
                 stem[3 * v] = x * gain[v] * STEM_HEAD;
-                stem[3 * v + 1] = x * k->gL * STEM_PAIR;
-                stem[3 * v + 2] = x * k->gR * STEM_PAIR;
+                stem[3 * v + 1] = x * pL * STEM_PAIR;
+                stem[3 * v + 2] = x * pR * STEM_PAIR;
             }
             if (!(leave & (1u << v))) {
-                L += x * k->gL;
-                R += x * k->gR;
+                L += x * pL;
+                R += x * pR;
                 verb_in += x * gain[v] * k->send;
             }
             else {
-                xL += x * k->gL, xR += x * k->gR;
+                xL += x * pL, xR += x * pR;
                 if (verb_out)
                     verb_in += x * gain[v] * k->send;
             }
@@ -3188,6 +3412,11 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             out_ok = 0;
             if (song.pat.param[V_BASS][S_LEN] < 17)
                 bass.gate_left = bass.rat_int * 3 / 4;
+        }
+        if (bq.mod) {
+            if (mod_tick)
+                bass_mod(&bq, song.pat.param[V_BASS]);
+            bass.fenv *= bq.env_k;
         }
         float b = bass_tick(&bq);
         if (stem) {
@@ -3884,15 +4113,20 @@ int song_save(const char *path)
     return song_write(path, &song);
 }
 
-/* a "CST1" song (n bytes of it, as saved up to v0.11, whose patterns had NP_V11 params a channel; from 1) or a
- * "CST2" one (v0.12, its patterns without the ACC cells, the chances and the riff; from 2) into s in this layout,
- * what is new off (0). Returns the size the song has in this layout, so the checks for older versions still work */
+/* a song in an older layout ("CST1", from 1, to "CST5", from 5: engine.h) into s in this one, n bytes of it, what is
+ * new off (0, or a param's default). Returns the size the song has in this layout, so the checks for older versions still work */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
     const size_t old_pat = from == 1   ? sizeof(PatternV11)
                            : from == 2 ? sizeof(PatternV12)
                            : from == 3 ? PATTERN_V13_SIZE
-                                       : PATTERN_V16_SIZE;
+                           : from == 4 ? PATTERN_V16_SIZE
+                                       : PATTERN_V18_SIZE;
+    /* an old pattern: its cells, np_old params a channel, then from its mutes on as now, so far */
+    const int np_old = from == 1 ? NP_V11 : NP_V18;
+    const size_t rest = from <= 2 ? sizeof s->pat.mute : (from == 3 ? offsetof(Pattern, step_mask)
+                                                          : from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern)) -
+                                                             offsetof(Pattern, mute);
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
     size_t ends[1 + NSLOT];  /* where each old pattern ended */
@@ -3907,16 +4141,17 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
     } while (0)
 #define UP_PAT(dst)                                                    \
     do {                                                               \
-        if (o + old_pat <= n && from == 1) {                           \
-            PatternV11 t_;                                             \
-            memcpy(&t_, in + o, sizeof t_);                            \
-            memcpy((dst)->cell, t_.cell, sizeof t_.cell);              \
-            for (int v_ = 0; v_ < NV; v_++)                            \
-                memcpy((dst)->param[v_], t_.param[v_], sizeof t_.param[v_]); \
-            memcpy((dst)->mute, t_.mute, sizeof t_.mute);              \
+        const unsigned char *p_ = in + o;                              \
+        for (int v_ = 0; v_ < NV; v_++)                                \
+            for (int q_ = v_ == V_BASS ? NBASS_P_V18 : np_old; q_ < NP; q_++) \
+                (dst)->param[v_][q_] = param_def(v_, q_)->def;         \
+        if (o + old_pat <= n) {                                        \
+            memcpy((dst)->cell, p_, sizeof (dst)->cell);               \
+            p_ += sizeof (dst)->cell;                                  \
+            for (int v_ = 0; v_ < NV; v_++, p_ += np_old * sizeof(int)) \
+                memcpy((dst)->param[v_], p_, (v_ == V_BASS ? NBASS_P_V18 : np_old) * sizeof(int)); \
+            memcpy((dst)->mute, p_, rest);                             \
         }                                                              \
-        else if (o + old_pat <= n)                                     \
-            memcpy((dst), in + o, from == 2 ? offsetof(Pattern, acc) : from == 4 ? offsetof(Pattern, lock) : old_pat); \
         o += old_pat, w += sizeof(Pattern);                            \
         ends[np++] = o;                                                \
     } while (0)
@@ -3953,8 +4188,9 @@ static int song_read_file(const char *path, Song *s, Names *nm)
     memset(s, 0, sizeof *s);
     memset(nm, 0, sizeof(Names) * (1 + NSLOT));
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
-    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4)) {
-        /* up to v0.9.0: read as it was saved, then each pattern widened */
+    if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4 ||
+               hdr[0] == SONG_MAGIC_V5)) {
+        /* up to v0.18: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
@@ -3964,7 +4200,8 @@ static int song_read_file(const char *path, Song *s, Names *nm)
                                             hdr[0] == SONG_MAGIC_V1   ? 1
                                             : hdr[0] == SONG_MAGIC_V2 ? 2
                                             : hdr[0] == SONG_MAGIC_V3 ? 3
-                                                                      : 4);
+                                            : hdr[0] == SONG_MAGIC_V4 ? 4
+                                                                      : 5);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {

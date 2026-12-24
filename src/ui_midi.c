@@ -10,7 +10,7 @@
  * MIDI leaves free, in blocks: 14-26 the channel's params (in the order of
  * its page), 27-31 its mixer strip, 85-90 the tempo and the bus, 102-113
  * its HIT, ROLL and ALT cells, 114-116 the scenes and the pattern slot, 117-118
- * its live input (IN, TRIM). Then the ones that came after: 3 the fill, 9 its length, 119 its style, 75-79 the
+ * its live input (IN, TRIM), 70-74 its filter's resonance, envelope and LFO. Then the ones that came after: 3 the fill, 9 its length, 119 its style, 75-79 the
  * channel's accents and chances, 80 the chain, 81 the remix, 82 its style, 83 mutate. MIDI leaves none free after
  * those, so the PERFORM page's take 92-95, effects depths otherwise (seldom sent): 92 ENERGY, 93 the JOURNEY,
  * 94 the anchor dropped, 95 back to it.
@@ -20,7 +20,7 @@ enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO,
        CCK_FILL_STYLE, CCK_ACC, CCK_ACC_DEPTH, CCK_CHANCE, CCK_CHAIN, CCK_REMIX, CCK_REMIX_STYLE, CCK_MUTATE,
        CCK_ENERGY, CCK_JOURNEY, CCK_ANCHOR, CCK_BACK };
 typedef struct {
-    unsigned char cc, kind, a, b; /* a, b: the param, or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
+    unsigned char cc, kind, a, b; /* a, b: the param (b: the bass's, where it isn't a too), or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
 static const CcMap cc_map[] = {
     {2, CCK_CHANNEL, 0, 0}, {3, CCK_FILL, 0, 0}, {9, CCK_FILL_LEN, 0, 0},
@@ -30,6 +30,8 @@ static const CcMap cc_map[] = {
     {26, CCK_PARAM, 12, 0},
     {27, CCK_LEVEL, 0, 0},  {28, CCK_PAN, 0, 0},    {29, CCK_SEND, 0, 0},   {30, CCK_MUTE, 0, 0},
     {31, CCK_SOLO, 0, 0},
+    {70, CCK_PARAM, B_LFO, S_WOBBLE}, {71, CCK_PARAM, B_RESO, S_RES}, {72, CCK_PARAM, B_ENV, S_ENV},
+    {73, CCK_PARAM, B_DECAY, S_DECAY}, {74, CCK_PARAM, B_DEPTH, S_DEPTH},
     {75, CCK_ACC, 0, 0},    {76, CCK_ACC_DEPTH, 0, 0}, {77, CCK_CHANCE, ROW_HIT, 0}, {78, CCK_CHANCE, ROW_ROLL, 0},
     {79, CCK_CHANCE, ROW_ALT, 0}, {80, CCK_CHAIN, 0, 0}, {81, CCK_REMIX, 0, 0}, {82, CCK_REMIX_STYLE, 0, 0}, {83, CCK_MUTATE, 0, 0},
     {85, CCK_BPM, 0, 0},    {86, CCK_MASTER, 0, 0}, {87, CCK_GLUE, 0, 0},   {88, CCK_DRIVE, 0, 0},
@@ -71,12 +73,15 @@ int ui_midi_cc(int ch, int cc, int v)
         break;
     }
     case CCK_PARAM:
-        if (m->a < nparam(cc_v) && param_max(cc_v, m->a) > param_min(cc_v, m->a)) {
-            int x = cc_scale(v, param_min(cc_v, m->a), param_max(cc_v, m->a));
-            if (x != song.pat.param[cc_v][m->a])
-                param_set(cc_v, m->a, x);
+    {
+        int p = cc_v == V_BASS && m->b ? m->b : m->a;
+        if (p < nparam(cc_v) && param_max(cc_v, p) > param_min(cc_v, p)) {
+            int lo = param_min(cc_v, p), hi = param_max(cc_v, p), x = v == 64 && lo == -hi ? 0 : cc_scale(v, lo, hi);
+            if (x != song.pat.param[cc_v][p])
+                param_set(cc_v, p, x);
         }
         break;
+    }
     case CCK_LEVEL: song.vol[cc_v] = cc_scale(v, 0, 100); break;
     case CCK_PAN: song.pan[cc_v] = cc_scale(v, -100, 100); break;
     case CCK_SEND: song.send[cc_v] = cc_scale(v, 0, 100); break;
@@ -251,18 +256,23 @@ void ui_midi_chart(FILE *f)
         case CCK_PARAM: {
             /* a range of 0 to 0 is one that depends on what is loaded */
             char rb[48], rs[48];
-            const ParamDef *b = param_def(0, m->a), *s = param_def(V_BASS, m->a);
+            int sp = m->b ? m->b : m->a;
+            const ParamDef *b = param_def(0, m->a), *s = param_def(V_BASS, sp);
             if (b->max > b->min)
                 snprintf(rb, sizeof rb, "%s %d to %d", b->name, b->min, b->max);
             else
                 snprintf(rb, sizeof rb, "%s (what is loaded)", b->name);
-            if (m->a >= nparam(V_BASS))
+            if (sp >= nparam(V_BASS))
                 snprintf(rs, sizeof rs, "nothing");
             else if (s->max > s->min)
                 snprintf(rs, sizeof rs, "%s %d to %d", s->name, s->min, s->max);
             else
                 snprintf(rs, sizeof rs, "%s (what is loaded)", s->name);
-            fprintf(f, "| %d | Channel param %d | breaks: %s; bass: %s |\n", m->cc, m->a + 1, rb, rs);
+            if (m->b)
+                fprintf(f, "| %d | Channel filter: its %s | breaks: %s; bass: %s |\n", m->cc,
+                        m->a == B_LFO ? "LFO" : m->a == B_DEPTH ? "LFO's depth" : m->a == B_RESO ? "resonance" : "envelope", rb, rs);
+            else
+                fprintf(f, "| %d | Channel param %d | breaks: %s; bass: %s |\n", m->cc, m->a + 1, rb, rs);
             break;
         }
         case CCK_MUTE:

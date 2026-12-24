@@ -63,19 +63,24 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 16 | Channel param 3 | breaks: MODE 0 to 8; bass: OCTAVE 0 to 3 |
 | 17 | Channel param 4 | breaks: RANGE 1 to 16; bass: RIFF (what is loaded) |
 | 18 | Channel param 5 | breaks: PITCH -24 to 24; bass: LENGTH 1 to 17 |
-| 19 | Channel param 6 | breaks: FIT 0 to 1; bass: GLIDE 0 to 100 |
+| 19 | Channel param 6 | breaks: FIT 0 to 2; bass: GLIDE 0 to 100 |
 | 20 | Channel param 7 | breaks: LENGTH 5 to 100; bass: CUTOFF 0 to 100 |
 | 21 | Channel param 8 | breaks: ROLL 0 to 4; bass: RESO 0 to 100 |
 | 22 | Channel param 9 | breaks: ALT 0 to 5; bass: WIDTH 0 to 100 |
 | 23 | Channel param 10 | breaks: FILTER -50 to 50; bass: DRIVE 0 to 100 |
 | 24 | Channel param 11 | breaks: BITS 1 to 24; bass: ROLL 0 to 4 |
 | 25 | Channel param 12 | breaks: RATE 0 to 40; bass: ALT 0 to 4 |
-| 26 | Channel param 13 | breaks: COMP 0 to 100; bass: nothing |
+| 26 | Channel param 13 | breaks: COMP 0 to 100; bass: ENV -100 to 100 |
 | 27 | Channel LEVEL | 0 to 100 |
 | 28 | Channel PAN | -100 to 100 |
 | 29 | Channel SEND (reverb) | 0 to 100 |
 | 30 | Channel MUTE | 0-63 off, 64-127 on |
 | 31 | Channel SOLO | 0-63 off, 64-127 on |
+| 70 | Channel filter: its LFO | breaks: LFO 0 to 8; bass: WOBBLE 0 to 8 |
+| 71 | Channel filter: its resonance | breaks: RESO 0 to 100; bass: RESO 0 to 100 |
+| 72 | Channel filter: its envelope | breaks: ENV -100 to 100; bass: ENV -100 to 100 |
+| 73 | Channel filter: its envelope | breaks: DECAY 0 to 100; bass: DECAY 0 to 100 |
+| 74 | Channel filter: its LFO's depth | breaks: DEPTH 0 to 100; bass: DEPTH 0 to 100 |
 | 75 | Channel ACC (the accent cell) | 0-63 off, 64-127 on |
 | 76 | Channel ACC DEPTH (how much softer off the accents) | 0 to 100 |
 | 77 | Channel HIT cell PROB (the chance its hits play) | 5% to 100% |

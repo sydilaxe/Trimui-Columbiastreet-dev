@@ -20,7 +20,8 @@
 #define NBRK 4  /* break channels 0..3; channel 4 is the bass */
 #define V_BASS 4
 #define NROW 3
-#define NP 16   /* params per channel */
+#define NP 24   /* params per channel */
+#define NP_V18 16 /* up to v0.18 ("CST5"): no GRAIN, resonance, filter envelope and LFO */
 #define NP_V11 13 /* up to v0.11: the breaks had no ATTACK, RELEASE and GATE */
 #define MAX_STEPS 32
 #define NSLOT 10 /* pattern memory A..J */
@@ -44,8 +45,22 @@ enum {
      * 0 and 0 (the default, and older songs) play the slice as before;
      * GATE cuts every hit at most a 1/32, 1/16 or 1/8 long (0 off), and the
      * envelope shapes what is left */
-    B_ATK, B_REL, B_GATE
+    B_ATK, B_REL, B_GATE,
+    /* v0.19: GRAIN the size of STRETCH's grains (GRAIN_SMOOTH, or a fixed one: the smaller, the more metallic); the
+     * filter's resonance; its envelope, opened (or closed) ENV far by each hit, as loud as it is, and back in DECAY;
+     * and an LFO in time with the song: LFO its rate (LFO_*), SHAPE_*, DEPTH (0, the default, is off) and what it moves
+     * (TO_*) */
+    B_GRAIN, B_RESO, B_ENV, B_DECAY, B_LFO, B_SHAPE, B_DEPTH, B_TO
 };
+/* how a break keeps to the tempo: not, by its speed (its pitch with it, as jungle does), or stretched at its own pitch */
+enum { FIT_OFF, FIT_ON, FIT_STRETCH, NFIT };
+#define GRAIN_SMOOTH 0
+#define NGRAIN 8
+#define NLFO 9
+#define LFO_1_4 4
+#define LFO_1_8 5
+enum { SHAPE_SINE, SHAPE_TRI, SHAPE_SAW, SHAPE_SQUARE, SHAPE_RANDOM, NSHAPE };
+enum { TO_FILTER, TO_PITCH, TO_LEVEL, TO_PAN, TO_CRUSH, NTO };
 enum { GATE_OFF, GATE_32, GATE_16, GATE_8, NGATE };
 /* how a hit picks its slice */
 /* how a break channel's hits pick their slice (its MODE): FIX SLICE every hit; WALK steps through RANGE slices from
@@ -60,9 +75,12 @@ enum { ALT_REV, ALT_OCTUP, ALT_OCTDN, ALT_NEXT, ALT_RAND, ALT_STOP, NALT };
 /* bass params */
 enum {
     S_WAVE, S_ROOT, S_OCT, S_RIFF, S_LEN, S_GLIDE, S_CUT, S_RES,
-    S_WIDTH, S_DRIVE, S_ROLL, S_ALT
+    S_WIDTH, S_DRIVE, S_ROLL, S_ALT,
+    /* v0.19: the filter's envelope, as the breaks', and its wobble, a sine in time with the song (S_WOBBLE LFO_*) */
+    S_ENV, S_DECAY, S_WOBBLE, S_DEPTH
 };
-#define NBASS_P 12
+#define NBASS_P 16
+#define NBASS_P_V18 12
 enum { WAVE_SUB, WAVE_REESE, WAVE_808, WAVE_GROWL, NWAVE_SYNTH }; /* then the bass/ samples */
 enum { BALT_OCTUP, BALT_FIFTH, BALT_OCTDN, BALT_SLIDE, BALT_REST, NBALT };
 
@@ -135,15 +153,19 @@ typedef struct {
 #define LOCK_PITCH0 64
 #define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */
 #define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
-#define PATTERN_V13_SIZE offsetof(Pattern, step_mask) /* a pattern as saved in v0.13 .. v0.15 ("CST3") */
+/* a pattern as saved up to v0.18 ("CST5"), whose channels had NP_V18 params: so much smaller, and the older ones */
+#define PARAMS_LESS (NV * (NP - NP_V18) * sizeof(int))
+#define PATTERN_V18_SIZE (sizeof(Pattern) - PARAMS_LESS)
+#define PATTERN_V13_SIZE (offsetof(Pattern, step_mask) - PARAMS_LESS) /* as saved in v0.13 .. v0.15 ("CST3") */
 /* a pattern as saved by v0.9.0 ("CST4", the steps without their locks), its size rounded as the struct was */
-#define PATTERN_V16_SIZE ((offsetof(Pattern, lock) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
+#define PATTERN_V16_SIZE \
+    ((offsetof(Pattern, lock) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern) - PARAMS_LESS)
 #define ACC_DEPTH_DEF 40 /* the ACC cell's depth when it is first switched on */
 
 /* a pattern as saved in v0.12 (song files "CST2"): this layout up to acc */
 typedef struct {
     Cell cell[NV][NROW];
-    int param[NV][NP];
+    int param[NV][NP_V18];
     uint8_t mute[NV];
 } PatternV12;
 
@@ -554,7 +576,8 @@ int song_save(const char *path);
 int song_load(const char *path);
 /* a song saved by an older version (n bytes of it) into s in this layout, its patterns widened: from "CST1"
  * (up to v0.11, PatternV11, from 1), "CST2" (v0.12, PatternV12, from 2) "CST3" (v0.13 .. v0.15, PATTERN_V13_SIZE,
- * from 3) or "CST4" (v0.9.0, the steps without their locks, PATTERN_V16_SIZE, from 4). The size it has in this layout,
+ * from 3), "CST4" (v0.9.0, the steps without their locks, PATTERN_V16_SIZE, from 4) or "CST5" (up to v0.18,
+ * PATTERN_V18_SIZE, from 5). The size it has in this layout,
  * so the checks for still older versions work on it */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from);
 

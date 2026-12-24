@@ -66,9 +66,9 @@ static const Ev script[] = {
     SHOT(11400, "pattern_edit"),
     /* CHOP page: BRK2, bits down to 6, compressor up, filter */
     PRESS(12000, BTN_R1), PRESS(12100, BTN_RIGHT),
-    /* up through the SET, CHOP and SAMPLE stops (above the params) and round -> BITS */
-    PRESS(12150, BTN_UP), PRESS(12200, BTN_UP), PRESS(12250, BTN_UP), PRESS(12300, BTN_UP), PRESS(12350, BTN_UP),
-    PRESS(12400, BTN_UP),
+    /* up through the SET, CHOP and SAMPLE stops (above the params) and round, a column left -> BITS */
+    PRESS(12130, BTN_UP), PRESS(12160, BTN_UP), PRESS(12190, BTN_UP), PRESS(12220, BTN_UP),
+    {12250, BTN_B, 1, NULL}, PRESS(12270, BTN_LEFT), {12320, BTN_B, 0, NULL}, PRESS(12350, BTN_UP), PRESS(12400, BTN_UP),
     {12500, BTN_Y, 1, NULL}, {13600, BTN_Y, 0, NULL},
     PRESS(13700, BTN_DOWN), PRESS(13800, BTN_DOWN), /* -> COMP */
     {13900, BTN_X, 1, NULL}, {15200, BTN_X, 0, NULL},
@@ -422,11 +422,12 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
  * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
  * field at cut (an offset in this layout) begins, as that version ended; the
  * bank names follow as they were. 1 if written */
-static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE) */
+static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE), 4 "CST4", 5 "CST5" */
 static size_t old_pat(void)
 {
     return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : old_from == 3 ? PATTERN_V13_SIZE
-                                                                                                  : PATTERN_V16_SIZE;
+                                                                              : old_from == 4 ? PATTERN_V16_SIZE
+                                                                                              : PATTERN_V18_SIZE;
 }
 static size_t v1_off(size_t at)
 {
@@ -444,20 +445,18 @@ static size_t v1_off(size_t at)
 
 static void v1_pat(unsigned char *o, const Pattern *p)
 {
-    if (old_from == 3) { /* v0.13 .. v0.15: this layout up to the steps */
-        memcpy(o, p, PATTERN_V13_SIZE);
-        return;
-    }
-    if (old_from == 4) { /* v0.9.0: this layout up to the steps' locks (its padding 0) */
-        memset(o, 0, PATTERN_V16_SIZE);
-        memcpy(o, p, offsetof(Pattern, lock));
-        return;
-    }
-    if (old_from == 2) { /* v0.12: this layout up to the ACC cells */
+    if (old_from >= 2) { /* NP_V18 params a channel (the bass 0 after its own); then this layout from the mutes on, up
+                          * to v0.12's end, v0.13's steps, v0.9.0's locks or all of it, any padding 0 */
         PatternV12 t;
         memset(&t, 0, sizeof t);
-        memcpy(&t, p, offsetof(Pattern, acc));
-        memcpy(o, &t, sizeof t);
+        memcpy(t.cell, p->cell, sizeof t.cell);
+        for (int v = 0; v < NV; v++)
+            memcpy(t.param[v], p->param[v], (v == V_BASS ? NBASS_P_V18 : NP_V18) * sizeof(int));
+        size_t to = old_from == 2 ? offsetof(Pattern, acc) : old_from == 3 ? offsetof(Pattern, step_mask)
+                                                         : old_from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern);
+        memset(o, 0, old_pat());
+        memcpy(o, &t, offsetof(PatternV12, mute));
+        memcpy(o + offsetof(PatternV12, mute), p->mute, to - offsetof(Pattern, mute));
         return;
     }
     PatternV11 t;
@@ -496,7 +495,7 @@ static int write_old(const char *src, const char *dst, size_t cut, int from)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : 0x34545343u,
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : from == 4 ? 0x34545343u : 0x35545343u,
                        (uint32_t)v1_off(cut)};
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
@@ -1189,6 +1188,279 @@ static int led_frame(const char *dir, unsigned *v)
     return n;
 }
 
+static void press(int b) { ui_button(b, 1), ui_button(b, 0); }
+
+/* a wave's pitch from its rising zero crossings, between frames a and b of y */
+static double pitch_of(const float *y, int a, int b)
+{
+    double first = -1, last = -1;
+    int n = 0;
+    for (int i = a + 1; i < b; i++)
+        if (y[i - 1] < 0.f && y[i] >= 0.f) {
+            double at = i - y[i] / (y[i] - y[i - 1]);
+            if (first < 0)
+                first = at;
+            last = at, n++;
+        }
+    return n > 1 ? (n - 1) * (double)RATE / (last - first) : 0;
+}
+static double rms_of(const float *y, int a, int b)
+{
+    double e = 0;
+    for (int i = a; i < b; i++)
+        e += (double)y[i] * y[i];
+    return sqrt(e / (b - a));
+}
+/* the last frame of y with a sound in it */
+static int end_of(const float *y, int n)
+{
+    while (n > 0 && fabsf(y[n - 1]) < 1e-4f)
+        n--;
+    return n;
+}
+/* one hit of channel 0 (or the bass), n frames */
+static void hit(int v, float *y, int n)
+{
+    render_mono(y, 4800);
+    engine_audition(v);
+    render_mono(y, n);
+}
+
+/* a bank of the test's own in the place of the first: one 0.5 s slice of a tone, then one of another */
+static float tone_buf[RATE];
+static Bank tone_bank(double hz)
+{
+    Bank b = banks[0];
+    b.data = tone_buf, b.len = RATE, b.bpm = 120.f, b.steps = 4, b.nslices = 2;
+    b.start[0] = 0, b.start[1] = RATE / 2, b.start[2] = RATE;
+    for (int i = 0; i < RATE; i++)
+        tone_buf[i] = 0.4f * sinf((float)(2 * M_PI * (i < RATE / 2 ? hz : 5000.0) * i / RATE));
+    return b;
+}
+
+/* FIT STRETCH: the slice in time at its own pitch; smoothly on a tone; at the break's tempo the slice itself */
+static void test_stretch(const char *out)
+{
+    enum { N = 2 * RATE };
+    float *y = malloc(sizeof(float) * N), *z = malloc(sizeof(float) * N);
+    engine_set_playing(0), song_default(), solo_channel(0);
+    int *P = song.pat.param[0];
+    P[B_BANK] = P[B_SLICE] = P[B_COMP] = 0, P[B_LEN] = 100, P[B_MODE] = MODE_FIX;
+    song.bpm = banks[0].bpm;
+    P[B_FIT] = FIT_ON, hit(0, y, N);
+    P[B_FIT] = FIT_STRETCH, hit(0, z, N);
+    double off = 0;
+    for (int i = 0; i < N; i++)
+        off = fmax(off, fabs(y[i] - z[i]));
+    int same = off < 2e-4 && rms_of(y, 0, 4800) > 1e-3;
+
+    Bank was = banks[0];
+    banks[0] = tone_bank(220.0);
+    static const float bpm[4] = {80.f, 100.f, 150.f, 174.f};
+    int ok = 1, still = 1, inside = 1, up = 1, rough = 1;
+    double worst = 0;
+    for (int g = 0; g < 2; g++)
+        for (int i = 0; i < 4; i++) {
+            int len = (int)(RATE / 2 * 120.f / bpm[i]);
+            P[B_GRAIN] = g ? 3 : GRAIN_SMOOTH, P[B_PITCH] = 0, song.bpm = bpm[i];
+            hit(0, y, N);
+            ok &= abs(end_of(y, N) - len) < 300;
+            double hz = pitch_of(y, 2400, len - 2400), lo = 1, hi = 0;
+            for (int a = 2400; a + 1200 < len - 2400; a += 600) { /* its level, by 25 ms */
+                double r = rms_of(y, a, a + 1200);
+                lo = fmin(lo, r), hi = fmax(hi, r);
+            }
+            if (!g)
+                ok &= fabs(hz - 220) < 1, still &= lo > 0.8 * hi, worst = fmax(worst, fabs(hz - 220));
+            else
+                rough &= fabs(hz - 220) > 5; /* a fixed grain has its own sound */
+            /* the next slice, 5 kHz, never heard */
+            double hf = 0;
+            for (int k = 1; k < len; k++)
+                hf = fmax(hf, fabsf(y[k] - y[k - 1]));
+            P[B_FIT] = FIT_ON, hit(0, z, N), P[B_FIT] = FIT_STRETCH;
+            double plain = 0;
+            for (int k = 1; k < len; k++)
+                plain = fmax(plain, fabsf(z[k] - z[k - 1]));
+            inside &= hf < 4 * plain;
+        }
+    P[B_GRAIN] = GRAIN_SMOOTH, song.bpm = 100.f, P[B_PITCH] = 12;
+    hit(0, y, N);
+    up = fabs(pitch_of(y, 2400, 26000) - 440) < 2 && abs(end_of(y, N) - 28800) < 300;
+    /* every grain, pitch, tempo and length: in range, never past the slice, never stuck */
+    int sane = 1;
+    srand(3);
+    for (int i = 0; i < 200; i++) {
+        P[B_GRAIN] = rand() % NGRAIN, P[B_PITCH] = rand() % 49 - 24, P[B_LEN] = 5 + rand() % 96, song.bpm = 40 + rand() % 211;
+        P[B_DEPTH] = rand() % 101, P[B_TO] = TO_PITCH, P[B_LFO] = rand() % NLFO, P[B_SHAPE] = rand() % NSHAPE;
+        banks[0].start[1] = i % 3 ? RATE / 2 : 40 + rand() % 2000;
+        engine_audition(0), render_mono(y, 4800);
+        for (int k = 0; k < 4800; k++)
+            sane &= y[k] >= -1.f && y[k] <= 1.f;
+    }
+    banks[0] = was;
+    printf("stretch: at the break's tempo itself %d, in time at its pitch at 80 to 174 BPM %d (off by %.2f Hz of 220), steady %d, "
+           "PITCH alone %d, a fixed grain rougher %d, only its slice %d, in range %d (want 1: %d)\n",
+           same, ok, worst, still, up, rough, inside, sane, same && ok && still && up && rough && inside && sane);
+    if (out) {
+        song_default();
+        solo_channel(3); /* the break straight at 120, to listen to: ON, STRETCH, STRETCH with a 16 ms grain */
+        song.bpm = 120.f;
+        static int16_t pcm[2 * 3 * 2 * RATE];
+        engine_set_playing(1);
+        for (int k = 0; k < 3; k++) {
+            song.pat.param[3][B_FIT] = k ? FIT_STRETCH : FIT_ON, song.pat.param[3][B_GRAIN] = k == 2 ? 3 : 0;
+            song.pat.param[3][B_RATE] = 0;
+            engine_render(pcm + k * 4 * RATE, 2 * RATE);
+        }
+        engine_set_playing(0);
+        char p[600];
+        snprintf(p, sizeof p, "%s/stretch.wav", out);
+        write_wav(p, pcm, 6 * RATE);
+    }
+    free(y), free(z);
+    song_default();
+}
+
+/* the filter's resonance, envelope and LFO, and the LFO's other ends; the bass's; kept with the song, an older one
+ * without; on the page and from the CCs */
+static void test_motion(const char *out)
+{
+    enum { N = RATE };
+    static float y[N], z[N];
+    char p[600];
+    engine_set_playing(0), song_default(), solo_channel(0);
+    Bank was = banks[0];
+    banks[0] = tone_bank(220.0);
+    banks[0].start[1] = RATE, banks[0].nslices = 1;
+    for (int i = 0; i < RATE; i++) /* a saw at 110 Hz: something to filter */
+        tone_buf[i] = 0.3f * (float)(2.0 * fmod(110.0 * i / RATE, 1.0) - 1.0);
+    int *P = song.pat.param[0];
+#define PLAIN() (memcpy(P, plain, sizeof plain), song.bpm = 120.f)
+    int plain[NP];
+    P[B_BANK] = P[B_SLICE] = P[B_COMP] = P[B_FIT] = 0, P[B_LEN] = 100, P[B_MODE] = MODE_FIX, song.bpm = 120.f;
+    memcpy(plain, P, sizeof plain);
+    /* brightness: the steps between samples against the level */
+#define BRIGHT(b, a, e) ({ double d_ = 0; for (int i_ = (a) + 1; i_ < (e); i_++) d_ += ((double)(b)[i_] - (b)[i_ - 1]) * ((b)[i_] - (b)[i_ - 1]); sqrt(d_ / ((e) - (a))); })
+    P[B_TONE] = -30, hit(0, y, N);
+    double shut0 = BRIGHT(y, 480, 2400), shut1 = BRIGHT(y, 24000, 40000);
+    P[B_ENV] = 60, P[B_DECAY] = 60, hit(0, z, N);
+    int env = BRIGHT(z, 480, 2400) > 2 * shut0 && fabs(BRIGHT(z, 24000, 40000) / shut1 - 1) < 0.02;
+    PLAIN(), P[B_ENV] = -80, hit(0, z, N), hit(0, y, N); /* from OPEN it closes, and comes back */
+    env &= BRIGHT(z, 480, 1200) < 0.6 * BRIGHT(z, 24000, 40000);
+    PLAIN(), P[B_TONE] = -30, hit(0, y, N), P[B_RESO] = 80, hit(0, z, N);
+    int res = 0;
+    for (int i = 0; i < N; i++)
+        res += fabsf(z[i]) > 1.2f * fabsf(y[i]) + 0.01f;
+    res = res > N / 20;
+
+    /* the LFO, 1/4 a cycle of half a second: the level's square, the pan's, the pitch, the rate */
+    PLAIN(), P[B_LFO] = LFO_1_4, P[B_DEPTH] = 100, P[B_SHAPE] = SHAPE_SQUARE, P[B_TO] = TO_LEVEL;
+    double hi = 0, lo = 1;
+    hit(0, y, N);
+    for (int a = 0; a + 2400 < N; a += 1200) {
+        double r = rms_of(y, a, a + 2400);
+        hi = fmax(hi, r), lo = fmin(lo, r);
+    }
+    int lev = lo < 0.02 * hi;
+    P[B_TO] = TO_PITCH, hit(0, y, N);
+    double most = 0, least = 1e9;
+    for (int a = 0; a + 6000 < 36000; a += 1500) { /* (it plays out sooner, faster) */
+        double hz = pitch_of(y, a, a + 6000);
+        most = fmax(most, hz), least = fmin(least, hz);
+    }
+    int pit = fabs(most - 220) < 3 && fabs(least - 55) < 3;
+    P[B_TO] = TO_CRUSH, hit(0, y, N), PLAIN(), hit(0, z, N);
+    int crush = BRIGHT(y, 0, N) != BRIGHT(z, 0, N);
+    static int16_t st[2 * N];
+    P[B_TO] = TO_PAN, P[B_DEPTH] = 100, P[B_SHAPE] = SHAPE_SQUARE, P[B_LFO] = LFO_1_4, engine_audition(0), engine_render(st, N);
+    int only_l = 0, only_r = 0;
+    for (int a = 0; a < N; a += 1200) {
+        long l = 0, r = 0;
+        for (int i = a; i < a + 1200; i++)
+            l += abs(st[2 * i]), r += abs(st[2 * i + 1]);
+        only_l += l > 50 * r + 1, only_r += r > 50 * l + 1;
+    }
+    int pan = only_l > 5 && only_r > 5;
+
+    /* everything at once in range */
+    int sane = 1;
+    srand(9);
+    for (int i = 0; i < 150; i++) {
+        for (int q = B_GRAIN; q < NP; q++)
+            param_set(0, q, param_min(0, q) + rand() % (param_max(0, q) - param_min(0, q) + 1));
+        for (int q = S_CUT; q < NBASS_P; q++)
+            param_set(V_BASS, q, param_min(V_BASS, q) + rand() % (param_max(V_BASS, q) - param_min(V_BASS, q) + 1));
+        param_set(V_BASS, S_WAVE, rand() % 4);
+        song.solo[V_BASS] = 1;
+        engine_audition(0), engine_audition(V_BASS), render_mono(y, 4800);
+        for (int k = 0; k < 4800; k++)
+            sane &= y[k] >= -1.f && y[k] <= 1.f;
+    }
+    banks[0] = was;
+
+    /* the bass: opened by the envelope, moved by the wobble */
+    song_default(), solo_channel(V_BASS), song.bpm = 120.f;
+    int *Q = song.pat.param[V_BASS];
+    Q[S_WAVE] = WAVE_REESE, Q[S_CUT] = 30, Q[S_LEN] = 16, Q[S_DRIVE] = 0;
+    hit(V_BASS, y, N);
+    Q[S_ENV] = 70, Q[S_DECAY] = 65, hit(V_BASS, z, N);
+    int bas = BRIGHT(z, 480, 3000) > 1.5 * BRIGHT(y, 480, 3000) && fabs(BRIGHT(z, 30000, 47000) / BRIGHT(y, 30000, 47000) - 1) < 0.1;
+    Q[S_ENV] = 0, Q[S_DEPTH] = 100, Q[S_WOBBLE] = LFO_1_4, hit(V_BASS, z, N);
+    hi = 0, lo = 1e9;
+    for (int a = 4800; a + 4800 < N; a += 2400) {
+        double r = BRIGHT(z, a, a + 4800);
+        hi = fmax(hi, r), lo = fmin(lo, r);
+    }
+    bas &= hi > 3 * lo;
+
+    /* kept, and an older song ("CST5") with every param it had, the rest as they start */
+    song_default(), song.bpm = 151.f, song.pat.param[2][B_GATE] = GATE_8, song.pat.param[1][B_ENV] = -33;
+    song.pat.param[2][B_FIT] = FIT_STRETCH, song.pat.lock[1][3].slice = 4, Q[S_WOBBLE] = 2, song.jr_mix = JR_MIX_BLEND;
+    slot_save(9);
+    snprintf(p, sizeof p, "%s/motion.sav", out);
+    Pattern keep = song.pat;
+    song_save(p), song_default();
+    int kept = song_load(p) && !memcmp(song.pat.param, keep.param, sizeof keep.param) &&
+               !memcmp(song_slot(&song, 9)->param, keep.param, sizeof keep.param);
+    song.pat.param[2][B_FIT] = FIT_ON, *song_slot(&song, 9) = song.pat;
+    song_save(p), write_old(p, p, sizeof(Song), 5), song_default();
+    kept &= song_load(p);
+    for (int i = 0; i < 2; i++) {
+        const Pattern *o = i ? song_slot(&song, 9) : &song.pat;
+        kept &= o->param[2][B_GATE] == GATE_8 && o->param[1][B_ENV] == 0 && o->param[1][B_DECAY] == 50 && o->lock[1][3].slice == 4 &&
+                o->param[V_BASS][S_WOBBLE] == LFO_1_8 && o->param[V_BASS][S_ALT] == keep.param[V_BASS][S_ALT];
+    }
+    kept &= near(song.bpm, 151.f) && song.jr_mix == JR_MIX_BLEND && song.pat.param[0][B_BANK] == keep.param[0][B_BANK];
+
+    /* the page: B + right from the first column to the second and the third and round; the CCs */
+    song_default();
+    ui_set_page(PAGE_CHOP), ui_set_chop_channel(0), ui_set_chop_row(B_PITCH);
+    ui_button(BTN_B, 1), press(BTN_RIGHT), press(BTN_RIGHT), ui_button(BTN_B, 0); /* ALT.. and FILTER..: LFO */
+    press(BTN_X);
+    int pg = P[B_LFO] == LFO_1_4 + 1 && chop_channel() == 0 && !song.pat.mute[0];
+    ui_button(BTN_B, 1), press(BTN_RIGHT), ui_button(BTN_B, 0), press(BTN_X);
+    pg &= P[B_PITCH] == 1;
+    ui_midi_cc(0, 2, 0), ui_midi_cc(0, 72, 127), ui_midi_cc(0, 74, 127);
+    pg &= P[B_ENV] == 100 && P[B_DEPTH] == 100;
+    ui_midi_cc(0, 72, 64), pg &= P[B_ENV] == 0;
+    ui_midi_cc(0, 2, 127), ui_midi_cc(0, 72, 0), ui_midi_cc(0, 71, 127), ui_midi_cc(0, 2, 0);
+    pg &= Q[S_ENV] == -100 && Q[S_RES] == 100;
+    printf("filter and LFO: envelope %d, RESO %d; LFO on the level %d, pitch %d (%.0f to %.0f Hz of 110), pan %d, rate %d; bass %d; "
+           "in range %d; kept, a CST5 song whole %d; page and CCs %d (want 1: %d)\n", env, res, lev, pit, least, most, pan, crush, bas,
+           sane, kept, pg, env && res && lev && pit && pan && crush && bas && sane && kept && pg);
+
+    static uint32_t fb[SCREEN_W * SCREEN_H];
+    song_default();
+    P[B_FIT] = FIT_STRETCH, P[B_TONE] = -24, P[B_RESO] = 40, P[B_ENV] = 45, P[B_DEPTH] = 30, P[B_SHAPE] = SHAPE_RANDOM;
+    ui_set_chop_row(B_ENV), ui_tick(2000), ui_draw(fb);
+    snprintf(p, sizeof p, "%s/chop_motion.ppm", out), write_ppm(p, fb);
+    Q[S_ENV] = 40, Q[S_DEPTH] = 25;
+    ui_set_page(PAGE_BASS), ui_set_bass_row(S_WOBBLE), ui_draw(fb);
+    snprintf(p, sizeof p, "%s/bass_motion.ppm", out), write_ppm(p, fb);
+    song_default();
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -1655,9 +1927,10 @@ int main(int argc, char **argv)
             const Pattern *a = i < 0 ? &want.pat : song_slot(&want, i), *c = i < 0 ? &song.pat : song_slot(&song, i);
             same &= !memcmp(a->cell, c->cell, sizeof a->cell) && !memcmp(a->mute, c->mute, sizeof a->mute);
             for (int v = 0; v < NV; v++) {
-                same &= !memcmp(a->param[v], c->param[v], sizeof(int) * NP_V11);
-                for (int q = NP_V11; q < NP; q++)
-                    off &= c->param[v][q] == 0;
+                int had = v == V_BASS ? NBASS_P_V18 : NP_V11;
+                same &= !memcmp(a->param[v], c->param[v], sizeof(int) * had);
+                for (int q = had; q < NP; q++)
+                    off &= c->param[v][q] == param_def(v, q)->def;
             }
         }
         int rest = near(song.bpm, 163.f) && song.swing == 11 && song.half_time == 1 &&
@@ -1666,13 +1939,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x35545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x36545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST5 %d, read back %d (want 1: %d)\n",
+               "saved as CST6 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -1749,6 +2022,9 @@ int main(int argc, char **argv)
         write_ppm(ep, efb);
         song_default();
     }
+
+    test_stretch(out);
+    test_motion(out);
 
     /* ---- the LEDs, into a stand-in for the led_anim driver: F1 lit with M1
      * on, the top bar orange on the bar's first beat, lr in the loudest
