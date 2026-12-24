@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "engine.h"
+#include "midi.h"
 #include "ui_int.h"
 
 /* The important channel, mixer, pattern and play settings have a MIDI CC,
@@ -50,9 +51,30 @@ static int fill_cc_on, remix_cc_on, mutate_cc_on, anchor_cc_on, back_cc_on; /* t
 
 static int cc_scale(int v, int lo, int hi) { return lo + ((hi - lo) * v + 63) / 127; }
 
+/* a program change is A on a pattern slot of the SONG page: 1-10, at the next SWITCH ON while playing. The rest are
+ * for something else on the cable. */
+static int midi_program(int i)
+{
+    if (i >= NSLOT)
+        return 0;
+    ui_lock();
+    undo_begin();
+    if (*song_slot_used(&song, i)) {
+        slot_load_say(i);
+        changed = 1;
+    }
+    else
+        say("SLOT %c IS EMPTY", 'A' + i);
+    undo_end_cc(0);
+    ui_unlock();
+    return 1;
+}
+
 int ui_midi_cc(int ch, int cc, int v)
 {
     (void)ch;
+    if (cc == CC_PROGRAM)
+        return midi_program(v);
     const CcMap *m = NULL;
     for (int i = 0; i < NCC_MAP; i++)
         if (cc_map[i].cc == cc)
