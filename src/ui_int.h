@@ -61,7 +61,6 @@ void chan_copy_here(int v);  /* B + L1: the channel v copied (-1: none here) */
 void chan_paste_here(int v); /* B + R1: the channel copied, on channel v, or into the SONG page's slot picked */
 int song_slot_picked(void); /* the SONG page's slot picked, or -1 */
 /* BOUNCE (src/bounce.c, the rest in ui.h): again while it catches stops it */
-int bounce_busy(void);
 void bounce_status(int len_pick, char *val, int n); /* len_pick 0 CHAIN, 1.. 4, 8, 16, 32 BARS */
 /* ui_undo.c: undo_begin before a press, undo_end after it keeps what it changed; undo_step(0) undoes, (1) redoes
  * (undo_forget, undo_count in ui.h) */

@@ -2538,11 +2538,7 @@ int engine_bounce_state(int *frames, int *bars_left)
     return st;
 }
 void engine_bounce_stop(void) { bnc_stop = 1; }
-void engine_bounce_reset(void)
-{
-    if (bnc_state == BNC_DONE)
-        bnc_state = BNC_IDLE;
-}
+void engine_bounce_reset(void) { bnc_state = BNC_IDLE; }
 int engine_sample_rate(void) { return (int)sr; }
 
 /* at a bar line: the bounce ends after its bars, or starts (the chain's at its first entry, just entered) */

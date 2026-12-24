@@ -1,11 +1,16 @@
 /* BOUNCE: the sound as heard, N bars or the chain once round, caught by the engine from a bar line
- * (engine_bounce) and written to bounce/BOUNCEnnn.wav on a thread of its own */
+ * (engine_bounce) and written to bounce/BOUNCEnnn.wav on a thread of its own. The file has its name, and the
+ * screen says BOUNCED, only once all of it is on the card: until then it is BOUNCEnnn.wav.tmp */
+#define _GNU_SOURCE /* syncfs */
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "engine.h"
 #include "ui_int.h"
@@ -28,19 +33,55 @@ typedef struct {
     char path[512];
 } Job;
 
+/* the folder's own entries (a file's new name) onto the card; a file system that can't do a folder: all of it */
+static int sync_dir(const char *dir)
+{
+    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0)
+        return 0;
+    int ok = fsync(fd) == 0 || syncfs(fd) == 0;
+    int e = errno;
+    close(fd);
+    errno = e;
+    return ok;
+}
+
+/* the whole file at path, on the card when this returns 1. Without the syncs it would sit in memory for half a
+ * minute or so, and a Brick switched off in that time leaves an empty file */
+static int write_file(const Job *j)
+{
+    char tmp[sizeof j->path + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", j->path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f)
+        return 0;
+    uint32_t bytes = (uint32_t)j->frames * 4u;
+    fwrite("RIFF", 1, 4, f), put32(f, 36 + bytes), fwrite("WAVEfmt ", 1, 8, f);
+    put32(f, 16), put16(f, 1), put16(f, 2), put32(f, (uint32_t)j->rate), put32(f, (uint32_t)j->rate * 4u);
+    put16(f, 4), put16(f, 16), fwrite("data", 1, 4, f), put32(f, bytes);
+    fwrite(j->pcm, 4, (size_t)j->frames, f);
+    int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    int e = errno;
+    if (fclose(f) != 0 && ok)
+        ok = 0, e = errno;
+    if (ok && rename(tmp, j->path) != 0)
+        ok = 0, e = errno;
+    if (!ok) {
+        unlink(tmp);
+        errno = e;
+        return 0;
+    }
+    return sync_dir(bnc_dir);
+}
+
 static void *writer(void *arg)
 {
     Job *j = arg;
-    FILE *f = fopen(j->path, "wb");
-    int ok = 0;
-    if (f) {
-        uint32_t bytes = (uint32_t)j->frames * 4u;
-        fwrite("RIFF", 1, 4, f), put32(f, 36 + bytes), fwrite("WAVEfmt ", 1, 8, f);
-        put32(f, 16), put16(f, 1), put16(f, 2), put32(f, (uint32_t)j->rate), put32(f, (uint32_t)j->rate * 4u);
-        put16(f, 4), put16(f, 16), fwrite("data", 1, 4, f), put32(f, bytes);
-        ok = fwrite(j->pcm, 4, (size_t)j->frames, f) == (size_t)j->frames;
-        ok &= fclose(f) == 0;
-    }
+    int ok = write_file(j);
+    if (ok)
+        fprintf(stderr, "bounce: %s, %.1f s, on the card\n", j->path, (double)j->frames / j->rate);
+    else
+        fprintf(stderr, "bounce: %s not written: %s\n", j->path, strerror(errno));
     free(j->pcm);
     free(j);
     last_ok = ok;
@@ -115,23 +156,11 @@ void bounce_start(int bars)
         say(chain ? "BOUNCE: FROM THE CHAIN'S FIRST ENTRY (%d BARS)" : "BOUNCE: %d BARS FROM THE NEXT BAR LINE", bars);
 }
 
-/* from ui_tick: a bounce done goes to its file */
-void bounce_poll(void)
+/* what was caught goes to its file, on a thread (the audio is done with buf) */
+static void save_caught(int frames)
 {
-    static int said_ok = -1;
-    if (last_ok >= 0 && !writing) {
-        said_ok = last_ok;
-        last_ok = -1;
-        say(said_ok ? "BOUNCED: %s/%s" : "BOUNCE NOT WRITTEN: %s/%s", bnc_dir, last_name);
-    }
-    if (!buf)
-        return;
-    int frames, left;
-    if (engine_bounce_state(&frames, &left) != BNC_DONE)
-        return;
     int16_t *pcm = buf;
     buf = NULL;
-    engine_bounce_reset();
     if (frames <= 0) {
         free(pcm);
         say("BOUNCE CALLED OFF");
@@ -154,6 +183,43 @@ void bounce_poll(void)
     }
     pthread_detach(t);
     say("WRITING %s/%s ...", bnc_dir, last_name);
+}
+
+/* from ui_tick: a bounce done goes to its file */
+void bounce_poll(void)
+{
+    static int said_ok = -1;
+    if (last_ok >= 0 && !writing) {
+        said_ok = last_ok;
+        last_ok = -1;
+        say(said_ok ? "BOUNCED: %s/%s" : "BOUNCE NOT WRITTEN: %s/%s", bnc_dir, last_name);
+    }
+    if (!buf)
+        return;
+    int frames, left;
+    if (engine_bounce_state(&frames, &left) != BNC_DONE)
+        return;
+    engine_bounce_reset();
+    save_caught(frames);
+}
+
+/* at quit, the sound stopped: a bounce still being caught is kept as far as it got, and the file being written is
+ * waited for (a minute at most, for a card that has stopped answering) */
+void bounce_quit(void)
+{
+    int frames;
+    if (writing || buf)
+        fprintf(stderr, "bounce: finishing the file before quitting\n");
+    for (int t = 0; t < 6000 && writing; t++)
+        usleep(10000);
+    if (!buf)
+        return;
+    if (engine_bounce_state(&frames, NULL) == BNC_ARMED)
+        frames = 0; /* (its first bar line never came) */
+    engine_bounce_reset();
+    save_caught(frames);
+    for (int t = 0; t < 6000 && writing; t++)
+        usleep(10000);
 }
 
 /* the BOUNCE field's text: what it catches, or how far it has got */
