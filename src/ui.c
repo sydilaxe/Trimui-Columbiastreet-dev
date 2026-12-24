@@ -715,6 +715,10 @@ static void action(int b, int repeats)
             b_used = 1;
             if (page == PAGE_PATTERN)
                 pattern_roll();
+            else if (page == PAGE_PERFORM) {
+                if (!repeats)
+                    double_toggle();
+            }
             else
                 say("B+SELECT ON PATTERN: A NEW RHYTHM FOR THE CELL (SELECT: A NEW BEAT)");
         }

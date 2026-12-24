@@ -5162,6 +5162,102 @@ int main(int argc, char **argv)
                back, out_again, walk, fill_in, blend, splice, chain, mutated,
                back && out_again && walk && fill_in && blend && splice && chain && mutated);
     }
+    /* ---- the DOUBLE DROP (engine_double): A's breaks over C's bass from the bar line, then the other way round */
+    {
+        static int16_t qb[2 * 64];
+        song_default();
+        engine_init(RATE);
+        engine_set_playing(0);
+        undo_forget();
+        for (int i = 0; i < 4; i++) {
+            pattern_generate(&song.pat, 2000u + (unsigned)i * 91u);
+            memset(song.pat.mute, 0, NV);
+            song.pat.param[V_BASS][S_ROOT] = i, song.pat.param[0][B_PITCH] = i;
+            slot_save(i);
+        }
+        slot_clear(1); /* A, C, D saved */
+        slot_load(0);
+#define FROM_(v, sl) (!memcmp(song.pat.cell[v], song_slot(&song, sl)->cell[v], sizeof song.pat.cell[v]) && \
+                      !memcmp(song.pat.param[v], song_slot(&song, sl)->param[v], sizeof song.pat.param[v]))
+#define SIDES_(brk, bas) (FROM_(0, brk) && FROM_(1, brk) && FROM_(2, brk) && FROM_(3, brk) && FROM_(V_BASS, bas))
+        ui_set_page(PAGE_PERFORM);
+        song.dd_bars = JR_BARS_2;
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(1);
+        WITH(BTN_B, BTN_SELECT); /* with the next one saved: C */
+        int in = live.dd_due == 1 && live.dd_next == 2 && engine_change_in() == 15;
+        TO_(15);
+        in &= SIDES_(0, 0);
+        TO_(16);
+        in &= live.dd && SIDES_(0, 2) && live.cur_slot == -1 && !live.dd_due;
+        ui_tick(2000), ui_draw(fb);
+        char dp[600];
+        snprintf(dp, sizeof dp, "%s/perform_double.ppm", out);
+        write_ppm(dp, fb);
+        song.pat.param[1][B_PITCH] = 9, song.pat.mute[2] = 1; /* changed on A's side: it stays with A */
+        TO_(47);
+        in &= live.dd_side == 0;
+        TO_(48);
+        int trade = live.dd_side == 1 && SIDES_(2, 0) && !song.pat.mute[2];
+        TO_(80);
+        trade &= live.dd_side == 0 && song.pat.param[1][B_PITCH] == 9 && song.pat.mute[2] && FROM_(V_BASS, 2);
+        WITH(BTN_B, BTN_RIGHT); /* on to D: neither C nor A */
+        int next = live.dd_due == 1 && live.dd_next == 3;
+        TO_(96);
+        next &= live.dd_slot == 3 && FROM_(V_BASS, 3) && FROM_(0, 0);
+        WITH(BTN_B, BTN_SELECT); /* out: A whole, with what was changed on it */
+        int out_ok = live.dd_due == 2;
+        TO_(112);
+        out_ok &= !live.dd && live.cur_slot == 0 && FROM_(0, 0) && FROM_(V_BASS, 0) && song.pat.param[1][B_PITCH] == 9;
+        WITH(BTN_B, BTN_SELECT); /* again (D, as last time), and called off before the bar */
+        int off = live.dd_due == 1 && live.dd_next == 3;
+        WITH(BTN_B, BTN_SELECT);
+        off &= !live.dd_due;
+        TO_(128);
+        off &= !live.dd;
+        song.dd_bars = DD_NEVER;
+        ui_midi_cc(0, 91, 127);
+        TO_(144);
+        int never = live.dd;
+        TO_(240);
+        never &= live.dd && live.dd_side == 0;
+        ui_midi_cc(0, 91, 0);
+        TO_(256);
+        never &= !live.dd;
+        /* the chain waits; a slot loaded by hand ends it, whole; stopped, it comes in at once */
+        engine_set_playing(0);
+        song.dd_bars = JR_BARS_4;
+        slot_load(0);
+        song.chain_on = 1, song.chain_n = 2, song.chain_slot[0] = 2, song.chain_slot[1] = 3, song.chain_bars[0] = song.chain_bars[1] = 1;
+        engine_double(2);
+        int ends = live.dd && FROM_(V_BASS, 2) && FROM_(0, 0);
+        engine_set_playing(1);
+        live.step = -1;
+        TO_(33);
+        ends &= live.dd && live.dd_side == 0 && FROM_(0, 0);
+        ui_midi_cc(0, 116, 40); /* D by its CC */
+        TO_(48);
+        ends &= !live.dd && live.cur_slot == 3 && SIDES_(3, 3);
+        engine_set_playing(0);
+        song.chain_on = 0, song.chain_n = 0;
+        ends &= !engine_double(1) && !engine_double(-1); /* an empty slot; not on */
+        /* its pop-up row */
+        WITH(BTN_B, BTN_START);
+        for (int i = 0; i < 5; i++)
+            TAP(BTN_DOWN);
+        TAP(BTN_X);
+        int row = song.dd_bars == JR_BARS_8;
+        TAP(BTN_X), TAP(BTN_X), TAP(BTN_X);
+        row &= song.dd_bars == DD_NEVER;
+        TAP(BTN_B);
+        song.dd_bars = 0;
+        printf("double drop: in at the bar line %d; the sides trade, each keeping its changes %d; on to the next slot %d; "
+               "out %d; called off %d; NEVER trades, CC 91 %d; the chain waits, a slot ends it %d; its setting %d (want 1: %d)\n",
+               in, trade, next, out_ok, off, never, ends, row, in && trade && next && out_ok && off && never && ends && row);
+#undef FROM_
+#undef SIDES_
+    }
     /* ---- the slices' new MODEs: BACK, BOUNCE, SHUF, BEAT, KIT */
     {
         static int16_t qb[2 * 64];

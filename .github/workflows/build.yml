@@ -163,6 +163,7 @@ jobs:
           grep -q "^perform: .*(want 1: 1)" $r
           grep -q "^energy: .*(want 1: 1)" $r
           grep -q "^anchor and journey: .*(want 1: 1)" $r
+          grep -q "^double drop: .*(want 1: 1)" $r
           grep -q "^sample modes: .*(want 1: 1)" $r
           # the button grammar: B tapped mutes, B + the rest, every footer fits
           grep -q "^button grammar: .*(want 1: 1)" $r

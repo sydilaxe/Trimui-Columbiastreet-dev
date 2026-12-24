@@ -86,6 +86,7 @@ void perform_release(int b);  /* a channel button let go: a PERFORM hold ends */
 void perform_button(int b, int isdown, int repeats);
 int perfpop_is_open(void);
 void perfpop_open(void);
+void double_toggle(void); /* DOUBLE DROP in or out, and say so */
 void perfpop_button(int b);
 void draw_perform(void);
 const char *perform_hint(void);

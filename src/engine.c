@@ -1743,6 +1743,7 @@ static void pattern_load_now(int i)
     slot_feel_in(i);
     song_clamp();
     live.cur_slot = i;
+    live.dd = live.dd_due = 0; /* a slot whole: no double drop */
     live.pat_gen++;
 }
 
@@ -2181,6 +2182,7 @@ typedef struct {
 } Anchor;
 static Anchor anc, away;
 static void anchor_bar(void);
+static void dd_drop(void) { live.dd = live.dd_due = 0; } /* DOUBLE DROP over: what plays is the pattern now */
 
 static void anchor_take(Anchor *a)
 {
@@ -2211,6 +2213,7 @@ static void anchor_put(const Anchor *a)
     if (a->chain_on)
         chain_next = a->chain_pos >= 0 ? a->chain_pos : 0, live.chain_pos = -1;
     live.journey = 0; /* back home: the journey ends */
+    dd_drop();
     live.queued_slot = -1;
     memset(live.mute_due, 0, sizeof live.mute_due);
     song_clamp();
@@ -2293,9 +2296,10 @@ int engine_change_in(void)
         return -1;
     int s = live.step < 0 ? 0 : live.step, best = -1;
     int to_bar = 16 - (s & 15);
-    if (live.anchor_due || (live.journey && live.jr_due))
+    if (live.anchor_due || live.dd_due || (live.dd && song.dd_bars != DD_NEVER && live.dd_left <= 1) ||
+        (live.journey && live.jr_due))
         best = to_bar;
-    else if (!live.journey && song.chain_on && chain_switches())
+    else if (!live.dd && !live.journey && song.chain_on && chain_switches())
         best = to_bar;
     if (live.queued_song || (live.queued_slot >= 0 && !song.chain_on && !live.journey)) {
         int sw = switch_steps(song.switch_div), t = sw - s % sw;
@@ -2309,8 +2313,10 @@ void engine_journey(int on)
     live.journey = on ? 1 : 0;
     live.jr_left = 0, live.jr_target = -1, live.jr_fill = -1;
     jr_chain = -1, jr_dir = 1, live.jr_due = 0;
-    if (on)
+    if (on) {
         live.queued_slot = -1;
+        dd_drop();
+    }
 }
 
 /* channel v of src into dst: its cells, settings, mute, accents, chances, steps and locks (the bass its riff) */
@@ -2335,6 +2341,71 @@ static int chan_same(const Pattern *a, const Pattern *b, int v)
     Pattern x = *a;
     chan_copy(&x, b, v);
     return !memcmp(&x, a, sizeof x);
+}
+
+/* DOUBLE DROP: both slots kept whole here, each channel handed back to its own before they trade, so what was changed
+ * on it meanwhile comes round again */
+static Pattern dd_mine, dd_theirs;
+int engine_double_theirs(int v) { return live.dd && (v == V_BASS) == !live.dd_side; }
+static void dd_keep(void)
+{
+    for (int v = 0; v < NV; v++)
+        chan_copy(engine_double_theirs(v) ? &dd_theirs : &dd_mine, &song.pat, v);
+}
+static void dd_mix(void)
+{
+    for (int v = 0; v < NV; v++)
+        chan_copy(&song.pat, engine_double_theirs(v) ? &dd_theirs : &dd_mine, v);
+    live.dd_left = jr_bars_n(song.dd_bars == DD_NEVER ? 0 : song.dd_bars) + !live.playing; /* (START's bar line counts one) */
+    live.cur_slot = -1; /* neither slot: B + A mustn't save this over one of them */
+    memset(live.mute_due, 0, sizeof live.mute_due);
+    live.pat_gen++;
+}
+static void dd_bar(void)
+{
+    if (live.dd_due == 1) {
+        if (live.dd)
+            dd_keep();
+        else
+            dd_mine = song.pat, live.dd_home = live.cur_slot, live.dd_side = 0;
+        dd_theirs = *song_slot(&song, live.dd_next);
+        live.dd = 1, live.dd_slot = live.dd_next;
+        dd_mix();
+    }
+    else if (live.dd_due == 2) {
+        dd_keep();
+        dd_drop();
+        song.pat = dd_mine;
+        live.cur_slot = live.dd_home;
+        memset(live.mute_due, 0, sizeof live.mute_due);
+        live.pat_gen++;
+    }
+    else if (song.dd_bars != DD_NEVER && --live.dd_left <= 0) {
+        dd_keep();
+        live.dd_side = !live.dd_side;
+        dd_mix();
+    }
+    live.dd_due = 0;
+}
+int engine_double(int slot)
+{
+    if (slot >= NSLOT || (slot >= 0 && !*song_slot_used(&song, slot)))
+        return 0;
+    if (slot < 0) {
+        if (!live.dd && !live.dd_due)
+            return 0;
+        live.dd_due = live.dd ? 2 : 0; /* not in yet: called off */
+    }
+    else {
+        if (live.journey)
+            engine_journey(0);
+        live.queued_slot = -1;
+        live.dd_next = slot;
+        live.dd_due = live.dd && slot == live.dd_slot ? 0 : 1; /* on with it already: stay */
+    }
+    if (live.dd_due && !live.playing)
+        dd_bar();
+    return 1;
 }
 
 /* the next slot by the order (from cur; -1 none saved). CHAIN: the next entry (its bars in *bars) */
@@ -2633,7 +2704,9 @@ static void fire_step(void)
             cr_state = CR_REC;
             cr_open(s, live.cur_slot >= 0 ? live.cur_slot : 0, cr_scene);
         }
-        if (live.journey)
+        if (live.dd || live.dd_due)
+            dd_bar(); /* (the chain and the journey wait) */
+        else if (live.journey)
             journey_bar(s); /* (the chain waits while it plays) */
         else if (song.chain_on) {
             chain_bar();
@@ -4337,6 +4410,7 @@ static int song_read_file(const char *path, Song *s, Names *nm)
     s->jr_order = (uint8_t)clampi(s->jr_order, 0, NJR_ORDER - 1);
     s->jr_mix = (uint8_t)clampi(s->jr_mix, 0, NJR_MIX - 1);
     s->jr_fill = (uint8_t)clampi(s->jr_fill, 0, NJR_FILL - 1);
+    s->dd_bars = (uint8_t)clampi(s->dd_bars, 0, DD_NEVER);
     s->perf_beat = s->perf_beat ? 1 : 0;
     for (int k = 0; k < NSCENE; k++) {
         s->scene_used[k] = s->scene_used[k] != 0;
@@ -4399,6 +4473,8 @@ static void song_switch_in(const Song *in)
     glide_len = 0;
     cr_state = CR_OFF;
     live.anchor = live.away = live.anchor_due = 0;
+    dd_drop();
+    live.dd_slot = -1;
     jr_chain = -1;
     live.jr_due = live.jr_left = 0, live.jr_target = live.jr_fill = -1;
     live.songs_loaded++;
@@ -4471,4 +4547,5 @@ void engine_init(int sample_rate)
     live.cur_slot = -1;
     live.chain_pos = -1;
     live.jr_target = live.jr_fill = -1;
+    live.dd_slot = -1;
 }
