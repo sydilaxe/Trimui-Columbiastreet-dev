@@ -308,7 +308,8 @@ static void from_float(const float *src, int fmt, void *dst, size_t n)
  * (prime). Gone all at once, it's put back in one go, in silence: a gap of that length, once.
  * An app that is late has the input it hasn't read yet to come: that is counted in, so lateness alone adds nothing
  * (it would be latency, for good). Some is there after each read anyway, by where the packets fall: its least over
- * the last 8 periods or more is left out.
+ * the last 8 periods or more is left out, taken only while the output holds something: an app catching up has
+ * much waiting for longer than that, and it isn't the packets' doing.
  * With an input only: without one, the output's own pace is the loop's */
 #define LEAST_N 8
 static int least_n, topping, odd;
@@ -318,15 +319,18 @@ static int longer;                    /* this period: a frame longer */
 static atomic_uint added;             /* frames put in, all told */
 static void hold_reset(void) { least_n = 0, topping = 0, odd = 0, spare = 0; }
 
-/* the output's hold before this write (left), with the input waiting (more): what the hold comes to. topping is
- * whether to play periods longer */
+/* the output's hold before this write (left), with the input waiting (more): what the hold comes to, 0 or less when it's
+ * drained. topping is whether to play periods longer */
 static sframes hold_watch(sframes left, sframes more)
 {
+    if (left < 0) least_n = 0; /* (late, or run dry: not a time to learn from) */
+    const sframes held = left;
+    if (more - spare >= frames) return left > 0 ? left : 1; /* a period waiting and more: catching up, judged after it */
     if (!least_n || more < spare_now) spare_now = more;
     left += more > spare ? more - spare : 0;
     if (!least_n || left < least) least = left;
     if (left < frames / 4) topping = 1; /* (at once: it can go in a few periods) */
-    if (++least_n >= LEAST_N) {
+    if (held >= 0 && ++least_n >= LEAST_N) {
         if (least >= frames / 2) topping = 0;
         least_n = 0, spare = spare_now < frames ? spare_now : frames - 1; /* (a whole period waiting is an app that is late) */
     }
