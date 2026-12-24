@@ -781,12 +781,14 @@ on a hub.
   pattern slot; 3 plays the fill (9 and 119 its length and style), 81 the remix (82 its style), 75-79
   the channel's accents and chances, 80 the chain. [docs/MIDI.md](docs/MIDI.md) is the full MIDI
   implementation chart.
+- **Program change:** 1-10 load the pattern slots A-J, on any channel, at the next SWITCH ON while playing, so a
+  sequencer or a foot controller can switch them. (Some gear counts programs from 0: its 0 is 1 here.)
 - **Audio:** a USB sound card or DAC takes the output while it is plugged in, and the speaker and
   headphones take it back when it is unplugged. One interface both ways (a MixPre, a bluebox) also
   gives the sampler its input (see [Audio](#audio)).
 
 Settings in `launch.sh` in the app folder, before `./columbia`: `CS_MIDI=0` turns MIDI off,
-`CS_MIDI_CLOCK=0` never sends clock and `CS_MIDI_FOLLOW=0` never follows it, whatever the MIDI setting. `CS_AUDIO=internal`
+`CS_MIDI_CLOCK=0` never sends clock and `CS_MIDI_FOLLOW=0` never follows it, whatever the MIDI setting; `CS_MIDI_PROGRAM=0` ignores program changes. `CS_AUDIO=internal`
 keeps the speaker; `CS_AUDIO=<name>` picks a device by name (`log.txt` lists what was opened).
 
 ## Audio

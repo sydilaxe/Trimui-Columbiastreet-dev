@@ -144,7 +144,7 @@ int midi_take_cc(int *ch, int *cc, int *v)
     uint32_t m = ccq[ccq_r % CCQ];
     __sync_synchronize();
     ccq_r++;
-    *ch = (int)(m >> 16 & 15), *cc = (int)(m >> 8 & 127), *v = (int)(m & 127);
+    *ch = (int)(m >> 16 & 15), *cc = (int)(m >> 8 & 255), *v = (int)(m & 127);
     return 1;
 }
 
@@ -166,6 +166,17 @@ int midi_take_note(int *ch, int *note)
     return 1;
 }
 
+static void put_cc(int ch, int cc, int v)
+{
+    if (ccq_w - ccq_r >= CCQ)
+        return;
+    ccq[ccq_w % CCQ] = (uint32_t)ch << 16 | (uint32_t)cc << 8 | (uint32_t)(v & 127);
+    __sync_synchronize();
+    ccq_w++;
+}
+
+static int program = 1; /* launch.sh's CS_MIDI_PROGRAM */
+
 static void message(uint64_t t_ns)
 {
     /* notes: channels 1-4 the breaks' slices, 5 the bass (a note on at
@@ -177,11 +188,10 @@ static void message(uint64_t t_ns)
         __sync_synchronize();
         noteq_w++;
     }
-    if ((status & 0xf0) == 0xb0 && ccq_w - ccq_r < CCQ) {
-        ccq[ccq_w % CCQ] = (uint32_t)(status & 15) << 16 | (uint32_t)(data[0] & 127) << 8 | (uint32_t)(data[1] & 127);
-        __sync_synchronize();
-        ccq_w++;
-    }
+    if ((status & 0xf0) == 0xb0)
+        put_cc(status & 15, data[0], data[1]);
+    if ((status & 0xf0) == 0xc0 && program)
+        put_cc(status & 15, CC_PROGRAM, data[0]);
 }
 
 static pthread_mutex_t pmx = PTHREAD_MUTEX_INITIALIZER;
@@ -341,6 +351,7 @@ void midi_io_start(void)
     clock_out = env_on("CS_MIDI_CLOCK");
     follow = env_on("CS_MIDI_FOLLOW");
     relay = env_on("CS_MIDI_RELAY");
+    program = env_on("CS_MIDI_PROGRAM");
     init_clock(1); /* the reader's clock and SysEx hooks, the links */
     midi_reset();
     apply();

@@ -2294,6 +2294,40 @@ int main(int argc, char **argv)
             midi_reset();
         }
 
+        { /* program change: 1-10 the pattern slots, at the next SWITCH while playing; empty ones and the rest nothing */
+            song_default();
+            engine_init(RATE);
+            midi_reset();
+            song.pat.cell[0][ROW_HIT].hits = 7, slot_save(2);
+            song.pat.cell[0][ROW_HIT].hits = 2, slot_save(0);
+            int mch, mcc, mv;
+#define PROGRAM(...) \
+    do { \
+        const uint8_t pm[] = {__VA_ARGS__}; \
+        midi_feed(pm, sizeof pm, 1000); \
+        while (midi_take_cc(&mch, &mcc, &mv)) \
+            ui_midi_cc(mch, mcc, mv); \
+    } while (0)
+            PROGRAM(0xc5, 2); /* any channel; stopped: at once */
+            int slot = song.pat.cell[0][ROW_HIT].hits == 7 && live.cur_slot == 2;
+            Song was = song;
+            PROGRAM(0xc0, 4, 10, 127); /* running status: an empty slot, not ours */
+            int none = !memcmp(&was, &song, sizeof song) && live.cur_slot == 2;
+            engine_set_playing(1);
+            engine_render(pcm, 64);
+            PROGRAM(0xc0, 0);
+            int waits = live.queued_slot == 0 && live.cur_slot == 2;
+            for (int i = 0; i < RATE * 10 / 1000 && live.cur_slot != 0; i++) /* ten seconds: past any SWITCH */
+                engine_render(pcm, 1000);
+            int then = live.cur_slot == 0 && song.pat.cell[0][ROW_HIT].hits == 2;
+            engine_set_playing(0);
+#undef PROGRAM
+            printf("midi program: 3 loads slot C %d, empty or past 10 nothing %d, 1 waits for the SWITCH %d and comes %d: %d\n",
+                   slot, none, waits, then, slot && none && waits && then);
+            song_default();
+            midi_reset();
+        }
+
         { /* MIDI notes: channel 1 plays break 1's slices, channel 5 the bass at the key's pitch */
             song_default();
             engine_init(RATE);
