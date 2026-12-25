@@ -16,8 +16,11 @@
 static const char *const row_names[NCOL] = {"HIT", "ROLL", "ALT", "ACC"};
 static int pat_v, pat_r;
 void pattern_set_channel(int v) { pat_v = clampi(v, 0, NV - 1); }
-/* the SEQUENCER pop-up: up, its lane, its row (0 the sequencer, 1 + a cell) and the step picked */
+/* the SEQUENCER pop-up: up, its lane, its row (0 the sequencer, SP_RATE the lane's rate under it, 1 + a cell) and the
+ * step picked */
 static int sp_open, sp_v, sp_row, sp_k;
+#define SP_RATE (1 + NCOL)
+static const char *rate_name(int v) { return lane_rate_names[clampi(song.pat.rate[v], RATE_SLOW, RATE_FAST) - RATE_SLOW]; }
 /* what X / Y change on the HIT row (SELECT goes round them): the length, or the step's slice, pitch or chance */
 enum { LY_LEN, LY_SLICE, LY_PITCH, LY_CHANCE, LY_ROLL, LY_ALT, LY_COND, NLAYER };
 static const char *const layer_names[NLAYER] = {"LENGTH", "SLICE", "PITCH", "CHANCE", "ROLL", "ALT", "COND"};
@@ -51,6 +54,7 @@ static struct {
     int param[NP];
     int8_t riff[RIFF_MAX];
     uint8_t riff_n;
+    int8_t rate;
     int steps;                 /* from the step sequencer: its steps */
     uint32_t mask[NROW + 1];
     StepLock lock[MAX_STEPS]; /* its steps' locks */
@@ -67,6 +71,7 @@ static void chan_copy(int v)
     memcpy(clip.param, p->param[v], sizeof clip.param);
     memcpy(clip.riff, p->riff, sizeof clip.riff);
     clip.riff_n = p->riff_n;
+    clip.rate = p->rate[v];
     clip.steps = p->step_seq[v];
     memcpy(clip.mask, p->step_mask[v], sizeof clip.mask);
     memcpy(clip.lock, p->lock[v], sizeof clip.lock);
@@ -88,7 +93,8 @@ static int chan_paste(Pattern *p, int v)
     p->acc[v] = clip.acc;
     memcpy(p->skip[v], clip.skip, sizeof clip.skip);
     p->acc_depth[v] = clip.acc_depth;
-    /* the lane comes with its sequencer, and its steps */
+    /* the lane comes with its rate, its sequencer, and its steps */
+    p->rate[v] = clip.rate;
     p->step_seq[v] = (uint8_t)clip.steps;
     memcpy(p->step_mask[v], clip.mask, sizeof clip.mask);
     memcpy(p->lock[v], clip.lock, sizeof clip.lock);
@@ -163,12 +169,12 @@ static void step_tap(int v)
         say("TAP IN STEPS WHILE IT PLAYS (START)");
         return;
     }
-    if (sp_row == 0)
+    if (sp_row == 0 || sp_row == SP_RATE)
         sp_row = 1 + ROW_HIT;
     int r = sp_row - 1;
     Cell *c = cell_at(v, r);
     int n = c->steps < 1 ? 1 : c->steps;
-    long s = (long)floor(ui_heard() + 0.5);
+    long s = (long)floor(lane_pos(&song.pat, v, ui_heard()) + 0.5);
     int k = (int)((s % n + n) % n);
     sp_k = k;
     if (!cell_hit(&song.pat, v, r, k) || !c->on) {
@@ -180,7 +186,7 @@ static void step_tap(int v)
 }
 
 /* the pop-up's buttons: up / down the rows, on the sequencer's A or left / right switches it; on a cell's row left /
- * right pick a step, A sets it, X / Y the cell's length; R1 taps a step in as it plays; B closes it (START still
+ * right pick a step, A sets it, X / Y the cell's length; on RATE left / right (or X / Y) change it, A is 1/16; R1 taps a step in as it plays; B closes it (START still
  * plays and stops) */
 /* a step's lock as text ("" none): SLICE 1-based, PITCH +n, CHANCE n%, ROLL xn, ALT its action, COND when; full:
  * the words said on screen, else the few letters in its box */
@@ -262,9 +268,9 @@ static void lock_adjust(int v, int k, int d)
 static int erase_now(void)
 {
     int v = sp_v, n = 0;
-    long s = (long)floor(ui_heard());
+    long s = (long)floor(lane_pos(&song.pat, v, ui_heard()) + 1e-6);
     for (int r = 0; r < NCOL; r++) {
-        if (sp_row && r != sp_row - 1)
+        if (sp_row && sp_row != SP_RATE && r != sp_row - 1)
             continue;
         if (cell_at(v, r)->on && cell_hit(&song.pat, v, r, (int)s)) {
             cell_step_flip(&song.pat, v, r, (int)s);
@@ -371,9 +377,18 @@ void steppop_button(int b)
         step_tap(v);
         return;
     }
-    if (b == BTN_UP || b == BTN_DOWN) {
-        if (steps)
-            sp_row = wrap(sp_row + (b == BTN_DOWN ? 1 : -1), NCOL + 1);
+    if (b == BTN_UP || b == BTN_DOWN) { /* down the screen: EUCLID / STEPS, RATE, and in STEPS the cells */
+        int at = !sp_row ? 0 : sp_row == SP_RATE ? 1 : sp_row + 1;
+        at = wrap(at + (b == BTN_DOWN ? 1 : -1), steps ? NCOL + 2 : 2);
+        sp_row = !at ? 0 : at == 1 ? SP_RATE : at - 1;
+        return;
+    }
+    if (sp_row == SP_RATE) {
+        int d = b == BTN_LEFT || b == BTN_Y ? -1 : b == BTN_RIGHT || b == BTN_X ? 1 : 0;
+        if (d || b == BTN_A) {
+            song.pat.rate[v] = (int8_t)(b == BTN_A ? 0 : clampi(song.pat.rate[v] + d, RATE_SLOW, RATE_FAST));
+            say("%s RATE %s", voice_names[v], rate_name(v));
+        }
         return;
     }
     if (sp_row == 0) {
@@ -412,7 +427,7 @@ void draw_steppop(void)
     if (!sp_open)
         return;
     int v = sp_v, steps = song.pat.step_seq[v];
-    int x = 16, y = 58, w = SCREEN_W - 32, rh = 56, h = 116 + NCOL * rh;
+    int x = 16, y = 48, w = SCREEN_W - 32, rh = 56, h = 152 + NCOL * rh;
     uint32_t col = vcol[v];
     pop_frame(x, y, w, h, col);
     char s[48];
@@ -427,9 +442,18 @@ void draw_steppop(void)
     ui_field(x + 12, fy, w - 24, 32, sel, col, "SEQ", NULL, 0);
     text_r(x + w / 2 + 40, fy + 5, "EUCLID", steps ? C_DIM : col, FONT_SMALL);
     text_r(x + w - 24, fy + 5, "STEPS", steps ? col : C_DIM, FONT_SMALL);
+    /* how fast the lane goes: the nine rates, its own lit */
+    int ry0 = fy + 36, rx = x + 74, rw = (w - 24 - 66) / NLRATE;
+    ui_field(x + 12, ry0, w - 24, 32, sp_row == SP_RATE, col, "RATE", NULL, 0);
+    for (int k = 0; k < NLRATE; k++) {
+        int on = k == clampi(song.pat.rate[v], RATE_SLOW, RATE_FAST) - RATE_SLOW;
+        if (on)
+            gfx_fill(rx + k * rw + 1, ry0 + 4, rw - 2, 24, col);
+        text_c(rx + k * rw + rw / 2, ry0 + 5, lane_rate_names[k], on ? 0x000000 : C_DIM, FONT_SMALL);
+    }
     for (int r = 0; r < NCOL; r++) {
         const Cell *c = cell_at(v, r);
-        int ry = y + 82 + r * rh, rs = sp_row == r + 1, n = c->steps;
+        int ry = y + 118 + r * rh, rs = sp_row == r + 1, n = c->steps;
         int acc = r == COL_ACC;
         uint32_t rc = acc ? gfx_mix(col, 0xffffff, 0.5f) : col;
         snprintf(s, sizeof s, "%s", row_names[r]);
@@ -437,7 +461,7 @@ void draw_steppop(void)
         snprintf(s, sizeof s, "%d/%d", c->hits, n);
         gfx_text(x + 14, ry + 26, s, C_DIM, FONT_SMALL);
         int gx = x + 78, gw = w - 92, gy = ry + 4, gh = rh - 12;
-        int cur = live.playing ? live.step % n : -1, k = rs ? clampi(sp_k, 0, n - 1) : -1;
+        int cur = live.playing ? lane_now(v) % n : -1, k = rs ? clampi(sp_k, 0, n - 1) : -1;
         for (int i = 0; i < n; i++) {
             int x0 = gx + gw * i / n, x1 = gx + gw * (i + 1) / n - 2;
             int hit = c->on && cell_hit(&song.pat, v, r, i);
@@ -459,7 +483,8 @@ void draw_steppop(void)
         }
     }
     gfx_text(x + 14, y + h - 26,
-             !steps ? "A or <>: EUCLID / STEPS   B: CLOSE"
+             sp_row == SP_RATE ? "<>: HOW FAST THIS LANE GOES   A: 1/16   B: CLOSE"
+             : !steps ? "A or <>: EUCLID / STEPS   v: RATE   B: CLOSE"
              : sp_row == 1 + ROW_HIT && held[BTN_B] ? "B+  L1:COPY THE LOCKS  R1:PASTE (AGAIN: EVERY STEP)"
              : sp_row == 1 + ROW_HIT && held[BTN_R2] ? "R2+Y: THE STEP'S LOCKS CLEARED"
              : sp_row ? "<>:STEP  A:SET  R1:TAP  L1:ERASE  SEL:X/Y  B:CLOSE"
@@ -591,7 +616,7 @@ static void draw_cell(int x, int y, int w, int h, int v, int r, int sel)
     }
     int n = c->steps;
     int sx = x + 6, sw = w - 12, sy = y + 30, sh = h - 38;
-    int cur = live.playing ? live.step % n : -1;
+    int cur = live.playing ? lane_now(v) % n : -1;
     for (int i = 0; i < n; i++) {
         int x0 = sx + sw * i / n, x1 = sx + sw * (i + 1) / n - 1;
         int hit = cell_hit(&song.pat, v, r, i);
@@ -641,8 +666,13 @@ void draw_pattern(void)
         gfx_text(16, y + 6, voice_names[v], muted ? C_DIM : col, FONT_SMALL);
         if (muted)
             gfx_text(62, y + 6, "MUTE", C_MUTE, FONT_SMALL);
+        /* its rate, when it isn't at 1/16: by its name, or (muted) in the summary's place */
+        if (song.pat.rate[v] && !muted)
+            text_r(112, y + 6, rate_name(v), C_TEXT, FONT_SMALL);
         char s[40];
         voice_summary(v, s, sizeof s);
+        if (song.pat.rate[v] && muted)
+            snprintf(s, sizeof s, "%s", rate_name(v));
         gfx_text(16, y + 30, s, C_DIM, FONT_SMALL);
         float m = meter_disp[v];
         gfx_fill(16, y + rh - 14, 92, 4, C_PANEL2);
@@ -658,6 +688,7 @@ const char *pattern_hint(void)
     int steps = song.pat.step_seq[pat_v];
     if (sp_open) /* the SEQUENCER pop-up */
         return held[BTN_B]           ? "B+ L1:COPY A STEP'S LOCKS  R1:PASTE (AGAIN: EVERY STEP)"
+               : sp_row == SP_RATE   ? "<>:RATE  A:1/16  ^v:ROW  B:CLOSE"
                : held[BTN_R2]        ? "R2+ Y:THE STEP'S LOCKS CLEARED  SEL/START:UNDO/REDO"
                                      : "^v:ROW  <>:STEP  A:SET  X/Y:CHANGE  B:CLOSE  HOLD B:MORE";
     if (held[BTN_B])

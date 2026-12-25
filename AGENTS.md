@@ -173,6 +173,13 @@ BOUNCE, SHUF (`BrkCh.deck`), BEAT and KIT (by the slices' tags), after the four 
 Miyoo harness's) starts on PATTERN (`ui_set_page`); `make test` checks the rest (`perform`, `energy`, `anchor and
 journey`, `sample modes`).
 
+The lanes' rates (`"CST7"`): `Pattern.rate[NV]`, 0 a 16th a step, so with all at 0 the engine is sample for sample what it was.
+Time inside the engine is in twelfths of a 16th, which every rate's steps fall on: `lane_begins` / `lane_floor` give a lane's own
+step, `lane_flags` what it plays (`groove_flags` on a 16th), and `lane_pos` / `lane_now` / `lane_hit_in` are the screens' (never
+`live.step`). `play_step` plays the 16ths; the steps between them come from `sub_plan` / `sub_play`, due at song positions, with
+the same fill and remix (`step_plan`) and `hit_sub` set. `song_upgrade` from 6 brings an older song's patterns up
+(`PATTERN_V21_SIZE`). `build/cs_test DIR APP --rate` runs its check alone.
+
 v0.19 (`"CST6"`) widened the channels' params again (`NP` 24, was `NP_V18` 16; the bass's own `NBASS_P` 16, was 12): FIT
 STRETCH and its GRAIN (`Head.stretch`: two crossfading grains read at the slice's own pitch while `pos` keeps the song's time;
 SMOOTH places each where it best matches the one before, `grain_match`; no grain reads past the slice), RESO, the filter's
