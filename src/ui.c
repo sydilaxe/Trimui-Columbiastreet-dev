@@ -462,7 +462,10 @@ void remix_toggle(void)
     int r = engine_remix();
     static const char *const what[NREMIX_STYLE] = {"REMIX", "REMIX: CHOPS", "REMIX: HALF", "REMIX: DUB",
                                                                     "REMIX: SWAP", "REMIX: REVERSE"};
-    say("%s", r > 0 ? what[clampi(live.remix_style, 0, NREMIX_STYLE - 1)] : r < 0 ? "NO REMIX" : "THE REMIX PLAYS WHILE PLAYING");
+    if (r > 0 && song.remix_len > RLEN_HALF)
+        say("%s%s %s", what[clampi(live.remix_style, 0, NREMIX_STYLE - 1)], live.remix_style ? "," : ":", remix_len_name(song.remix_len));
+    else
+        say("%s", r > 0 ? what[clampi(live.remix_style, 0, NREMIX_STYLE - 1)] : r < 0 ? "NO REMIX" : "THE REMIX PLAYS WHILE PLAYING");
 }
 
 void adjust_param(int v, int p, int dir, int repeats)

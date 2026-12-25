@@ -43,7 +43,7 @@ enum { CP_END, CP_TEMPO, CP_CHANGE, CP_SCENE, CP_N };
 static int chain_pk; /* the entry POP_CHAIN is about */
 enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
 enum { FP_LEN, FP_STYLE, FP_SHAPE, FP_CLIMB, FP_DBASS, RP_STYLE, RP_FLAMS, RP_GHOSTS, RP_ROLL, RP_KEEP, RP_HBASS,
-       FP_RRATE, FP_RKICK, FP_TAPE, RP_ECHO, RP_SPACE, RP_SWAP, RP_REVH };
+       FP_RRATE, FP_RKICK, FP_TAPE, RP_ECHO, RP_SPACE, RP_SWAP, RP_REVH, RP_LEN };
 static int mp_open, mp_f; /* the pop-up up (POP_*), and its setting picked */
 
 /* the FILL or REMIX pop-up's settings, top to bottom: the style's own after it */
@@ -61,7 +61,7 @@ static int pop_list(int *id)
         }
     }
     else {
-        id[n++] = RP_STYLE;
+        id[n++] = RP_LEN, id[n++] = RP_STYLE;
         switch (song.remix_style) {
         case RST_FUNK: id[n++] = RP_FLAMS, id[n++] = RP_GHOSTS, id[n++] = RP_ROLL; break;
         case RST_CHOPS: id[n++] = RP_KEEP; break;
@@ -485,6 +485,7 @@ static void fill_name(int k, char *val, int n)
         break;
     case FP_CLIMB: snprintf(val, (size_t)n, "%s", song.fill_no_climb ? "OFF" : "ON"); break;
     case FP_DBASS: snprintf(val, (size_t)n, "%s", song.fill_drop_bass ? "DROPS TOO" : "PLAYS ON"); break;
+    case RP_LEN: snprintf(val, (size_t)n, "%s", remix_len_name(song.remix_len)); break;
     case RP_STYLE: snprintf(val, (size_t)n, "%s", remix_style_name(song.remix_style)); break;
     case RP_FLAMS: snprintf(val, (size_t)n, "UP TO %d", REMIX_FLAMS_DEF + song.remix_flams); break;
     case RP_GHOSTS: snprintf(val, (size_t)n, "UP TO %d", REMIX_GHOSTS_DEF + song.remix_ghosts); break;
@@ -516,7 +517,7 @@ static void fill_name(int k, char *val, int n)
 static void fill_change(int k, int d)
 {
     char val[32];
-    if (k != FP_LEN && k != FP_STYLE && k != RP_STYLE) {
+    if (k != FP_LEN && k != FP_STYLE && k != RP_STYLE && k != RP_LEN) {
         switch (k) {
         case FP_SHAPE: song.fill_shape = (uint8_t)wrap(song.fill_shape + d, NFILL_SHAPE + 1); break;
         case FP_CLIMB: song.fill_no_climb = !song.fill_no_climb; break;
@@ -565,6 +566,20 @@ static void fill_change(int k, int d)
                                                      "THE OTHER BREAKS CUT UP", "THE BREAKS DROP OUT TO THE ONE",
                                                      "THE SNARE ROLLS INTO THE ONE", "THE TAPE WINDS DOWN TO THE ONE"};
         say("FILL STYLE %s: %s", fill_style_name(song.fill_style), what[song.fill_style]);
+    }
+    else if (k == RP_LEN) {
+        /* shortest first */
+        static const uint8_t order[NREMIX_LEN] = {RLEN_HALF, RLEN_BAR, RLEN_2, RLEN_4, RLEN_8, RLEN_16, RLEN_32};
+        int i = 0;
+        while (i < NREMIX_LEN && order[i] != song.remix_len)
+            i++;
+        song.remix_len = order[wrap(i + d, NREMIX_LEN)];
+        if (song.remix_len == RLEN_HALF)
+            say("REMIX: THE BAR'S SECOND HALF");
+        else if (song.remix_len == RLEN_BAR)
+            say("REMIX: TO THE BAR LINE");
+        else
+            say("REMIX: THIS BAR AND ON, %s IN ALL", remix_len_name(song.remix_len));
     }
     else if (k == RP_STYLE) {
         song.remix_style = (uint8_t)wrap(song.remix_style + d, NREMIX_STYLE);
@@ -684,7 +699,7 @@ void draw_songpop(void)
                                          [RP_FLAMS] = "FLAMS", [RP_GHOSTS] = "GHOSTS", [RP_ROLL] = "ROLL",
                                          [RP_KEEP] = "CUT UP", [RP_HBASS] = "BASS", [FP_RRATE] = "ROLL",
                                          [FP_RKICK] = "KICK", [FP_TAPE] = "OVER", [RP_ECHO] = "ECHOES",
-                                         [RP_SPACE] = "REVERB", [RP_SWAP] = "SWAP", [RP_REVH] = "REVERSE"};
+                                         [RP_SPACE] = "REVERB", [RP_SWAP] = "SWAP", [RP_REVH] = "REVERSE", [RP_LEN] = "LENGTH"};
         int id[8], n = pop_list(id);
         for (int k = 0; k < n; k++) {
             char val[32];
@@ -926,7 +941,8 @@ static void draw_arrange(void)
     y += AR_STEP; /* the fill and the remix, as set in their pop-up */
     snprintf(val, sizeof val, "%s  %s", fill_len_name(song.fill_len), fill_style_name(song.fill_style));
     field(8, y, 308, row && fill_f == 0, C_SOLO, "FILL", val, C_TEXT);
-    field(324, y, 308, row && fill_f == 1, C_SOLO, "REMIX", remix_style_name(song.remix_style), C_TEXT);
+    snprintf(val, sizeof val, "%s  %s", remix_len_name(song.remix_len), remix_style_name(song.remix_style));
+    field(324, y, 308, row && fill_f == 1, C_SOLO, "REMIX", val, C_TEXT);
     y += AR_STEP, row = song_cur == SG_TEMPO;
     snprintf(val, sizeof val, "%.1f BPM", song.bpm);
     field(8, y, 308, row && ts_f == 0, C_ACCENT, "TEMPO", val, C_TEXT);

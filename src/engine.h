@@ -287,6 +287,8 @@ typedef struct {
     uint8_t jr_bars, jr_order, jr_mix, jr_fill, perf_beat;
     /* v0.20: DOUBLE DROP: how often the two slots trade breaks and bass, JR_BARS_* or DD_NEVER (0: every 4 bars) */
     uint8_t dd_bars;
+    /* v0.21: how long the one-touch remix is, RLEN_* (0: to the bar line, as before) */
+    uint8_t remix_len;
 } Song;
 enum { JR_BARS_4, JR_BARS_2, JR_BARS_8, JR_BARS_16, NJR_BARS };
 enum { JR_ORDER_WALK, JR_ORDER_RANDOM, JR_ORDER_BOUNCE, JR_ORDER_CHAIN, NJR_ORDER };
@@ -345,6 +347,11 @@ enum { CHAIN_END_NONE, CHAIN_END_FILL, CHAIN_END_REMIX, NCHAIN_END };
 #define REMIX_GHOSTS_MAX 8
 #define REMIX_KEEP_MAX 90
 const char *remix_style_name(int i);
+/* the remix's length, as the fill's: to the bar line, the second half of the bar, or the rest of this bar and on
+ * until so many bars are played */
+enum { RLEN_BAR, RLEN_HALF, RLEN_2, RLEN_4, RLEN_8, RLEN_16, RLEN_32, NREMIX_LEN };
+int remix_len_bars(int i); /* RLEN_* -> the bars it's in, 1..32 */
+const char *remix_len_name(int i);
 uint32_t fill_style_rgb(int i);  /* each style's colour: the header's steps, the LEDs */
 uint32_t remix_style_rgb(int i);
 /* the hits out as MIDI notes (engine_take_note_out), to every MIDI port:
@@ -392,8 +399,11 @@ typedef struct {
     /* the one-touch remix, the same way: steps remix_from .. remix_to - 1,
      * remix_to 0 when there's none; the channel it plays on (its snare), the
      * step of its one roll (-1 none), its seed, and the flams and ghost
-     * notes it has played so far */
+     * notes it has played so far: these are each bar's own, picked anew at
+     * its bar line in a remix of more than one */
     int remix_from, remix_to, remix_snare, remix_roll, remix_seed, remix_flams, remix_ghosts;
+    int remix_turn; /* a remix of 2 bars or more is shaped in phrases: 0 a bar inside one, 1 a turnaround (every
+                     * fourth bar), 2 the remix's last bar, a bigger one; 0 in a shorter remix, played as it always was */
     int remix_kick; /* the remix's kick channel (SWAP), or -1 */
     int tape;       /* the TAPE fill winding the sound down now */
     /* the chain: the entry playing (-1 until the next bar line starts it from the top), the bars it has left */
@@ -542,7 +552,9 @@ int engine_fill(void);
 /* the one-touch remix, armed and called off as the fill is (the two never
  * at once: arming one calls the other off): the pattern plays on, its snare
  * channel funked up with a tasteful few flams, ghost notes and at most one
- * short roll into the bar line, different each time. 1 armed, -1 called
+ * short roll into the bar line, different each time. song.remix_len: on
+ * through so many bars, each one a remix of its own
+ * (a turnaround every fourth, a bigger one last), or the bar's second half. 1 armed, -1 called
  * off, 0 stopped. Under the lock. */
 int engine_remix(void);
 /* the chain from entry k at the next bar line (k -1: from the top), switching it on. Under the lock */
