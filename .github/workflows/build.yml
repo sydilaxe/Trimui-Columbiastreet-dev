@@ -152,6 +152,8 @@ jobs:
           grep -q "^bounce with stems: .*(want 1: 1)" $r
           # the step sequencer, a lane at a time
           grep -q "^step sequencer: .*(want 1: 1)" $r
+          # the lanes' rates, 1/2 to 1/64
+          grep -q "^lane rates: .*(want 1: 1)" $r
           # a step's locks, L1 erasing, the PADS and REC, each chain entry's tempo
           grep -q "^step locks: .*(want 1: 1)" $r
           # a step's condition, roll and ALT; a pad held repeating

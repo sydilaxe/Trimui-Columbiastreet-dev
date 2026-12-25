@@ -424,12 +424,13 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
  * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
  * field at cut (an offset in this layout) begins, as that version ended; the
  * bank names follow as they were. 1 if written */
-static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE), 4 "CST4", 5 "CST5" */
+static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE), 4 "CST4", 5 "CST5", 6 "CST6" */
 static size_t old_pat(void)
 {
     return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : old_from == 3 ? PATTERN_V13_SIZE
                                                                               : old_from == 4 ? PATTERN_V16_SIZE
-                                                                                              : PATTERN_V18_SIZE;
+                                                                              : old_from == 5 ? PATTERN_V18_SIZE
+                                                                                              : PATTERN_V21_SIZE;
 }
 static size_t v1_off(size_t at)
 {
@@ -447,6 +448,11 @@ static size_t v1_off(size_t at)
 
 static void v1_pat(unsigned char *o, const Pattern *p)
 {
+    if (old_from == 6) { /* this layout, up to the lanes' rates */
+        memset(o, 0, old_pat());
+        memcpy(o, p, offsetof(Pattern, rate));
+        return;
+    }
     if (old_from >= 2) { /* NP_V18 params a channel (the bass 0 after its own); then this layout from the mutes on, up
                           * to v0.12's end, v0.13's steps, v0.9.0's locks or all of it, any padding 0 */
         PatternV12 t;
@@ -455,7 +461,7 @@ static void v1_pat(unsigned char *o, const Pattern *p)
         for (int v = 0; v < NV; v++)
             memcpy(t.param[v], p->param[v], (v == V_BASS ? NBASS_P_V18 : NP_V18) * sizeof(int));
         size_t to = old_from == 2 ? offsetof(Pattern, acc) : old_from == 3 ? offsetof(Pattern, step_mask)
-                                                         : old_from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern);
+                                                         : old_from == 4 ? offsetof(Pattern, lock) : offsetof(Pattern, rate);
         memset(o, 0, old_pat());
         memcpy(o, &t, offsetof(PatternV12, mute));
         memcpy(o + offsetof(PatternV12, mute), p->mute, to - offsetof(Pattern, mute));
@@ -497,7 +503,7 @@ static int write_old(const char *src, const char *dst, size_t cut, int from)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : from == 4 ? 0x34545343u : 0x35545343u,
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : from == 4 ? 0x34545343u : from == 5 ? 0x35545343u : 0x36545343u,
                        (uint32_t)v1_off(cut)};
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
@@ -1587,6 +1593,142 @@ static inline float softclip(float x)
     return x * (27.f + x2) / (27.f + 9.f * x2);
 }
 
+/* the lanes' rates: how many hits lane v plays over `len` 16ths, and whether they are evenly apart (nudged: the position
+ * moved a hair back and forth meanwhile, as a sync's follower is) */
+static int rate_hits(int v, int len, int *even, int nudged)
+{
+    static int16_t o[2 * 16];
+    int n = 0, last = -1, lo = 1 << 30, hi = 0, at = 0, k = 0;
+    engine_set_playing(0), engine_set_playing(1);
+    int end = (int)(RATE * 15.0 / song.bpm * len) - 200;
+    for (; at < end; at += 16, k++) {
+        uint32_t was = live.trig_count[v];
+        engine_render(o, 16);
+        if (nudged && k % 97 == 50)
+            engine_set_position(engine_position() + (k & 1 ? 0.004 : -0.004));
+        if (live.trig_count[v] == was)
+            continue;
+        n += (int)(live.trig_count[v] - was);
+        if (last >= 0)
+            lo = at - last < lo ? at - last : lo, hi = at - last > hi ? at - last : hi;
+        last = at;
+    }
+    engine_set_playing(0);
+    if (even)
+        *even = n < 2 || hi - lo <= 32;
+    return n;
+}
+static void rate_lane(int v, int rate, int steps) /* lane v alone, a hit on each of its steps */
+{
+    song_default();
+    song.bpm = 125.f;
+    for (int i = 0; i < NV; i++)
+        for (int r = 0; r < NROW; r++)
+            song.pat.cell[i][r] = (Cell){i == v && r == ROW_HIT, 1, 1, 0};
+    pattern_set_step(&song.pat, v, steps);
+    song.pat.rate[v] = (int8_t)rate;
+}
+static void test_rate(const char *out)
+{
+    static const int want[NLRATE] = {8, 16, 24, 32, 48, 64, 96, 128, 256}; /* in four bars */
+    static uint32_t fb[SCREEN_W * SCREEN_H];
+    int counts = 1, even, n;
+    for (int k = 0; k < 4 * NLRATE; k++) {
+        int rate = k % NLRATE, v = k / NLRATE & 1 ? V_BASS : 1, steps = k / NLRATE >> 1;
+        rate_lane(v, rate + RATE_SLOW, steps);
+        n = rate_hits(v, 64, &even, 0);
+        int moved = rate_hits(v, 64, NULL, 1);
+        if (n != want[rate] || !even || abs(moved - n) > 1)
+            counts = 0, printf("  %s %s %s: %d hits in four bars, not %d; even %d; nudged %d\n", voice_names[v],
+                               steps ? "STEPS" : "EUCLID", lane_rate_names[rate], n, want[rate], even, moved);
+    }
+    /* SWING: the triplets stay straight, the 32nds bend and none is lost */
+    rate_lane(1, -1, 0), song.swing = 25, song.breath = 60;
+    int feel = rate_hits(1, 64, &even, 0) == 48 && even;
+    rate_lane(1, 2, 0), song.swing = 25;
+    feel &= rate_hits(1, 64, &even, 0) == 128 && !even;
+    /* the fills and the remixes have the steps between the 16ths too: DROP none, HALF half as many */
+    int ways = 1;
+    rate_lane(1, 3, 0);
+    song.fill_style = FST_DROP, song.fill_len = FILL_2BARS;
+    static int16_t o[2 * 64];
+    engine_set_playing(1), live.step = 0;
+    while (live.step < 17)
+        engine_render(o, 64);
+    engine_fill();
+    int from = live.fill_from, to = live.fill_to;
+    while (live.step < from)
+        engine_render(o, 64);
+    engine_render(o, 64);
+    uint32_t t0 = live.trig_count[1];
+    while (live.step < to - 1)
+        engine_render(o, 64);
+    ways &= from > 0 && to > from + 8 && live.trig_count[1] == t0;
+    engine_set_playing(0);
+    for (int k = 0; k < NREMIX_STYLE; k++) {
+        rate_lane(1, 2, 0);
+        song.remix_style = (uint8_t)k, song.remix_len = RLEN_4;
+        engine_set_playing(1), live.step = 0;
+        engine_render(o, 64);
+        engine_remix();
+        int end = live.remix_to;
+        while (live.step < 16)
+            engine_render(o, 64);
+        t0 = live.trig_count[1];
+        while (live.step < 32)
+            engine_render(o, 64);
+        n = (int)(live.trig_count[1] - t0);
+        if (end < 48 || (k == RST_HALF ? n != 16 : n < 28))
+            ways = 0, printf("  remix %s to %d: %d hits in a bar at 1/32\n", remix_style_name(k), end, n);
+        engine_set_playing(0);
+    }
+    /* pattern dependent: A at 1/8T, B at 1/16; the save has both; a bad file; one from before (CST6) at 1/16 */
+    char path[600];
+    rate_lane(1, -1, 0), song.pat.param[2][B_ENV] = -33, song.pat.lock[4][31].alt = 2, song.jr_mix = JR_MIX_BLEND;
+    slot_save(0), song.pat.rate[1] = 0, slot_save(9), slot_load(0);
+    int slots = song.pat.rate[1] == -1;
+    slot_load(9), slots &= !song.pat.rate[1];
+    slot_load(0), song.pat.rate[3] = 99;
+    snprintf(path, sizeof path, "%s/rate.sav", out);
+    slots &= song_save(path), song_default();
+    slots &= song_load(path) && song.pat.rate[1] == -1 && song.pat.rate[3] == RATE_FAST && song.slot[0].rate[1] == -1 &&
+             !song_slot(&song, 9)->rate[1];
+    slots &= write_old(path, path, sizeof(Song), 6), song_default();
+    slots &= song_load(path) && !song.pat.rate[1] && !song.slot[0].rate[1] && song.pat.param[2][B_ENV] == -33 &&
+             song.pat.lock[4][31].alt == 2 && song_slot(&song, 9)->param[2][B_ENV] == -33 && song.jr_mix == JR_MIX_BLEND &&
+             near(song.bpm, 125.f);
+    /* the pop-up, in either sequencer; copied and pasted with the lane, undone, tapped in at the lane's own steps */
+    song_default(), undo_forget();
+    ui_set_page(PAGE_PATTERN), pattern_set_channel(1);
+    ui_button(BTN_B, 1), press(BTN_START), ui_button(BTN_B, 0);
+    press(BTN_DOWN), press(BTN_RIGHT);
+    int pop = song.pat.rate[1] == 1;
+    for (int i = 0; i < 12; i++)
+        press(BTN_LEFT);
+    pop &= song.pat.rate[1] == RATE_SLOW;
+    press(BTN_A), pop &= !song.pat.rate[1];
+    ui_button(BTN_R2, 1), press(BTN_SELECT), ui_button(BTN_R2, 0), pop &= song.pat.rate[1] == RATE_SLOW;
+    press(BTN_A), press(BTN_LEFT), press(BTN_LEFT), press(BTN_UP), press(BTN_A), press(BTN_DOWN); /* 1/8, then STEPS */
+    pop &= song.pat.step_seq[1] && song.pat.rate[1] == -2;
+    song.pat.step_mask[1][ROW_HIT] = 0, cell_step_sync(&song.pat, 1, ROW_HIT);
+    engine_set_playing(1), live.step = 0;
+    while (live.step < 10)
+        engine_render(o, 1);
+    press(BTN_R1), pop &= song.pat.step_mask[1][ROW_HIT] == 1u << (5 % song.pat.cell[1][ROW_HIT].steps);
+    press(BTN_UP);
+    ui_tick(2000), ui_draw(fb), snprintf(path, sizeof path, "%s/rate_pop.ppm", out), write_ppm(path, fb);
+    press(BTN_B);
+    chan_copy_here(1), chan_paste_here(3), pop &= song.pat.rate[3] == -2;
+    song.pat.rate[0] = 1, song.pat.rate[V_BASS] = 2;
+    song.pat.mute[3] = 1;
+    ui_tick(2000), ui_draw(fb), snprintf(path, sizeof path, "%s/rate_page.ppm", out), write_ppm(path, fb);
+    engine_set_playing(0);
+    printf("lane rates: nine of them, breaks and bass, Euclidean and steps %d; swing %d; fills and remixes %d; in the slots, the "
+           "save and an older one %d; the pop-up %d (want 1: %d)\n", counts, feel, ways, slots, pop,
+           counts && feel && ways && slots && pop);
+    song_default(), undo_forget();
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -1615,6 +1757,10 @@ int main(int argc, char **argv)
     /* ---- the scripted session */
     song_default();
     ui_init();
+    if (argc > 3 && !strcmp(argv[3], "--rate")) { /* that check alone */
+        test_rate(out);
+        return 0;
+    }
     int start_page = ui_page(); /* (checked below: the app opens on PERFORM) */
     ui_set_page(PAGE_PATTERN);  /* the session is the Miyoo harness's, which starts on PATTERN */
     sync_core_init(wifi_clock(), 1);
@@ -2065,13 +2211,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x36545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x37545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST6 %d, read back %d (want 1: %d)\n",
+               "saved as CST7 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -4746,7 +4892,7 @@ int main(int argc, char **argv)
         int open = steppop_is_open();
         TAP(BTN_A);
         int lane = song.pat.step_seq[1] && !song.pat.step_seq[0] && !song.pat.step_seq[2];
-        TAP(BTN_DOWN);
+        TAP(BTN_DOWN), TAP(BTN_DOWN); /* past RATE */
         song.pat.step_mask[1][ROW_HIT] = 0;
         cell_step_sync(&song.pat, 1, ROW_HIT);
         int nlen = song.pat.cell[1][ROW_HIT].steps;
@@ -4805,7 +4951,7 @@ int main(int argc, char **argv)
         song.pat = keep;
         undo_forget();
         WITH(BTN_B, BTN_START);
-        TAP(BTN_DOWN), TAP(BTN_A);
+        TAP(BTN_DOWN), TAP(BTN_DOWN), TAP(BTN_A);
         int k1 = song.pat.step_mask[1][ROW_HIT] != keep.step_mask[1][ROW_HIT];
         TAP(BTN_B);
         WITH(BTN_R2, BTN_SELECT);
@@ -4814,7 +4960,7 @@ int main(int argc, char **argv)
         song.pat.step_mask[1][ROW_HIT] = 0;
         cell_step_sync(&song.pat, 1, ROW_HIT);
         WITH(BTN_B, BTN_START);
-        TAP(BTN_DOWN);
+        TAP(BTN_DOWN), TAP(BTN_DOWN);
         TAP(BTN_R1);
         int idle = !song.pat.step_mask[1][ROW_HIT]; /* stopped: nothing */
         engine_set_playing(1);
@@ -4882,7 +5028,7 @@ int main(int argc, char **argv)
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
         WITH(BTN_B, BTN_START);
-        TAP(BTN_DOWN), TAP(BTN_RIGHT), TAP(BTN_RIGHT);
+        TAP(BTN_DOWN), TAP(BTN_DOWN), TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         TAP(BTN_SELECT);
         TAP(BTN_X), TAP(BTN_X);
         int lock = p->lock[0][2].slice == 2 && (p->step_mask[0][ROW_HIT] >> 2 & 1u);
@@ -5078,7 +5224,7 @@ int main(int argc, char **argv)
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
         WITH(BTN_B, BTN_START);
-        TAP(BTN_DOWN), TAP(BTN_RIGHT);
+        TAP(BTN_DOWN), TAP(BTN_DOWN), TAP(BTN_RIGHT);
         for (int k = 0; k < 4; k++)
             TAP(BTN_SELECT);
         TAP(BTN_X);
@@ -5236,7 +5382,7 @@ int main(int argc, char **argv)
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
         WITH(BTN_B, BTN_START);
-        TAP(BTN_DOWN);
+        TAP(BTN_DOWN), TAP(BTN_DOWN);
         WITH(BTN_B, BTN_L1); /* the step's locks copied */
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         WITH(BTN_B, BTN_R1); /* pasted on step 3 */
@@ -6840,6 +6986,7 @@ int main(int argc, char **argv)
     test_routing();
     test_input(out);
     test_input_more();
+    test_rate(out); /* (last: it draws fills and remixes, which the ones above count) */
     breaks_free();
     return 0;
 }

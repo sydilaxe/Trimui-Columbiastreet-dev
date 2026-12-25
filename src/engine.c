@@ -14,8 +14,10 @@
 /* "CST2" from v0.12, when the patterns grew ATTACK and RELEASE, "CST3" from v0.13, when they grew the ACC
  * cells, the chances and the bass's own riff, "CST4" from v0.16 (released as v0.9.0), when they grew the step
  * sequencer, and "CST5" after it, when the steps grew their locks (and Song the chain's tempos, scenes and the choke
- * groups after it), "CST6" from v0.19, when the channels grew the stretch, the filter's envelope and the LFO: older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
-#define SONG_MAGIC 0x36545343u    /* "CST6": NP params a channel */
+ * groups after it), "CST6" from v0.19, when the channels grew the stretch, the filter's envelope and the LFO, "CST7" from v0.22,
+ * when the lanes grew their rates: older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
+#define SONG_MAGIC 0x37545343u    /* "CST7": the lanes' rates */
+#define SONG_MAGIC_V6 0x36545343u /* "CST6": up to v0.21, NP params a channel */
 #define SONG_MAGIC_V5 0x35545343u /* "CST5": up to v0.18, NP_V18 params a channel */
 #define SONG_MAGIC_V4 0x34545343u /* "CST4": v0.9.0, the steps without their locks */
 #define SONG_MAGIC_V3 0x33545343u /* "CST3": v0.13 .. v0.15 */
@@ -298,6 +300,38 @@ int cell_hit(const Pattern *p, int v, int r, int step)
     return (int)(p->step_mask[v][r] >> (((step - c->rot) % n + n) % n) & 1u);
 }
 
+/* the lanes' rates: a lane's steps in eight of the song's 16ths */
+const char *const lane_rate_names[NLRATE] = {"1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/64"};
+static int rate_num(const Pattern *p, int v)
+{
+    static const uint8_t num[NLRATE] = {1, 2, 3, 4, 6, 8, 12, 16, 32};
+    return num[clampi(p->rate[v] - RATE_SLOW, 0, NLRATE - 1)];
+}
+/* a triplet lane: off the grid of 16ths, so it isn't swung, and has no ghost notes or groove (they are 16ths) */
+static int lane_trip(int v) { return rate_num(&song.pat, v) % 3 == 0; }
+/* the engine counts time in twelfths of a 16th, which every rate's steps fall on: the lane's step that t is in, and
+ * whether it begins there */
+static int lane_floor(const Pattern *p, int v, int t)
+{
+    long long n = (long long)t * rate_num(p, v);
+    return (int)(n >= 0 ? n / 96 : -((95 - n) / 96));
+}
+static int lane_begins(const Pattern *p, int v, int t) { return (long long)t * rate_num(p, v) % 96 == 0; }
+
+double lane_pos(const Pattern *p, int v, double steps) { return steps * rate_num(p, v) / 8.0; }
+int lane_now(int v)
+{
+    return song.pat.rate[v] && live.playing ? (int)floor(lane_pos(&song.pat, v, engine_position()) + 1e-6)
+                                            : (int)lane_pos(&song.pat, v, live.step);
+}
+int lane_hit_in(const Pattern *p, int v, int k)
+{
+    for (int t = 12 * k; t < 12 * k + 12; t++)
+        if (lane_begins(p, v, t) && cell_hit(p, v, ROW_HIT, lane_floor(p, v, t)))
+            return 1;
+    return 0;
+}
+
 static int popcount32(uint32_t x)
 {
     int n = 0;
@@ -479,7 +513,8 @@ static int groove_template(int v, int step, int clave)
     int bar = step - (step & 15);
     unsigned m = 0;
     for (int i = 0; i < 16; i++)
-        if (cell_hit(&song.pat, v, ROW_HIT, bar + i))
+        if (lane_begins(&song.pat, v, 12 * (bar + i)) &&
+            cell_hit(&song.pat, v, ROW_HIT, lane_floor(&song.pat, v, 12 * (bar + i))))
             m |= 1u << i;
     const uint16_t *t = clave ? tpl_clave : tpl_breaks;
     int n = clave ? (int)(sizeof tpl_clave / sizeof tpl_clave[0]) : (int)(sizeof tpl_breaks / sizeof tpl_breaks[0]);
@@ -495,15 +530,19 @@ static int groove_template(int v, int step, int clave)
 float groove_lock_now(void) { return live.groove_lock != 0.f ? live.groove_lock : song.groove_lock / 100.f; }
 float groove_ghost_now(void) { return live.groove_ghost != 0.f ? live.groove_ghost : song.groove_ghost / 100.f; }
 
-int groove_flags(int v, int step)
+/* what lane v plays `when` twelfths of a 16th in: its cells where a step of its own begins there, and on the 16ths the
+ * groove's lock */
+static int lane_flags(int v, int when)
 {
     int flags = 0;
-    for (int r = 0; r < NROW; r++)
-        if (song.pat.cell[v][r].on && cell_hit(&song.pat, v, r, step))
-            flags |= 1 << r;
+    if (lane_begins(&song.pat, v, when))
+        for (int r = 0, at = lane_floor(&song.pat, v, when); r < NROW; r++)
+            if (song.pat.cell[v][r].on && cell_hit(&song.pat, v, r, at))
+                flags |= 1 << r;
     float lock = groove_lock_now();
-    if (lock == 0.f || step < 0)
+    if (lock == 0.f || when < 0 || when % 12 || lane_trip(v))
         return flags;
+    int step = when / 12;
     int t = groove_template(v, step, lock < 0.f);
     if (t < 0)
         return flags;
@@ -512,6 +551,7 @@ int groove_flags(int v, int step)
         return flags;
     return want ? flags | TRIG_HIT : 0;
 }
+int groove_flags(int v, int step) { return lane_flags(v, 12 * step); }
 
 /* Ghost notes, as a drummer plays them around the pattern's own hits: quiet
  * hits on the empty 16ths just after a hit (g > 0) or just before one, as a
@@ -523,7 +563,7 @@ int groove_flags(int v, int step)
  * them, louder toward the next bar. The same every four bars, never random. */
 static float ghost_at(int v, int step, float g, int fill)
 {
-    if (g == 0.f || v >= NBRK || step < 0 || groove_flags(v, step))
+    if (g == 0.f || v >= NBRK || step < 0 || lane_trip(v) || groove_flags(v, step))
         return 0.f;
     int i = step & 15, bar = step >> 4 & 3;
     float a = fabsf(g);
@@ -1147,14 +1187,23 @@ static int brk_pick(int v, int step)
 
 static float step_gain = 1.f; /* BREATH's dynamics for the step playing (engine_step_gain) */
 
+/* when the step playing is, in twelfths of a 16th (HALF's: where in the pattern), and between two 16ths, which twelfth */
+static int hit_t, hit_sub;
+/* how long a step of lane v is, no longer than a 16th: what its rolls fit in */
+static double lane_len(int v)
+{
+    int n = rate_num(&song.pat, v);
+    return n > 8 ? sps * 8.0 / n : sps;
+}
+
 /* the ACC cell: 1 on its steps, 1 - depth off them; 1 everywhere while it is off or has no hits */
-static float acc_gain(int v, int step)
+static float acc_gain(int v)
 {
     const Cell *a = &song.pat.acc[v];
     int d = song.pat.acc_depth[v];
     if (!a->on || a->hits < 1 || d <= 0)
         return 1.f;
-    return cell_hit(&song.pat, v, ROW_ACC, step) ? 1.f : 1.f - clampi(d, 0, 100) / 100.f;
+    return cell_hit(&song.pat, v, ROW_ACC, lane_floor(&song.pat, v, hit_t)) ? 1.f : 1.f - clampi(d, 0, 100) / 100.f;
 }
 
 /* each cell's chance (PROB): a hit left out skip % of the time, from a generator of its own so the
@@ -1177,7 +1226,7 @@ static int force_rev; /* the REVERSE remix: this hit reversed */
 /* a step lane's locks on the hit playing (lock_at): the slice (-1 none) and the semitones (LOCK_PITCH0 + , 0 none) */
 static int lk_slice = -1, lk_pitch;
 
-/* the HIT step's bit on step lane v at step s when that step is set, else -1 */
+/* the HIT step's bit on step lane v at its own step s when that step is set, else -1 */
 static int lock_at(int v, int s)
 {
     if (!song.pat.step_seq[v] || !song.pat.cell[v][ROW_HIT].on || !cell_hit(&song.pat, v, ROW_HIT, s))
@@ -1185,7 +1234,7 @@ static int lock_at(int v, int s)
     return cell_step_bit(&song.pat, v, ROW_HIT, s);
 }
 static float dub_vel[64]; /* the DUB remix's snare echoes due, by step (mod 64) */
-/* a step's condition: whether it plays on step s (the lane's pass counted from the start) */
+/* a step's condition: whether it plays on the lane's step s (the lane's pass counted from the start) */
 const char *const cond_names[NCOND] = {"ALWAYS", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4",
                                        "FILL", "NOT FILL", "FIRST", "NOT FIRST"};
 static int cond_ok(int v, int s, int fill, int c)
@@ -1217,7 +1266,9 @@ static int energy_flags(int v, int s, int flags)
 {
     float e = live.energy;
     int i = s & 15;
-    float h = groove_hash(v, i, 0x7f4a7c15u ^ (unsigned)(s >> 4 & 3) * 0x3c6ef372u);
+    float h = groove_hash(v, i, 0x7f4a7c15u ^ (unsigned)(s >> 4 & 3) * 0x3c6ef372u ^ (unsigned)hit_sub * 0x9e3779b1u);
+    if (hit_sub)
+        i |= 1; /* between the 16ths: with those between the 8ths, the first to go */
     if (e < 0.f) {
         float a = -e;
         if (a > 0.25f)
@@ -1230,7 +1281,7 @@ static int energy_flags(int v, int s, int flags)
             return flags;
         return h < ((i & 1) ? a * 1.4f : (a - 0.3f) * 1.4f) ? 0 : flags;
     }
-    if (v < NBRK && (flags & TRIG_HIT) && (i & 3) && h < e * 0.4f)
+    if (v < NBRK && (flags & TRIG_HIT) && (i & 3) && !hit_sub && h < e * 0.4f)
         flags |= TRIG_ROLL;
     return flags;
 }
@@ -1281,7 +1332,7 @@ static void brk_trigger(int v, int flags, int step)
     if (grid && flags == TRIG_HIT && c->h[0].on && c->h[0].rel >= 1.f && c->h[0].b == b && c->h[0].inc > 0 &&
         (c->h[0].slice == slice || !bank_slice_exact(b, step)))
         return;
-    float vel = (flags & TRIG_ROLL ? 0.7f : 1.f) * step_gain * acc_gain(v, step);
+    float vel = (flags & TRIG_ROLL ? 0.7f : 1.f) * step_gain * acc_gain(v);
     if (force_rev)
         rev = !rev, grid = 0;
     brk_play_ex(v, slice, rev, semis, vel, grid);
@@ -1289,7 +1340,7 @@ static void brk_trigger(int v, int flags, int step)
     if (flags & TRIG_ROLL) {
         int r = lk_roll ? lk_roll : roll_counts[clampi(P[B_ROLL], 0, 4)];
         c->rat_left = r - 1;
-        c->rat_int = (int)(sps / r);
+        c->rat_int = (int)(lane_len(v) / r);
         if (c->rat_int < 32)
             c->rat_int = 32;
         c->rat_cd = c->rat_int;
@@ -1458,7 +1509,7 @@ static void bass_note(int note, int legato_ok, int slide)
     note_out(V_BASS, note, 1.f - bass.soft, P[S_LEN] >= 17 ? 1e9 : P[S_LEN]);
 }
 
-static float acc_gain(int v, int step);
+static float acc_gain(int v);
 
 /* the bass's note out stops: a rest */
 static void bass_rest(void)
@@ -1469,7 +1520,7 @@ static void bass_rest(void)
     live.trig_count[V_BASS]++;
 }
 
-static void bass_trigger(int flags, int step)
+static void bass_trigger(int flags)
 {
     const int *P = song.pat.param[V_BASS];
     int off = riff_note(P[S_RIFF], bass.riff_pos);
@@ -1481,7 +1532,7 @@ static void bass_trigger(int flags, int step)
         return;
     }
     int note = 12 * (P[S_OCT] + 1) + P[S_ROOT] + off;
-    bass.soft = 1.f - acc_gain(V_BASS, step);
+    bass.soft = 1.f - acc_gain(V_BASS);
     int slide = 0;
     if (flags & TRIG_ALT) {
         switch (lk_alt >= 0 ? lk_alt : P[S_ALT]) {
@@ -1499,7 +1550,7 @@ static void bass_trigger(int flags, int step)
     if (flags & TRIG_ROLL) {
         int r = lk_roll ? lk_roll : roll_counts[clampi(P[S_ROLL], 0, 4)];
         bass.rat_left = r - 1;
-        bass.rat_int = (int)(sps / r);
+        bass.rat_int = (int)(lane_len(V_BASS) / r);
         if (bass.rat_int < 32)
             bass.rat_int = 32;
         bass.rat_cd = bass.rat_int;
@@ -1929,6 +1980,8 @@ static int remix_play(int v, int s, int flags)
     const int *P = song.pat.param[v];
     const Bank *b = chan_bank(v);
     if (!b || b->nslices < 1 || song.pat.mute[v] || P[B_MODE] == MODE_GRID || c->rat_left > 0)
+        return 0;
+    if (hit_sub || (!flags && lane_trip(v))) /* between the 16ths, and around triplets, as the pattern has it */
         return 0;
     int i = s & 15;
     unsigned seed = (unsigned)live.remix_seed;
@@ -2397,7 +2450,7 @@ void engine_journey(int on)
     }
 }
 
-/* channel v of src into dst: its cells, settings, mute, accents, chances, steps and locks (the bass its riff) */
+/* channel v of src into dst: its cells, settings, mute, accents, chances, rate, steps and locks (the bass its riff) */
 static void chan_copy(Pattern *dst, const Pattern *src, int v)
 {
     memcpy(dst->cell[v], src->cell[v], sizeof dst->cell[v]);
@@ -2408,6 +2461,7 @@ static void chan_copy(Pattern *dst, const Pattern *src, int v)
     dst->acc_depth[v] = src->acc_depth[v];
     memcpy(dst->step_mask[v], src->step_mask[v], sizeof dst->step_mask[v]);
     dst->step_seq[v] = src->step_seq[v];
+    dst->rate[v] = src->rate[v];
     memcpy(dst->lock[v], src->lock[v], sizeof dst->lock[v]);
     if (v == V_BASS) {
         memcpy(dst->riff, src->riff, sizeof dst->riff);
@@ -2747,6 +2801,7 @@ static void rep_step(int s)
 }
 
 static void remix_bar(int from);
+static void sub_plan(int s, int mode);
 
 static void fire_step(void)
 {
@@ -2805,6 +2860,7 @@ static void fire_step(void)
         play_step(defer_s, defer_fill);
     if ((s & 15) == 0 && live.remix_to > 0 && s > live.remix_from)
         remix_bar(s); /* a longer remix: this bar's own */
+    sub_plan(s, mode);
     double late = step_delay(s);
     if (late >= 1.0) {
         defer_s = s, defer_fill = mode, defer_cd = late;
@@ -2840,7 +2896,7 @@ static void chops_step(int v, int s, int flags, int to, unsigned seed)
     const Bank *b = chan_bank(v);
     if (!b || b->nslices < 1)
         return;
-    int i = s & 15, last = to > 0 && s >= to - 4;
+    int i = s & 15, last = to > 0 && s >= to - 4 && !hit_sub;
     if (!flags && !last)
         return;
     float h = groove_hash(v, i, 0x243f6a88u ^ seed);
@@ -2876,6 +2932,7 @@ typedef struct {
     unsigned chops, rchops;  /* the lanes the fill's and the remix's CHOPS cut up, a bit each */
     int drummer;             /* the drummer's fill: the kick and snare lanes are its own */
     int rkeep;                /* the % of the hits the remix's CHOPS leaves as they are */
+    int pickup;               /* the remix's snare picks up into the bar line */
     int roll_skip, roll_kick; /* ROLL-UP: the snare lane it plays (a remix's pickup too), the kick it leaves out (-1 none) */
 } StepPlay;
 
@@ -2935,16 +2992,18 @@ static void fill_drummer_step(int s)
 }
 
 /* the remix's turnarounds: the snare picks up into the bar line, on the last two 16ths, or on the whole last beat of
- * the remix, ending in 32nds. (Inside a phrase FUNK has its roll, and CHOPS its cuts, for it.) 1 when it played */
-static int remix_pickup(int rstyle, int s)
+ * the remix, ending in 32nds. (Inside a phrase FUNK has its roll, and CHOPS its cuts, for it.) */
+static int remix_picks_up(int rstyle, int s)
 {
     const int v = live.remix_snare, last = live.remix_turn == 2, at = (s & 15) - 12;
-    if (!live.remix_turn || v < 0 || rstyle == RST_CHOPS ||
-        (rstyle == RST_FUNK && (!last || song.remix_roll == ROLL_NEVER)) || at < (last ? 0 : 2))
-        return 0;
+    return !(!live.remix_turn || v < 0 || rstyle == RST_CHOPS ||
+             (rstyle == RST_FUNK && (!last || song.remix_roll == ROLL_NEVER)) || at < (last ? 0 : 2));
+}
+static void remix_pickup(int s)
+{
+    const int v = live.remix_snare, last = live.remix_turn == 2, at = (s & 15) - 12;
     if (!song.pat.mute[v])
         brk_fill_hit(v, TAG_SNARE, (0.4f + 0.15f * (float)at) * step_gain, 0, last && at >= 2);
-    return 1;
 }
 
 /* DUB: the snare's echoes due now; and a hit's to come, a dotted 8th apart, each softer */
@@ -3004,17 +3063,20 @@ static void step_lock(const StepLock *L, int *flags)
         *flags |= TRIG_ALT, lk_alt = L->alt - LOCK_OFF - 1;
 }
 
-/* lane v's part of step s */
+/* lane v's part of step s; or (hit_sub, in twelfths) of between it and the next, where a lane that isn't at 1/16 has
+ * steps of its own */
 static void lane_step(const StepPlay *sp, int v, int s)
 {
     /* HALF: a break's step s plays the pattern's step half as far into the bar, the odd ones nothing */
     int half = sp->rstyle == RST_HALF && (v < NBRK || song.remix_half_bass);
-    int ps = half ? (s & ~15) + ((s & 15) >> 1) : s;
-    int flags = half && (s & 1) ? 0 : groove_flags(rhythm_of(v, sp->rstyle), ps);
+    int bar = 12 * (s & ~15), t = 12 * s + hit_sub, pt = half ? bar + (t - bar) / 2 : t, ps = pt / 12;
+    hit_t = pt;
+    int own = lane_floor(&song.pat, v, pt); /* the lane's own step */
+    int flags = half && t & 1 ? 0 : lane_flags(rhythm_of(v, sp->rstyle), pt);
     if (flags)
         flags = chance(v, flags);
-    int li = flags ? lock_at(v, ps) : -1;
-    if (li >= 0 && song.pat.lock[v][li].cond && !cond_ok(v, s, sp->mode == STEP_FILL, song.pat.lock[v][li].cond))
+    int li = flags && lane_begins(&song.pat, v, pt) ? lock_at(v, own) : -1;
+    if (li >= 0 && song.pat.lock[v][li].cond && !cond_ok(v, lane_floor(&song.pat, v, t), sp->mode == STEP_FILL, song.pat.lock[v][li].cond))
         flags = 0, li = -1;
     if (li >= 0 && song.pat.lock[v][li].skip) { /* the step's own chance: the hit and its roll and ALT */
         prng ^= prng << 13, prng ^= prng >> 17, prng ^= prng << 5;
@@ -3035,30 +3097,29 @@ static void lane_step(const StepPlay *sp, int v, int s)
     if (sp->mode == STEP_REMIX && sp->rstyle == RST_FUNK && v == live.remix_snare && remix_play(v, s, flags))
         return;
     if (!flags) {
-        lane_ghost(v, s);
+        if (!hit_sub)
+            lane_ghost(v, s);
         return;
     }
     if (li >= 0)
         step_lock(&song.pat.lock[v][li], &flags);
     if (v == V_BASS)
-        bass_trigger(flags, s);
+        bass_trigger(flags);
     else {
-        force_rev = sp->rstyle == RST_REV && (song.remix_rev == 0 || (song.remix_rev == 1 && (s & 3)) ||
+        force_rev = sp->rstyle == RST_REV && (song.remix_rev == 0 || (song.remix_rev == 1 && (s & 3 || hit_sub)) ||
                                               (song.remix_rev == 2 && v == live.remix_snare));
         brk_trigger(v, flags, ps);
         force_rev = 0;
-        if (sp->rstyle == RST_DUB && v == live.remix_snare && (flags & TRIG_HIT))
+        if (sp->rstyle == RST_DUB && v == live.remix_snare && (flags & TRIG_HIT) && !hit_sub)
             dub_echoes(s);
     }
     lk_slice = -1, lk_pitch = 0, lk_roll = 0, lk_alt = -1;
 }
 
-static void play_step(int s, int mode)
+/* what plays step s, and with it the lanes' own steps up to the next one */
+static StepPlay step_plan(int s, int mode)
 {
     int filling = mode == STEP_FILL;
-    defer_s = -1;
-    out_ok = 1;
-    step_gain = engine_step_gain(s);
     StepPlay sp = {.mode = mode, .style = filling ? live.fill_style : FST_DRUM,
                    .rstyle = mode == STEP_REMIX ? live.remix_style : RST_FUNK, .roll_skip = -1, .roll_kick = -1};
     if (filling && sp.style == FST_CHOPS) /* the kick and snare play on as the pattern has them */
@@ -3071,32 +3132,117 @@ static void play_step(int s, int mode)
     if (live.remix_to - (live.remix_from & ~15) > 16 && !live.remix_turn)
         sp.rkeep += (REMIX_KEEP_MAX - sp.rkeep) * 2 / 5;
     sp.drummer = filling && sp.style != FST_TAPE && sp.style != FST_ROLL && sp.style != FST_DROP && sp.style != FST_CHOPS;
-    live.tape = 0;
-    if (filling && sp.style == FST_TAPE)
-        fill_tape_step(s);
     if (filling && sp.style == FST_ROLL) {
-        fill_roll_step(s);
         sp.roll_skip = live.fill_snare;
         if (song.fill_roll_kick)
             sp.roll_kick = live.fill_kick;
     }
-    if (mode == STEP_REMIX && remix_pickup(sp.rstyle, s))
-        sp.roll_skip = live.remix_snare;
+    if (mode == STEP_REMIX && remix_picks_up(sp.rstyle, s))
+        sp.roll_skip = live.remix_snare, sp.pickup = 1;
+    return sp;
+}
+
+static void lanes_play(const StepPlay *sp, int s)
+{
+    int drop = sp->mode == STEP_FILL && sp->style == FST_DROP;
+    for (int v = 0; v < NV; v++)
+        if (!(sp->drummer && drummer_takes(v)) && !(drop && (v < NBRK || song.fill_drop_bass)) && v != sp->roll_skip &&
+            v != sp->roll_kick)
+            lane_step(sp, v, s);
+}
+
+static void play_step(int s, int mode)
+{
+    defer_s = -1;
+    out_ok = 1;
+    step_gain = engine_step_gain(s);
+    StepPlay sp = step_plan(s, mode);
+    int style = mode == STEP_FILL ? sp.style : -1;
+    live.tape = 0;
+    if (style == FST_TAPE)
+        fill_tape_step(s);
+    if (style == FST_ROLL)
+        fill_roll_step(s);
+    if (sp.pickup)
+        remix_pickup(s);
     dub_step(s);
-    if (filling && sp.style == FST_DROP)
+    if (style == FST_DROP)
         fill_drop_step(s);
     if (sp.drummer)
         fill_drummer_step(s);
-    for (int v = 0; v < NV; v++)
-        if (!(sp.drummer && drummer_takes(v)) && !(filling && sp.style == FST_DROP && (v < NBRK || song.fill_drop_bass)) &&
-            v != sp.roll_skip && v != sp.roll_kick)
-            lane_step(&sp, v, s);
+    lanes_play(&sp, s);
     step_gain = 1.f;
     out_ok = 0;
 }
 
+/* ------- between the 16ths: the steps of the lanes at 1/16T, 1/8T, 1/4T, 1/32 and 1/64, due at places in the song (in
+ * 16ths, as engine_position). SWING and BREATH bend the time between two 16ths as they move those; the triplets stay
+ * straight. None with no such lane */
+static struct {
+    double due;
+    int s, sub;
+} subs[10];
+static int sub_n;
+static double sub_next, sub_last = -1.0; /* the first due; the last played */
+static StepPlay sub_sp[2];               /* what plays the steps they follow (step s in s & 1) */
+
+static void sub_first(void)
+{
+    sub_next = 1e18;
+    for (int i = 0; i < sub_n; i++)
+        sub_next = fmin(sub_next, subs[i].due);
+}
+static void sub_plan(int s, int mode)
+{
+    static const int at[] = {3, 4, 6, 8, 9}; /* in twelfths of a 16th: 4 and 8 the triplets' */
+    int trip = 0, fast = 0;
+    for (int v = 0; v < NV; v++) {
+        trip |= lane_trip(v);
+        fast |= !lane_trip(v) && rate_num(&song.pat, v) > 8;
+    }
+    if (!trip && !fast)
+        return;
+    sub_sp[s & 1] = step_plan(s, mode);
+    double d0 = step_delay(s) / sps, d1 = step_delay(s + 1) / sps;
+    for (int k = 0; k < 5; k++) {
+        int three = at[k] % 3 != 0;
+        double f = at[k] / 12.0;
+        if ((three ? trip : fast) && sub_n < (int)(sizeof subs / sizeof subs[0]))
+            subs[sub_n].due = s + f + (three ? 0.0 : d0 * (1.0 - f) + d1 * f), subs[sub_n].s = s, subs[sub_n++].sub = at[k];
+    }
+    sub_first();
+}
+static void sub_play(void)
+{
+    int k = 0;
+    for (int i = 1; i < sub_n; i++)
+        if (subs[i].due < subs[k].due)
+            k = i;
+    int s = subs[k].s;
+    hit_sub = subs[k].sub, sub_last = subs[k].due;
+    subs[k] = subs[--sub_n];
+    sub_first();
+    out_ok = 1;
+    step_gain = engine_step_gain(s | 1); /* as soft as the 16ths between the 8ths */
+    lanes_play(&sub_sp[s & 1], s);
+    step_gain = 1.f;
+    out_ok = 0;
+    hit_sub = 0;
+}
+/* the position moved to another step: that one's from here (not those just played, after a nudge back) */
+static void sub_moved(double pos)
+{
+    sub_n = 0;
+    sub_plan(live.step, step_mode(live.step));
+    for (int i = sub_n - 1; i >= 0; i--)
+        if (subs[i].due < pos || (subs[i].due <= sub_last && sub_last - pos < 1.0))
+            subs[i] = subs[--sub_n];
+    sub_first();
+}
+
 void engine_set_playing(int on)
 {
+    sub_n = 0, sub_last = -1.0;
     if (on && !live.playing) {
         step_phase = 0.0;
         next_step = 0;
@@ -3360,6 +3506,7 @@ double engine_position(void)
 void engine_set_position(double steps)
 {
     double was = engine_position();
+    int was_step = live.step;
     if (steps < 0.0)
         steps = 0.0;
     int s = (int)steps, due = next_step;
@@ -3379,6 +3526,8 @@ void engine_set_position(double steps)
     step_phase = sps * (1.0 - (steps - s));
     if (step_phase < 1.0)
         step_phase = 1.0;
+    if (live.playing && s != was_step)
+        sub_moved(steps);
     aclock_shift(engine_position() - was);
 }
 
@@ -3627,6 +3776,8 @@ static inline void step_tick(void)
         }
         else if (defer_s >= 0 && (defer_cd -= sync_rate) <= 0.0)
             play_step(defer_s, defer_fill);
+        while (sub_n && step_phase <= (live.step + 1 - sub_next) * sps)
+            sub_play();
     }
 }
 
@@ -4181,6 +4332,7 @@ void song_clamp(void)
     Pattern *p = &song.pat;
     for (int v = 0; v < NV; v++) {
         p->step_seq[v] = p->step_seq[v] != 0;
+        p->rate[v] = (int8_t)clampi(p->rate[v], RATE_SLOW, RATE_FAST);
         for (int q = 0; q < nparam(v); q++) {
             int x = p->param[v][q];
             /* the bank first, so the slice range follows it */
@@ -4502,7 +4654,7 @@ static int song_whole(const char *path)
     int ok = fread(hdr, sizeof hdr, 1, f) == 1 && stat(path, &st) == 0;
     fclose(f);
     return ok && (hdr[0] == SONG_MAGIC || hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 ||
-                  hdr[0] == SONG_MAGIC_V4 || hdr[0] == SONG_MAGIC_V5) &&
+                  hdr[0] == SONG_MAGIC_V4 || hdr[0] == SONG_MAGIC_V5 || hdr[0] == SONG_MAGIC_V6) &&
            (uint64_t)st.st_size >= (uint64_t)hdr[1] + sizeof(Names) * (1 + NSLOT_V4);
 }
 
@@ -4541,7 +4693,7 @@ int song_save(const char *path)
     return song_write(path, &song);
 }
 
-/* a song in an older layout ("CST1", from 1, to "CST5", from 5: engine.h) into s in this one, n bytes of it, what is
+/* a song in an older layout ("CST1", from 1, to "CST6", from 6: engine.h) into s in this one, n bytes of it, what is
  * new off (0, or a param's default). Returns the size the song has in this layout, so the checks for older versions still work */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
@@ -4549,11 +4701,12 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
                            : from == 2 ? sizeof(PatternV12)
                            : from == 3 ? PATTERN_V13_SIZE
                            : from == 4 ? PATTERN_V16_SIZE
-                                       : PATTERN_V18_SIZE;
+                           : from == 5 ? PATTERN_V18_SIZE
+                                       : PATTERN_V21_SIZE;
     /* an old pattern: its cells, np_old params a channel, then from its mutes on as now, so far */
-    const int np_old = from == 1 ? NP_V11 : NP_V18;
+    const int np_old = from == 1 ? NP_V11 : from <= 5 ? NP_V18 : NP, np_bass = from <= 5 ? NBASS_P_V18 : NP;
     const size_t rest = from <= 2 ? sizeof s->pat.mute : (from == 3 ? offsetof(Pattern, step_mask)
-                                                          : from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern)) -
+                                                          : from == 4 ? offsetof(Pattern, lock) : offsetof(Pattern, rate)) -
                                                              offsetof(Pattern, mute);
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
@@ -4571,13 +4724,13 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
     do {                                                               \
         const unsigned char *p_ = in + o;                              \
         for (int v_ = 0; v_ < NV; v_++)                                \
-            for (int q_ = v_ == V_BASS ? NBASS_P_V18 : np_old; q_ < NP; q_++) \
+            for (int q_ = v_ == V_BASS ? np_bass : np_old; q_ < NP; q_++) \
                 (dst)->param[v_][q_] = param_def(v_, q_)->def;         \
         if (o + old_pat <= n) {                                        \
             memcpy((dst)->cell, p_, sizeof (dst)->cell);               \
             p_ += sizeof (dst)->cell;                                  \
             for (int v_ = 0; v_ < NV; v_++, p_ += np_old * sizeof(int)) \
-                memcpy((dst)->param[v_], p_, (v_ == V_BASS ? NBASS_P_V18 : np_old) * sizeof(int)); \
+                memcpy((dst)->param[v_], p_, (v_ == V_BASS ? np_bass : np_old) * sizeof(int)); \
             memcpy((dst)->mute, p_, rest);                             \
         }                                                              \
         o += old_pat, w += sizeof(Pattern);                            \
@@ -4617,8 +4770,8 @@ static int song_read_one(const char *path, Song *s, Names *nm)
     memset(nm, 0, sizeof(Names) * (1 + NSLOT));
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
     if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4 ||
-               hdr[0] == SONG_MAGIC_V5)) {
-        /* up to v0.18: read as it was saved, then each pattern widened */
+               hdr[0] == SONG_MAGIC_V5 || hdr[0] == SONG_MAGIC_V6)) {
+        /* up to v0.21: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
@@ -4629,7 +4782,8 @@ static int song_read_one(const char *path, Song *s, Names *nm)
                                             : hdr[0] == SONG_MAGIC_V2 ? 2
                                             : hdr[0] == SONG_MAGIC_V3 ? 3
                                             : hdr[0] == SONG_MAGIC_V4 ? 4
-                                                                      : 5);
+                                            : hdr[0] == SONG_MAGIC_V5 ? 5
+                                                                      : 6);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {
