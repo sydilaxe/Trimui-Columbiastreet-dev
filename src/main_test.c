@@ -1718,7 +1718,10 @@ static void test_rate(const char *out)
     press(BTN_UP);
     ui_tick(2000), ui_draw(fb), snprintf(path, sizeof path, "%s/rate_pop.ppm", out), write_ppm(path, fb);
     press(BTN_B);
-    chan_copy_here(1), chan_paste_here(3), pop &= song.pat.rate[3] == -2;
+    ui_button(BTN_B, 1), press(BTN_L1), ui_button(BTN_B, 0);
+    pattern_set_channel(3);
+    ui_button(BTN_B, 1), press(BTN_R1), ui_button(BTN_B, 0), pop &= song.pat.rate[3] == -2;
+    pattern_set_channel(1);
     song.pat.rate[0] = 1, song.pat.rate[V_BASS] = 2;
     song.pat.mute[3] = 1;
     ui_tick(2000), ui_draw(fb), snprintf(path, sizeof path, "%s/rate_page.ppm", out), write_ppm(path, fb);
