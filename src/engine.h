@@ -13,7 +13,7 @@
 /* the app offers any release newer than this. Release builds set it from the tag
  * (make VERSION=x.y.z, which CI does); this is the version of a plain build. */
 #ifndef CS_VERSION
-#define CS_VERSION "0.11.0"
+#define CS_VERSION "0.12.0"
 #endif
 
 #define NV 5    /* channels */
