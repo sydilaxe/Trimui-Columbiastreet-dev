@@ -52,7 +52,9 @@ static const ParamDef bass_defs[NP] = {
     {"CUTOFF", 0, 100, 60},   {"RESO", 0, 100, 20}, {"WIDTH", 0, 100, 40},
     {"DRIVE", 0, 100, 20},    {"ROLL", 0, 4, 0},    {"ALT", 0, NBALT - 1, BALT_OCTUP},
     {"ENV", -100, 100, 0},    {"DECAY", 0, 100, 50}, {"WOBBLE", 0, NLFO - 1, LFO_1_8},
-    {"DEPTH", 0, 100, 0},
+    {"DEPTH", 0, 100, 0},     {"OSC 2", 0, NOSC2 - 1, OSC2_OFF}, {"FORMANT", 0, 100, 0},
+    {"VOWEL", 0, 100, 50},    {"TALK", 0, 100, 0},  {"SHAPE", 0, NSHAPE - 1, SHAPE_SINE},
+    {"STEPS", 0, NBSTEPS - 1, 0},
 };
 
 static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED", "CHOP", "DUCK"};
@@ -61,6 +63,14 @@ static const char *const mode_names[NMODE] = {"FIX", "WALK", "GRID", "RAND", "BA
 static const char *const alt_names[NALT] = {"REV", "OCT+", "OCT-", "NEXT", "RAND", "STOP"};
 static const char *const balt_names[NBALT] = {"OCT+", "FIFTH", "OCT-", "SLIDE", "REST"};
 static const char *const wave_names[NWAVE_SYNTH] = {"SUB", "REESE", "808", "GROWL"};
+static const char *const osc2_names[NOSC2] = {"OFF", "SAME", "+5TH", "+OCT", "-OCT"};
+static const float osc2_ratio[NOSC2] = {0.f, 1.0052f, 1.4983f * 1.002f, 2.004f, 0.5f * 1.003f}; /* each a little sharp, so it beats */
+static const char *const vowel_names[5] = {"OO", "OH", "AH", "EH", "EE"};
+static const char *const steps_names[NBSTEPS] = {"OFF", "BUILD", "FALL", "CALL", "SKIP", "STUTTER", "RANDOM"};
+static const uint8_t steps_rate[NBSTEPS - 2][4] = { /* a beat holds a whole number of cycles of each: no jumps */
+    {LFO_1_4, LFO_1_8, LFO_1_8T, LFO_1_16}, {LFO_1_16, LFO_1_8T, LFO_1_8, LFO_1_4}, {LFO_1_4, LFO_1_4, LFO_1_8T, LFO_1_16},
+    {LFO_1_8T, LFO_1_4, LFO_1_16, LFO_1_8}, {LFO_1_16, LFO_1_32, LFO_1_8, LFO_1_32},
+};
 static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const int roll_counts[5] = {2, 3, 4, 6, 8};
 static const char *const gate_names[NGATE] = {"OFF", "1/32", "1/16", "1/8"};
@@ -198,7 +208,13 @@ void param_format(int v, int p, char *b, int n)
         case S_ENV: snprintf(b, n, x ? "%+d" : "OFF", x); return;
         case S_DECAY: decay_format(x, b, n); return;
         case S_WOBBLE: snprintf(b, n, "%s", lfo_names[clampi(x, 0, NLFO - 1)]); return;
-        case S_DEPTH: snprintf(b, n, x ? "%d" : "OFF", x); return;
+        case S_DEPTH:
+        case S_FORMANT:
+        case S_TALK: snprintf(b, n, x ? "%d" : "OFF", x); return;
+        case S_OSC2: snprintf(b, n, "%s", osc2_names[clampi(x, 0, NOSC2 - 1)]); return;
+        case S_VOWEL: snprintf(b, n, "%s %d", vowel_names[clampi((x + 12) / 25, 0, 4)], x); return;
+        case S_SHAPE: snprintf(b, n, "%s", shape_names[clampi(x, 0, NSHAPE - 1)]); return;
+        case S_STEPS: snprintf(b, n, "%s", steps_names[clampi(x, 0, NBSTEPS - 1)]); return;
         default: snprintf(b, n, "%d", x); return;
         }
     }
@@ -593,6 +609,15 @@ static inline float svf_tick(Svf *s, const SvfK *c, float x, float *hp)
     if (hp)
         *hp = x - c->k * v1 - v2;
     return v2;
+}
+
+/* the band-pass, 1 at its peak */
+static inline float svf_band(Svf *s, const SvfK *c, float x)
+{
+    float lp = s->ic2, v1 = c->a1 * s->ic1 + c->a2 * (x - lp);
+    s->ic2 = 2.f * (lp + c->a2 * s->ic1 + c->a3 * (x - lp)) - lp;
+    s->ic1 = 2.f * v1 - s->ic1;
+    return c->k * v1;
 }
 
 /* 4-point Hermite read */
@@ -1384,8 +1409,9 @@ typedef struct {
     float pitch_env, fenv; /* the 808's, and the filter's */
     double spos, srate;
     const BassSample *smp;
-    float lfo;
-    Svf flt;
+    float lfo, wob;     /* GROWL's own growl; the wobble now, -1 .. 1 */
+    double ph2[3];      /* OSC 2 */
+    Svf flt, low, f1, f2;
     int riff_pos;
     int rat_left, rat_cd, rat_int;
     int rat_note;
@@ -1514,16 +1540,76 @@ static inline float sine_ph(double *ph, double dt)
 typedef struct {
     SvfK flt;
     float width, drive, drive_norm, att_k, rel_k, lfo_inc, env_k;
-    int wave, mod;
+    float osc2, formant, g2; /* OSC 2's pitch over the first's (0: none); how much of the mouth, its 2nd formant's gain */
+    SvfK low, f1, f2;
+    float wob_k;
+    int wave, mod, steps;
 } BassK;
+
+/* the wobble's rate now: WOBBLE's, or this beat's of STEPS */
+static int bass_rate(const int *P)
+{
+    int s = clampi(P[S_STEPS], 0, NBSTEPS - 1);
+    if (!s)
+        return P[S_WOBBLE];
+    int64_t beat = (int64_t)floor(mod_pos / 4.0);
+    if (s < NBSTEPS - 1)
+        return steps_rate[s - 1][beat & 3];
+    uint32_t h = (uint32_t)beat * 0x9e3779b1u + 0x3c6ef372u; /* the same at the same place in the song */
+    h = (h ^ (h >> 15)) * 0x85ebca6bu;
+    return LFO_1_4 + (int)((h ^ (h >> 13)) % (NLFO - LFO_1_4));
+}
+
+/* the mouth at x (0 OO .. 1 EE): its two formants, slid by ear between the vowels */
+static void bass_mouth(BassK *k, float x)
+{
+    static const float f[5][2] = {{300, 700}, {450, 850}, {700, 1150}, {480, 1750}, {290, 2250}};
+    x = clampf(x, 0.f, 1.f) * 4.f;
+    k->g2 = 6.f + 5.f * fmaxf(0.f, x - 1.f); /* the higher it goes, the less a bass has there to ring */
+    int i = x >= 4.f ? 3 : (int)x;
+    x -= (float)i;
+    k->f1 = svf_coef(f[i][0] * powf(f[i + 1][0] / f[i][0], x), 5.f);
+    k->f2 = svf_coef(f[i][1] * powf(f[i + 1][1] / f[i][1], x), 8.f);
+}
 
 /* every MOD_N samples: its filter where its envelope and wobble have it */
 static void bass_mod(BassK *k, const int *P)
 {
+    float w = lfo_at(clampi(P[S_SHAPE], 0, NSHAPE - 1), bass_rate(P));
+    bass.wob = P[S_SHAPE] ? bass.wob + (w - bass.wob) * k->wob_k : w; /* (a square's edges rounded: no clicks) */
+    if (k->formant > 0.f)
+        bass_mouth(k, P[S_VOWEL] / 100.f + 0.5f * P[S_TALK] / 100.f * bass.wob);
     float oct = P[S_CUT] / 100.f * 7.5f + bass.fenv * P[S_ENV] / 100.f * ENV_OCT;
     if (P[S_DEPTH])
-        oct += P[S_DEPTH] / 100.f * LFO_OCT * lfo_at(SHAPE_SINE, P[S_WOBBLE]);
+        oct += P[S_DEPTH] / 100.f * LFO_OCT * bass.wob;
     k->flt = svf_coef(40.f * exp2f(clampf(oct, -1.f, 8.8f)), 0.6f + P[S_RES] * 0.08f);
+}
+
+/* one oscillator of the bass: a synth wave at dt cycles a sample. pe the 808's pitch envelope, idx GROWL's FM */
+float engine_bass_wobble(void) { return bass.wob; } /* (for the tests) */
+
+static inline float bass_osc(const BassK *k, double *ph, double dt, float pe, float idx)
+{
+    float x;
+    switch (k->wave) {
+    case WAVE_SUB:
+        x = sine_ph(&ph[0], dt);
+        return x + k->width * 0.35f * sinf(4.f * (float)M_PI * (float)ph[0]);
+    case WAVE_REESE: {
+        double d = k->width * 0.012;
+        x = 0.5f * saw(&ph[0], dt * (1.0 + d)) + 0.5f * saw(&ph[1], dt * (1.0 - d));
+        return x + 0.6f * sine_ph(&ph[2], dt);
+    }
+    case WAVE_808: return softclip(sine_ph(&ph[0], dt * (1.0 + 1.5 * pe * pe)) * (1.5f + 2.f * k->width));
+    default: { /* GROWL */
+        float m = sine_ph(&ph[1], dt * 2.0);
+        double p = ph[0] + idx * m / (2.0 * M_PI);
+        ph[0] += dt;
+        if (ph[0] >= 1.0)
+            ph[0] -= 1.0;
+        return sinf(2.f * (float)M_PI * (float)p);
+    }
+    }
 }
 
 static inline float bass_tick(const BassK *k)
@@ -1539,39 +1625,21 @@ static inline float bass_tick(const BassK *k)
     float hz = exp2f(bass.lf);
     double dt = hz / sr;
     float x;
-    switch (k->wave) {
-    case WAVE_SUB:
-        x = sine_ph(&bass.ph[0], dt);
-        x += k->width * 0.35f * sinf(4.f * (float)M_PI * (float)bass.ph[0]);
-        break;
-    case WAVE_REESE: {
-        double d = k->width * 0.012;
-        x = 0.5f * saw(&bass.ph[0], dt * (1.0 + d)) + 0.5f * saw(&bass.ph[1], dt * (1.0 - d));
-        x += 0.6f * sine_ph(&bass.ph[2], dt);
-        break;
+    if (k->wave < NWAVE_SYNTH) {
+        float pe = bass.pitch_env, idx = 0.f;
+        if (k->wave == WAVE_808)
+            bass.pitch_env *= 0.9993f;
+        else if (k->wave == WAVE_GROWL) { /* its growl: 1/8s of its own, or STEPS' */
+            bass.lfo += k->lfo_inc;
+            if (bass.lfo >= 1.f)
+                bass.lfo -= 1.f;
+            idx = 0.5f + 4.f * k->width * (0.5f + 0.5f * (k->steps ? bass.wob : sinf(2.f * (float)M_PI * bass.lfo)));
+        }
+        x = bass_osc(k, bass.ph, dt, pe, idx);
+        if (k->osc2 > 0.f) /* (never as loud as the first, so the two can't cancel) */
+            x = 0.65f * x + 0.45f * bass_osc(k, bass.ph2, dt * k->osc2, pe, idx);
     }
-    case WAVE_808: {
-        float pe = bass.pitch_env;
-        bass.pitch_env *= 0.9993f;
-        x = sine_ph(&bass.ph[0], dt * (1.0 + 1.5 * pe * pe));
-        x = softclip(x * (1.5f + 2.f * k->width));
-        break;
-    }
-    case WAVE_GROWL: {
-        bass.lfo += k->lfo_inc;
-        if (bass.lfo >= 1.f)
-            bass.lfo -= 1.f;
-        float w = 0.5f + 0.5f * sinf(2.f * (float)M_PI * bass.lfo);
-        float idx = 0.5f + 4.f * k->width * w;
-        float m = sine_ph(&bass.ph[1], dt * 2.0);
-        double ph = bass.ph[0] + idx * m / (2.0 * M_PI);
-        x = sinf(2.f * (float)M_PI * (float)ph);
-        bass.ph[0] += dt;
-        if (bass.ph[0] >= 1.0)
-            bass.ph[0] -= 1.0;
-        break;
-    }
-    default: {
+    else {
         const BassSample *s = bass.smp;
         if (!s || bass.spos >= s->len - 1) {
             bass.gate = 0;
@@ -1581,10 +1649,12 @@ static inline float bass_tick(const BassK *k)
         float root = s->root_hz > 0.f ? s->root_hz : 55.f;
         x = hermite(s->data, s->len, bass.spos);
         bass.spos += hz / root;
-        break;
-    }
     }
     x = svf_tick(&bass.flt, &k->flt, x, NULL);
+    if (k->formant > 0.f) { /* the lows go round the mouth, so the weight stays */
+        float m = svf_tick(&bass.low, &k->low, x, NULL) + 4.f * svf_band(&bass.f1, &k->f1, x) + k->g2 * svf_band(&bass.f2, &k->f2, x);
+        x += (m - x) * k->formant;
+    }
     x = softclip(x * k->drive) * k->drive_norm;
     return x * bass.env * 0.5f * (1.f - bass.soft);
 }
@@ -3355,7 +3425,12 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         bq.drive = 1.f + P[S_DRIVE] * 0.03f;
         bq.drive_norm = 1.f / softclip(bq.drive);
         bq.flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
-        bq.mod = P[S_ENV] || P[S_DEPTH];
+        bq.osc2 = osc2_ratio[clampi(P[S_OSC2], 0, NOSC2 - 1)];
+        bq.formant = P[S_FORMANT] / 100.f;
+        bq.steps = clampi(P[S_STEPS], 0, NBSTEPS - 1);
+        bq.low = svf_coef(140.f, 0.7f);
+        bq.wob_k = 1.f - expf(-MOD_N / (0.003f * sr));
+        bq.mod = P[S_ENV] || P[S_DEPTH] || P[S_FORMANT] || P[S_STEPS];
         bq.env_k = expf(-3.f / (decay_ms(P[S_DECAY]) * 0.001f * sr));
         bq.att_k = 1.f - expf(-1.f / (0.002f * sr));
         int rings = bq.wave == WAVE_808 || bq.wave >= NWAVE_SYNTH;
@@ -3876,6 +3951,14 @@ void pattern_generate(Pattern *p, unsigned seed)
     P[S_GLIDE] = rnd(40);
     P[S_CUT] = 35 + rnd(40);
     P[S_WIDTH] = 20 + rnd(60);
+    if ((P[S_WAVE] == WAVE_REESE || P[S_WAVE] == WAVE_GROWL) && rnd(100) < 40) { /* some of those talk */
+        P[S_OSC2] = rnd(3);
+        P[S_FORMANT] = 50 + rnd(40);
+        P[S_VOWEL] = 20 + rnd(60);
+        P[S_TALK] = 40 + rnd(60);
+        P[S_STEPS] = rnd(NBSTEPS);
+        P[S_CUT] = 65 + rnd(25); /* room for the vowels */
+    }
 }
 
 void song_clamp(void)

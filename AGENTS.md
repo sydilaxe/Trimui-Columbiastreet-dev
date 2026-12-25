@@ -181,6 +181,12 @@ same each time), applied every `MOD_N` samples by `brk_mod` and `bass_mod`. `son
 defaults (not all 0: `ParamDef.def`). With them at their defaults the sound is as before; `make test` checks them
 (`stretch`, `filter and LFO`) and writes `stretch.wav` to listen to.
 
+The talking bass took six of the bass's spare params (`NBASS_P` 22, was 16; no new song layout: they were 0 in every CST6 song
+and 0 is off, VOWEL doing nothing without FORMANT, so keep it so): OSC 2 (a second `bass_osc`), FORMANT, VOWEL and TALK
+(`bass_mouth`: two band-passes round a low-pass), SHAPE, and STEPS (`bass_rate`: the wobble's rate by the beat, each a whole
+number of cycles a beat). A new synth wave would move the bass samples' numbers after it. The page lays the params out
+by `bass_order` (`src/ui_bass.c`), as CHOP does; the params' own order is the CCs'. `make test`: `talking bass`.
+
 The buttons follow one grammar on every page and pop-up (README's "The buttons"; `ui_button` / `action` in `src/ui.c`):
 the d-pad picks, X / Y change, A does, B tapped mutes the channel you're on (`b_tap`, on B's release when nothing used
 it as the shift: `b_used`; in a pop-up it closes it, `pop_route`), B + X / Y the second setting or big steps, B + d-pad

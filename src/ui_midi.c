@@ -19,12 +19,13 @@
 enum { CCK_CHANNEL, CCK_PARAM, CCK_LEVEL, CCK_PAN, CCK_SEND, CCK_MUTE, CCK_SOLO, CCK_BPM, CCK_MASTER, CCK_GLUE,
        CCK_DRIVE, CCK_VERB, CCK_VTONE, CCK_CELL, CCK_SCENE, CCK_SLOT, CCK_INMODE, CCK_INTRIM, CCK_FILL, CCK_FILL_LEN,
        CCK_FILL_STYLE, CCK_ACC, CCK_ACC_DEPTH, CCK_CHANCE, CCK_CHAIN, CCK_REMIX, CCK_REMIX_STYLE, CCK_MUTATE,
-       CCK_ENERGY, CCK_JOURNEY, CCK_ANCHOR, CCK_BACK, CCK_DOUBLE };
+       CCK_ENERGY, CCK_JOURNEY, CCK_ANCHOR, CCK_BACK, CCK_DOUBLE, CCK_BASS };
 typedef struct {
     unsigned char cc, kind, a, b; /* a, b: the param (b: the bass's, where it isn't a too), or the row and field (0 on, 1 steps, 2 hits, 3 rotate) */
 } CcMap;
 static const CcMap cc_map[] = {
     {2, CCK_CHANNEL, 0, 0}, {3, CCK_FILL, 0, 0}, {9, CCK_FILL_LEN, 0, 0},
+    {12, CCK_BASS, S_VOWEL, 0}, {13, CCK_BASS, S_TALK, 0}, /* the bass's, whichever channel the others act on */
     {14, CCK_PARAM, 0, 0},  {15, CCK_PARAM, 1, 0},  {16, CCK_PARAM, 2, 0},  {17, CCK_PARAM, 3, 0},
     {18, CCK_PARAM, 4, 0},  {19, CCK_PARAM, 5, 0},  {20, CCK_PARAM, 6, 0},  {21, CCK_PARAM, 7, 0},
     {22, CCK_PARAM, 8, 0},  {23, CCK_PARAM, 9, 0},  {24, CCK_PARAM, 10, 0}, {25, CCK_PARAM, 11, 0},
@@ -105,6 +106,7 @@ int ui_midi_cc(int ch, int cc, int v)
         }
         break;
     }
+    case CCK_BASS: param_set(V_BASS, m->a, cc_scale(v, param_min(V_BASS, m->a), param_max(V_BASS, m->a))); break;
     case CCK_LEVEL: song.vol[cc_v] = cc_scale(v, 0, 100); break;
     case CCK_PAN: song.pan[cc_v] = cc_scale(v, -100, 100); break;
     case CCK_SEND: song.send[cc_v] = cc_scale(v, 0, 100); break;
@@ -270,7 +272,7 @@ void ui_midi_chart(FILE *f)
                                         "REMIX: plays it, or calls it off", "REMIX STYLE",
                                         "MUTATE: a few small changes to the pattern",
                                         "ENERGY (the PERFORM page's)", "JOURNEY (the PERFORM page's)",
-                                        "ANCHOR: dropped here", "Back to the ANCHOR (and out again)", "DOUBLE DROP (the PERFORM page's)"};
+                                        "ANCHOR: dropped here", "Back to the ANCHOR (and out again)", "DOUBLE DROP (the PERFORM page's)", ""};
     static const char *const rows[NROW] = {"HIT", "ROLL", "ALT"}, *const fields[4] = {"ON", "STEPS", "HITS", "ROTATE"};
     fprintf(f, "| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NCC_MAP; i++) {
@@ -300,6 +302,11 @@ void ui_midi_chart(FILE *f)
                         m->a == B_LFO ? "LFO" : m->a == B_DEPTH ? "LFO's depth" : m->a == B_RESO ? "resonance" : "envelope", rb, rs);
             else
                 fprintf(f, "| %d | Channel param %d | breaks: %s; bass: %s |\n", m->cc, m->a + 1, rb, rs);
+            break;
+        }
+        case CCK_BASS: {
+            const ParamDef *s = param_def(V_BASS, m->a);
+            fprintf(f, "| %d | BASS %s, whichever the channel | %d to %d |\n", m->cc, s->name, s->min, s->max);
             break;
         }
         case CCK_MUTE:

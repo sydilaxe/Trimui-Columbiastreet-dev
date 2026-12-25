@@ -568,7 +568,17 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   RESO, WIDTH (Reese detune, growl wobble, sub warmth), DRIVE, ROLL and ALT (octave up, fifth,
   octave down, slide, rest). **ENV** opens the filter (or closes it, below 0) on each note and **DECAY** is how
   long it takes to come back; a note glided to doesn't start it again. **WOBBLE** moves the filter in time with the
-  song, a cycle every 4 bars down to every 1/32, as far as **DEPTH** says.
+  song, a cycle every 4 bars down to every 1/32, as far as **DEPTH** says, in the **SHAPE** of the breaks' LFO.
+  The talking bass (each part OFF to begin with, so a bass saved before sounds the same):
+  - **OSC 2** adds a second oscillator of the same WAVE beside the first, slightly detuned: the **SAME** note, a fifth up
+    (**+5TH**), or an octave up or down. Not on the bass samples, which are recordings.
+  - **FORMANT** is how much of the bass goes through a mouth, **VOWEL** where the mouth is, from OO through OH, AH and EH to
+    EE, and **TALK** how far the wobble moves it either way. The lows go round it, so the weight stays. Open CUTOFF
+    (70 or more) to hear the vowels.
+  - **STEPS** gives the wobble a new rate each beat of the bar, in WOBBLE's place: **BUILD** (1/4, 1/8, 1/8T, 1/16),
+    **FALL** (the other way), **CALL**, **SKIP**, **STUTTER**, or **RANDOM**, the same each time at the same place in the
+    song. GROWL's own growl follows it too.
+  - To play it live, VOWEL is MIDI CC 12 and TALK CC 13, whichever channel the other CCs are on.
 - **MIX**: a column per channel (LEVEL, PAN, SEND to the reverb, and on the breaks IN, TRIM and CHOKE) and the master
   (LEVEL, GLUE compressor, DRIVE, VERB time, TONE, and the L2 sweep time). B mutes, A solos; B + X / Y change
   in 10s (PAN in 25s); R2 + L1 / R1

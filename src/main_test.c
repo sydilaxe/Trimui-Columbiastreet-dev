@@ -1327,6 +1327,118 @@ static void test_stretch(const char *out)
 
 /* the filter's resonance, envelope and LFO, and the LFO's other ends; the bass's; kept with the song, an older one
  * without; on the page and from the CCs */
+/* how much of y[a..b) lies near f Hz (a quarter of an octave or so) */
+int bass_on_riff(void); /* ui_int.h */
+static double near_hz(const float *y, int a, int b, double f)
+{
+    double sum = 0;
+    for (double g = f * 0.86; g <= f * 1.16; g *= 1.02) {
+        double c = 0, s = 0, w = 2 * M_PI * g / RATE;
+        for (int i = a; i < b; i++) {
+            double h = 0.5 - 0.5 * cos(2 * M_PI * (i - a) / (b - a));
+            c += h * y[i] * cos(w * i), s += h * y[i] * sin(w * i);
+        }
+        sum += c * c + s * s;
+    }
+    return sqrt(sum) / (b - a);
+}
+
+/* the bass's second oscillator, its mouth, and the wobble's shapes and steps */
+static void test_talk(const char *out)
+{
+    enum { N = 4 * RATE };
+    float *y = malloc(sizeof(float) * N), *z = malloc(sizeof(float) * N);
+    engine_set_playing(0), song_default(), solo_channel(V_BASS), song.bpm = 60.f; /* (LENGTH 16: 4 s) */
+    int *Q = song.pat.param[V_BASS];
+    /* OSC 2: every synth wave thicker, never thinner than a third of itself; an octave down is an octave down */
+    int thick = 1, down, vow = 1, weight = 1, talk, step = 1, sane = 1, page, ccs;
+    Q[S_LEN] = 16, Q[S_CUT] = 90, Q[S_DRIVE] = 0;
+    for (int w = 0; w < NWAVE_SYNTH; w++) {
+        Q[S_WAVE] = w, Q[S_OSC2] = OSC2_OFF, hit(V_BASS, y, N);
+        double r = rms_of(y, 4800, N);
+        for (int o = 1; o < NOSC2; o++) {
+            Q[S_OSC2] = o, hit(V_BASS, z, N);
+            for (int a = 9600; a + 9600 < N; a += 4800)
+                thick &= rms_of(z, a, a + 9600) > 0.25 * r && rms_of(z, a, a + 9600) < 2 * r;
+        }
+    }
+    Q[S_WAVE] = WAVE_SUB, Q[S_WIDTH] = 0;
+    double root = 440 * pow(2, (12 * (Q[S_OCT] + 1) + Q[S_ROOT] - 69) / 12.0);
+    Q[S_OSC2] = OSC2_OFF, hit(V_BASS, y, N), Q[S_OSC2] = OSC2_DOWN, hit(V_BASS, z, N);
+    down = near_hz(z, RATE, 3 * RATE, root / 2) > 20 * near_hz(y, RATE, 3 * RATE, root / 2);
+    /* the mouth: EE high, OO low, AH between; the lows stay */
+    Q[S_WAVE] = WAVE_REESE, Q[S_WIDTH] = 40, Q[S_OSC2] = OSC2_OFF, Q[S_CUT] = 100;
+    hit(V_BASS, y, N);
+    double low = near_hz(y, RATE, 3 * RATE, root), hi[3], mid[3];
+    for (int k = 0; k < 3; k++) {
+        Q[S_FORMANT] = 100, Q[S_VOWEL] = 50 * k, hit(V_BASS, z, N);
+        hi[k] = near_hz(z, RATE, 2 * RATE, 2250) / low;
+        mid[k] = near_hz(z, RATE, 2 * RATE, 1150) / low;
+        weight &= near_hz(z, RATE, 3 * RATE, root) > 0.4 * low;
+    }
+    vow = hi[2] > 3 * hi[0] && hi[2] > 3 * hi[1] && mid[1] > 3 * mid[0] && mid[1] > 3 * mid[2]; /* 10 dB */
+    /* TALK: the wobble moves it; STEPS: how often, beat by beat, counted as its swings up through the middle */
+    Q[S_VOWEL] = 50, Q[S_TALK] = 100, Q[S_WOBBLE] = LFO_1_4, hit(V_BASS, z, N);
+    double a = 0, b = 1e9;
+    for (int t = RATE; t + 2400 < 3 * RATE; t += 1200) {
+        double v = near_hz(z, t, t + 2400, 2250) / near_hz(z, t, t + 2400, 500);
+        a = fmax(a, v), b = fmin(b, v);
+    }
+    talk = a > 8 * b;
+    static const int want[4] = {1, 2, 3, 4}; /* BUILD */
+    int got[4] = {0};
+    song.pat.cell[V_BASS][ROW_HIT] = (Cell){1, 16, 1, 0};
+    Q[S_STEPS] = 1;
+    song.bpm = 120.f;
+    engine_set_playing(1);
+    float was = 0;
+    for (int i = 0; i < 2 * RATE; i += 32) { /* a bar at 120 */
+        static float q[32];
+        render_mono(q, 32);
+        float w = engine_bass_wobble();
+        got[i * 2 / RATE] += was <= 0.f && w > 0.f;
+        was = w;
+    }
+    for (int k = 0; k < 4; k++)
+        step &= got[k] == want[k];
+    engine_set_playing(0);
+    /* anything at all: in range */
+    srand(5);
+    for (int i = 0; i < 300; i++) {
+        for (int q = 0; q < NBASS_P; q++)
+            param_set(V_BASS, q, param_min(V_BASS, q) + rand() % (param_max(V_BASS, q) - param_min(V_BASS, q) + 1));
+        engine_audition(V_BASS), render_mono(y, 4800);
+        for (int k = 0; k < 4800; k++)
+            sane &= y[k] >= -1.f && y[k] <= 1.f;
+    }
+    /* the page: WAVE, right to OSC 2, right to VOWEL, round to WAVE; down the last column to its end and the riff */
+    song_default();
+    ui_set_page(PAGE_BASS), ui_set_bass_row(S_WAVE);
+    press(BTN_RIGHT), press(BTN_X), press(BTN_RIGHT), press(BTN_X), press(BTN_RIGHT), press(BTN_X);
+    page = Q[S_OSC2] == 1 && Q[S_VOWEL] == 51 && Q[S_WAVE] == 1;
+    press(BTN_LEFT);
+    for (int k = 0; k < 5; k++)
+        press(BTN_DOWN);
+    press(BTN_X), page &= Q[S_STEPS] == 1;
+    press(BTN_DOWN), page &= bass_on_riff();
+    press(BTN_UP), press(BTN_X), page &= Q[S_STEPS] == 2;
+    ui_midi_cc(0, 2, 0), ui_midi_cc(0, 12, 127), ui_midi_cc(0, 13, 64);
+    ccs = Q[S_VOWEL] == 100 && Q[S_TALK] == 50;
+    if (getenv("CS_DEBUG"))
+        printf("  talk: hi %.4f %.4f %.4f mid %.4f %.4f %.4f sway %.3f..%.3f\n", hi[0], hi[1], hi[2], mid[0], mid[1], mid[2], b, a);
+    printf("talking bass: OSC 2 thicker %d, an octave down %d; vowels %d, the lows kept %d, TALK %d; STEPS BUILD %d %d %d %d a beat %d; "
+           "in range %d; page %d, CCs %d (want 1: %d)\n", thick, down, vow, weight, talk, got[0], got[1], got[2], got[3], step, sane,
+           page, ccs, thick && down && vow && weight && talk && step && sane && page && ccs);
+    static uint32_t fb[SCREEN_W * SCREEN_H];
+    char p[600];
+    song_default(), song.pat.riff_n = 0;
+    Q[S_WAVE] = WAVE_REESE, Q[S_OSC2] = OSC2_FIFTH, Q[S_FORMANT] = 80, Q[S_TALK] = 70, Q[S_STEPS] = 5, Q[S_CUT] = 85;
+    ui_set_bass_row(S_VOWEL), ui_tick(2000), ui_draw(fb);
+    snprintf(p, sizeof p, "%s/bass_talk.ppm", out), write_ppm(p, fb);
+    free(y), free(z);
+    song_default();
+}
+
 static void test_motion(const char *out)
 {
     enum { N = RATE };
@@ -2039,6 +2151,7 @@ int main(int argc, char **argv)
 
     test_stretch(out);
     test_motion(out);
+    test_talk(out);
 
     /* ---- the LEDs, into a stand-in for the led_anim driver: F1 lit with M1
      * on, the top bar orange on the bar's first beat, lr in the loudest

@@ -237,6 +237,7 @@ jobs:
           grep -q "^sampler a channel: .*(want 1: 1)" $r
           grep -q "^stretch: .*(want 1: 1)" $r
           grep -q "^filter and LFO: .*(want 1: 1)" $r
+          grep -q "^talking bass: .*(want 1: 1)" $r
           grep -q "^route reverb: .*(want 1: 1)" $r
           grep -q "^route engine reverb: .*(want 1: 1)" $r
           grep -q "^brick l2: .*(want 1: 1)" $r
