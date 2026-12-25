@@ -454,6 +454,17 @@ int nparam(int v);
 float engine_bass_wobble(void); /* the bass's wobble now, -1 .. 1 */
 int param_min(int v, int p);
 int param_max(int v, int p);
+/* a break channel's RANGE: a number of slices from SLICE, round past the last one to the first, or RANGE_ALL, every slice the
+ * break has. brk_range is how many that is now: over 16, never more than the break has (up to 16 it is played as set, going
+ * round a shorter break, as it always was) */
+#define RANGE_ALL (MAX_SLICES + 1)
+int brk_range(int v);
+int brk_ranged(int v);       /* its MODE plays RANGE */
+int brk_in_play(int v, int s); /* slice s is one its hits can play as set (the ALT cell and locks aside) */
+/* RANGE as steps to turn it by, 1 .. the break's slices and then ALL (range_stops of them) */
+int range_stops(int v);
+int range_stop(int v);
+int range_at_stop(int v, int i);
 void param_format(int v, int p, char *buf, int n);
 void param_set(int v, int p, int x); /* clamps */
 const char *riff_name(int i);

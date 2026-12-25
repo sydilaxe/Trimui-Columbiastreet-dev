@@ -476,6 +476,11 @@ void adjust_param(int v, int p, int dir, int repeats)
         step = v < NBRK && p == B_PITCH ? 12 : hi - lo > 16 ? (hi - lo + 5) / 10 : 1;
     int *pp = &song.pat.param[v][p];
     int x = clampi(*pp + dir * step, lo, hi);
+    if (v < NBRK && p == B_RANGE) { /* as many slices as the break has, then ALL */
+        int n = range_stops(v), at = range_stop(v);
+        step = held[BTN_B] ? (n > 16 ? (n + 4) / 10 : 1) : repeats > 12 && n > 30 ? 4 : 1;
+        x = dir < 0 && *pp <= 16 && *pp > n - 1 ? *pp - 1 : range_at_stop(v, clampi(at + dir * step, 0, n - 1));
+    }
     if (x == *pp)
         return;
     param_set(v, p, x);

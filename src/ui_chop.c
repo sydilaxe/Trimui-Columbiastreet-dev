@@ -377,17 +377,8 @@ void draw_chop(void)
         return;
     const int *P = song.pat.param[v];
     const Bank *b = &banks[P[B_BANK] < nbanks ? P[B_BANK] : 0];
-    int lo = P[B_SLICE], hi = P[B_SLICE];
-    if (P[B_MODE] == MODE_WALK || P[B_MODE] == MODE_RAND || P[B_MODE] == MODE_BACK || P[B_MODE] == MODE_BOUNCE ||
-        P[B_MODE] == MODE_SHUF || P[B_MODE] == MODE_BEAT)
-        hi = lo + P[B_RANGE] - 1;
-    else if (P[B_MODE] == MODE_GRID) {
-        lo = 0;
-        hi = b->nslices - 1;
-    }
     for (int s = 0; s < b->nslices; s++) {
-        int in = s >= lo && s <= hi;
-        if (!in)
+        if (!brk_in_play(v, s))
             continue;
         int x0 = wx + (int)((long long)ww * b->start[s] / b->len);
         int x1 = wx + (int)((long long)ww * b->start[s + 1] / b->len);
@@ -407,16 +398,33 @@ void draw_chop(void)
     }
     for (int s = 0; s < b->nslices; s++) {
         int x = wx + (int)((long long)ww * b->start[s] / b->len);
-        int in = s >= lo && s <= hi;
+        int in = brk_in_play(v, s);
         gfx_fill(x, wy, 1, wh, in ? vcol[v] : C_LINE + 0x101010);
         uint32_t tc = b->tag[s] & TAG_KICK ? 0xff5a46 : b->tag[s] & TAG_SNARE ? 0xffd23c : 0x46b4ff;
         gfx_fill(x, wy + wh - 5, 5, 5, tc);
+    }
+    /* where the RANGE starts and ends, by number (it can go round past the last slice to the first) */
+    if (brk_ranged(v) && b->nslices > 1) {
+        int n = b->nslices, r = brk_range(v), end = (P[B_SLICE] + (r < n ? r : n) - 1) % n;
+        for (int e = 0; e < 2; e++) {
+            int s = e ? end : P[B_SLICE];
+            char t[24];
+            snprintf(t, sizeof t, e ? "%d END" : "START %d", s + 1);
+            int tw = gfx_text_w(t, FONT_SMALL), x = wx + (int)((long long)ww * b->start[e ? s + 1 : s] / b->len);
+            gfx_fill(e ? x - 2 : x, wy, 2, wh, vcol[v]);
+            x = clampi(e ? x - tw - 6 : x + 4, wx + 2, wx + ww - tw - 4);
+            int ty = e ? wy + wh - 24 : wy + 2; /* apart, however short the range */
+            gfx_fill_a(x - 2, ty, tw + 4, 18, 0x000000, 150);
+            gfx_text(x, ty, t, vcol[v], FONT_SMALL);
+        }
     }
     /* how a slice is shaped: each one in play dimmed past where LENGTH or GATE
      * cuts it, and the base slice's shape drawn large in the corner */
     if (P[B_LEN] < 100 || P[B_GATE] || P[B_ATK] || P[B_REL]) {
         float fa, fr;
-        for (int s = lo; s <= hi && s < b->nslices; s++) {
+        for (int s = 0; s < b->nslices; s++) {
+            if (!brk_in_play(v, s))
+                continue;
             double run = brk_shape(v, s, &fa, &fr);
             int x1 = wx + (int)((long long)ww * b->start[s + 1] / b->len);
             int xe = wx + (int)(ww * (b->start[s] + run) / b->len);

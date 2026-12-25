@@ -38,7 +38,7 @@ static int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x;
 
 static const ParamDef brk_defs[NP] = {
     {"BREAK", 0, 0, 0},   {"SLICE", 0, 0, 0},  {"MODE", 0, NMODE - 1, MODE_FIX},
-    {"RANGE", 1, 16, 4},  {"PITCH", -24, 24, 0}, {"FIT", 0, NFIT - 1, FIT_ON},
+    {"RANGE", 1, RANGE_ALL, 4},  {"PITCH", -24, 24, 0}, {"FIT", 0, NFIT - 1, FIT_ON},
     {"LENGTH", 5, 100, 100}, {"ROLL", 0, 4, 1}, {"ALT", 0, NALT - 1, ALT_REV},
     {"FILTER", -50, 50, 0}, {"BITS", 1, 24, 24}, {"RATE", 0, 40, 0},
     {"COMP", 0, 100, 0},     {"ATTACK", 0, 100, 0}, {"RELEASE", 0, 100, 0},
@@ -184,6 +184,39 @@ void param_set(int v, int p, int x)
         song.pat.param[v][B_SLICE] = clampi(song.pat.param[v][B_SLICE], 0, param_max(v, B_SLICE));
 }
 
+int brk_range(int v)
+{
+    int x = song.pat.param[v][B_RANGE];
+    const Bank *b = chan_bank(v);
+    int n = song.in_mode[v] == IN_CHOP ? 16 : b && b->nslices > 0 ? b->nslices : 1; /* (CHOP: the input's bar in 16) */
+    return x >= RANGE_ALL ? n : x > 16 && x > n ? n : x < 1 ? 1 : x;
+}
+
+int brk_ranged(int v)
+{
+    int m = song.pat.param[v][B_MODE];
+    return m == MODE_WALK || m == MODE_RAND || m == MODE_BACK || m == MODE_BOUNCE || m == MODE_SHUF || m == MODE_BEAT;
+}
+
+int brk_in_play(int v, int s)
+{
+    const Bank *b = chan_bank(v);
+    int n = b ? b->nslices : 0, at = song.pat.param[v][B_SLICE];
+    if (s < 0 || s >= n)
+        return 0;
+    if (song.pat.param[v][B_MODE] == MODE_GRID)
+        return 1;
+    return brk_ranged(v) ? ((s - at) % n + n) % n < brk_range(v) : s == at;
+}
+
+int range_stops(int v) { return param_max(v, B_SLICE) + 2; }
+int range_stop(int v)
+{
+    int x = song.pat.param[v][B_RANGE], n = range_stops(v);
+    return x >= RANGE_ALL ? n - 1 : clampi(x, 1, n - 1) - 1;
+}
+int range_at_stop(int v, int i) { return i >= range_stops(v) - 1 ? RANGE_ALL : i < 0 ? 1 : i + 1; }
+
 static float rate_khz(int x) { return sr / 1000.f / powf(2.f, x / 8.f); }
 
 void param_format(int v, int p, char *b, int n)
@@ -226,6 +259,12 @@ void param_format(int v, int p, char *b, int n)
     case B_BANK: snprintf(b, n, "%s", nbanks ? banks[clampi(x, 0, nbanks - 1)].name : "-"); return;
     case B_SLICE: snprintf(b, n, "%d", x + 1); return;
     case B_MODE: snprintf(b, n, "%s", mode_names[clampi(x, 0, NMODE - 1)]); return;
+    case B_RANGE:
+        if (x >= RANGE_ALL)
+            snprintf(b, n, "ALL");
+        else
+            snprintf(b, n, "%d", x > 16 ? brk_range(v) : x);
+        return;
     case B_PITCH: snprintf(b, n, "%+d", x); return;
     case B_FIT: snprintf(b, n, "%s", fit_names[clampi(x, 0, NFIT - 1)]); return;
     case B_GRAIN:
@@ -1102,18 +1141,18 @@ static int brk_pick(int v, int step)
 {
     const int *P = song.pat.param[v];
     const Bank *b = chan_bank(v);
-    int n = b ? b->nslices : 1;
+    int n = b ? b->nslices : 1, r = brk_range(v);
     switch (P[B_MODE]) {
-    case MODE_WALK: return P[B_SLICE] + (brk[v].walk++ % P[B_RANGE]);
+    case MODE_WALK: return P[B_SLICE] + (brk[v].walk++ % r);
     case MODE_GRID: return song.in_mode[v] == IN_CHOP ? step % 16 : b ? bank_slice_at(b, step) : 0;
-    case MODE_RAND: return P[B_SLICE] + (int)(frand() * P[B_RANGE]) % (P[B_RANGE] < n ? P[B_RANGE] : n);
-    case MODE_BACK: { int r = P[B_RANGE] < 1 ? 1 : P[B_RANGE]; return P[B_SLICE] + r - 1 - brk[v].walk++ % r; }
+    case MODE_RAND: return P[B_SLICE] + (int)(frand() * r) % (r < n ? r : n);
+    case MODE_BACK: return P[B_SLICE] + r - 1 - brk[v].walk++ % r;
     case MODE_BOUNCE: {
-        int r = P[B_RANGE] < 1 ? 1 : P[B_RANGE], per = r > 1 ? 2 * r - 2 : 1, k = brk[v].walk++ % per;
+        int per = r > 1 ? 2 * r - 2 : 1, k = brk[v].walk++ % per;
         return P[B_SLICE] + (k < r ? k : per - k);
     }
     case MODE_SHUF: { /* a deck of the RANGE, dealt out and shuffled again when it is all played */
-        int r = clampi(P[B_RANGE], 1, MAX_SLICES), k = brk[v].walk++ % r;
+        int k = brk[v].walk++ % r;
         uint8_t *d = brk[v].deck;
         if (!k || brk[v].deck_n != r) {
             int last = brk[v].deck_n == r ? d[r - 1] : -1;
@@ -1132,7 +1171,7 @@ static int brk_pick(int v, int step)
         }
         return P[B_SLICE] + d[k];
     }
-    case MODE_BEAT: return P[B_SLICE] + (step < 0 ? 0 : step >> 2) % (P[B_RANGE] < 1 ? 1 : P[B_RANGE]);
+    case MODE_BEAT: return P[B_SLICE] + (step < 0 ? 0 : step >> 2) % r;
     case MODE_KIT: {
         int i = step & 15, tag = i == 0 || i == 8 ? TAG_KICK : i == 4 || i == 12 ? TAG_SNARE : TAG_HAT;
         int c = b ? bank_count_tag(b, tag) : 0;

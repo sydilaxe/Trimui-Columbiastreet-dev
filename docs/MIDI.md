@@ -65,7 +65,7 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 14 | Channel param 1 | breaks: BREAK (what is loaded); bass: WAVE (what is loaded) |
 | 15 | Channel param 2 | breaks: SLICE (what is loaded); bass: ROOT 0 to 11 |
 | 16 | Channel param 3 | breaks: MODE 0 to 8; bass: OCTAVE 0 to 3 |
-| 17 | Channel param 4 | breaks: RANGE 1 to 16; bass: RIFF (what is loaded) |
+| 17 | Channel param 4 | breaks: RANGE 1 to the break's slices, then ALL; bass: RIFF (what is loaded) |
 | 18 | Channel param 5 | breaks: PITCH -24 to 24; bass: LENGTH 1 to 17 |
 | 19 | Channel param 6 | breaks: FIT 0 to 2; bass: GLIDE 0 to 100 |
 | 20 | Channel param 7 | breaks: LENGTH 5 to 100; bass: CUTOFF 0 to 100 |

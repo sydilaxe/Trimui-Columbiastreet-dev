@@ -196,6 +196,10 @@ for the cell (`pattern_roll`), B + START the pop-up of what's picked (`song_pop`
 control should fit it; each page's hint shows its B layer while B is held, and `make test` checks every hint fits
 (`button grammar`, `ui_hint`).
 
+RANGE goes past 16, to the break's slices and then `RANGE_ALL` (`brk_range`, `brk_in_play`, `range_stops` in
+`src/engine.c`): up to 16 it is as it always was, sample for sample, and a pattern keeps the setting when a shorter break
+is loaded. The page, the MIDI knob and the highlights on the waveform all go through those functions.
+
 The LEDs cue what's coming (`src/leds.c`): `engine_change_in` gives the 16ths until the next change of pattern lands
 (a slot or song queued, the chain's next entry, the journey's next, the anchor), and the last bar before it counts
 down in green; `live.pat_gen` moving flashes white as it lands; `live.energy` tints the beats. `make test` checks them

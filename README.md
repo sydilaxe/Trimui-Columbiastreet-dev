@@ -534,7 +534,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     recording, an empty set plays one silent bar, EMPTY; the first recording takes its place.
   - **BREAK, SLICE**: the bank, and the slice to play.
   - **MODE**: how each hit picks its slice. FIX plays SLICE every hit. WALK steps through RANGE slices from
-    SLICE, one per hit. RAND picks one of them at random. GRID plays the slice that falls on this step of the
+    SLICE, one per hit. RANGE goes up to every slice the break has, then **ALL**: the whole break, whichever break
+    is in. START and END on the waveform are the first and the last of them; past the break's last slice it goes round to the first. RAND picks one of them at random. GRID plays the slice that falls on this step of the
     break, so a full HIT cell plays the break straight and a thinner one drops hits out. BACK walks them
     backwards, BOUNCE there and back. SHUF plays every one of the RANGE once in a shuffled order, then again in
     another (never the same slice twice running). BEAT holds one a beat (SLICE on the first, the next on the

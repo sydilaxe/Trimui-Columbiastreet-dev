@@ -32,6 +32,7 @@
 #include "songsave.h"
 #include "sync.h"
 #include "ui.h"
+void adjust_param(int v, int p, int dir, int repeats); /* ui_int.h */
 #include "update.h"
 
 #define RATE 48000
@@ -5661,6 +5662,84 @@ int main(int argc, char **argv)
                in, trade, next, out_ok, off, never, ends, row, in && trade && next && out_ok && off && never && ends && row);
 #undef FROM_
 #undef SIDES_
+    }
+    /* ---- RANGE past 16: to the break's own slices, and ALL */
+    {
+        static int16_t qb[2 * 64];
+        song_default();
+        engine_init(RATE);
+        int bk = 0, all[6], wide = 1, old = 1, few = 1;
+        for (int i = 0; i < nbanks; i++)
+            if (banks[i].nslices > banks[bk].nslices)
+                bk = i;
+        int *P = song.pat.param[0], n = banks[bk].nslices;
+        P[B_BANK] = bk, P[B_SLICE] = 3;
+        static const int modes[6] = {MODE_WALK, MODE_RAND, MODE_BACK, MODE_BOUNCE, MODE_SHUF, MODE_BEAT};
+        for (int m = 0; m < 6; m++) { /* ALL: each mode gets to every slice, and to no other */
+            engine_init(RATE);
+            for (int v = 1; v < NV; v++)
+                song.pat.mute[v] = 1;
+            song.pat.mute[0] = 0;
+            P[B_MODE] = modes[m], P[B_RANGE] = RANGE_ALL;
+            song.pat.cell[0][ROW_HIT] = (Cell){.on = 1, .steps = 16, .hits = 16, .rot = 0};
+            song.pat.cell[0][ROW_ROLL].on = song.pat.cell[0][ROW_ALT].on = song.pat.acc[0].on = 0;
+            song.swing = 0, song.breath = 0;
+            int seen[MAX_SLICES] = {0}, got = 0, first[MAX_SLICES], k = 0;
+            engine_set_playing(1);
+            uint32_t tc = live.trig_count[0];
+            for (int hits = 0; hits < n * 12;) {
+                engine_render(qb, 64);
+                if (live.trig_count[0] == tc)
+                    continue;
+                tc = live.trig_count[0], hits++;
+                if (k < n)
+                    first[k++] = live.slice[0];
+                got += !seen[live.slice[0]], seen[live.slice[0]] = 1;
+            }
+            engine_set_playing(0);
+            all[m] = got == n;
+            if (modes[m] == MODE_WALK) /* from SLICE on, round past the last */
+                for (int i = 0; i < n; i++)
+                    all[m] &= first[i] == (3 + i) % n;
+        }
+        P[B_MODE] = MODE_WALK;
+        for (int r = 1; r <= 16; r++) /* up to 16 as before, a shorter break too */
+            P[B_RANGE] = r, old &= brk_range(0) == r;
+        P[B_RANGE] = n, wide &= n > 16 && brk_range(0) == n;
+        for (int i = 0; i < nbanks; i++) { /* over it, another break plays what it has; the setting stays */
+            P[B_BANK] = i, P[B_RANGE] = MAX_SLICES;
+            few &= brk_range(0) == banks[i].nslices;
+            P[B_RANGE] = RANGE_ALL;
+            song_clamp();
+            few &= brk_range(0) == banks[i].nslices && P[B_RANGE] == RANGE_ALL;
+        }
+        /* the CHOP page: X goes to the last slice, then ALL, and Y back; B + X big steps; CC 17 over the same */
+        P[B_BANK] = bk, P[B_SLICE] = 0, P[B_RANGE] = 1;
+        int page = 1;
+        for (int i = 2; i <= n; i++)
+            adjust_param(0, B_RANGE, 1, 0), page &= P[B_RANGE] == i;
+        adjust_param(0, B_RANGE, 1, 0), page &= P[B_RANGE] == RANGE_ALL;
+        adjust_param(0, B_RANGE, 1, 0), page &= P[B_RANGE] == RANGE_ALL;
+        adjust_param(0, B_RANGE, -1, 0), page &= P[B_RANGE] == n;
+        ui_midi_cc(0, 2, 0), ui_midi_cc(0, 17, 127), page &= P[B_RANGE] == RANGE_ALL;
+        ui_midi_cc(0, 17, 0), page &= P[B_RANGE] == 1;
+        printf("wide range: %s's %d slices; ALL reaches each: WALK %d, RAND %d, BACK %d, BOUNCE %d, SHUF %d, BEAT %d; "
+               "its own count %d; up to 16 as before %d; a shorter break %d; the page and the CC %d (want 1: %d)\n",
+               banks[bk].name, n, all[0], all[1], all[2], all[3], all[4], all[5], wide, old, few, page,
+               all[0] && all[1] && all[2] && all[3] && all[4] && all[5] && wide && old && few && page);
+        {
+            char p[600];
+            engine_init(RATE);
+            P[B_MODE] = MODE_WALK, P[B_SLICE] = 7, P[B_RANGE] = 20;
+            ui_set_page(PAGE_CHOP), ui_set_chop_channel(0), ui_set_chop_row(B_RANGE);
+            for (int i = 0; i < 100; i++)
+                ui_tick(100); /* (the messages before it gone) */
+            memset(fb, 0, SCREEN_W * SCREEN_H * 4);
+            ui_draw(fb);
+            snprintf(p, sizeof p, "%s/chop_range.ppm", out), write_ppm(p, fb);
+        }
+        song_default();
+        engine_init(RATE);
     }
     /* ---- the slices' new MODEs: BACK, BOUNCE, SHUF, BEAT, KIT */
     {

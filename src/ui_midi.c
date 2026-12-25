@@ -101,6 +101,8 @@ int ui_midi_cc(int ch, int cc, int v)
         int p = cc_v == V_BASS && m->b ? m->b : m->a;
         if (p < nparam(cc_v) && param_max(cc_v, p) > param_min(cc_v, p)) {
             int lo = param_min(cc_v, p), hi = param_max(cc_v, p), x = v == 64 && lo == -hi ? 0 : cc_scale(v, lo, hi);
+            if (cc_v < NBRK && p == B_RANGE) /* over the break's own slices, ALL at the top */
+                x = range_at_stop(cc_v, cc_scale(v, 0, range_stops(cc_v) - 1));
             if (x != song.pat.param[cc_v][p])
                 param_set(cc_v, p, x);
         }
@@ -287,7 +289,9 @@ void ui_midi_chart(FILE *f)
             char rb[48], rs[48];
             int sp = m->b ? m->b : m->a;
             const ParamDef *b = param_def(0, m->a), *s = param_def(V_BASS, sp);
-            if (b->max > b->min)
+            if (m->a == B_RANGE)
+                snprintf(rb, sizeof rb, "%s 1 to the break's slices, then ALL", b->name);
+            else if (b->max > b->min)
                 snprintf(rb, sizeof rb, "%s %d to %d", b->name, b->min, b->max);
             else
                 snprintf(rb, sizeof rb, "%s (what is loaded)", b->name);
