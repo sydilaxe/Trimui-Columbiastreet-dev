@@ -3570,6 +3570,167 @@ int main(int argc, char **argv)
                armed_ok, others, extra, over, n, flams, most_flams, ghosts, most_ghosts, rolls, off, fill_wins,
                remix_wins, stop_clears, stopped, r2_groove, ok);
     }
+    /* ---- the remix's LENGTH: from the next 16th to the end of so many bars, a new one each bar, over at the last bar
+     * line; HALF the bar's second half, as the fill's; called off part of the way; a position from before it ends it;
+     * a chain entry's last bars, or all of a shorter entry; saved, and a bar in a song from before it */
+    {
+        static float b2[64];
+        static const int bars[NREMIX_LEN] = {1, 1, 2, 4, 8, 16, 32};
+        int spans = 1, anew = 1, over = 1, rolls = 0, max_f = 0, max_g = 0;
+        for (int l = 0; l < NREMIX_LEN; l++) {
+            song_default();
+            engine_init(RATE);
+            song.remix_len = (uint8_t)l, song.remix_roll = ROLL_ALWAYS;
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 2)
+                render_mono(b2, 64);
+            ui_l3();
+            int to = 16 * bars[l], seed = live.remix_seed, bar = 0;
+            spans &= remix_len_bars(l) == bars[l] && live.remix_to == to && live.remix_from == (l == RLEN_HALF ? 8 : 3);
+            while (live.step < to - 1) {
+                render_mono(b2, 64);
+                if (live.step / 16 != bar) { /* the bar line: another remix, with its own roll in it */
+                    bar = live.step / 16;
+                    anew &= live.remix_seed != seed && live.remix_roll / 16 == bar;
+                    seed = live.remix_seed;
+                }
+                max_f = live.remix_flams > max_f ? live.remix_flams : max_f;
+                max_g = live.remix_ghosts > max_g ? live.remix_ghosts : max_g;
+            }
+            rolls += bar + 1;
+            over &= bar == bars[l] - 1 && live.remix_to == to && engine_step_rgb(to - 1) && !engine_step_rgb(to);
+            while (live.step < to)
+                render_mono(b2, 64);
+            over &= live.remix_to == 0;
+            engine_set_playing(0);
+        }
+        song_default();
+        engine_init(RATE);
+        song.remix_len = RLEN_32;
+        engine_set_playing(0);
+        engine_set_playing(1);
+        live.step = 0;
+        while (live.step < 20)
+            render_mono(b2, 64);
+        ui_l3();
+        while (live.step < 70)
+            render_mono(b2, 64);
+        int off = live.remix_to == 16 + 512;
+        ui_l3();
+        off &= live.remix_to == 0;
+        ui_l3();
+        engine_set_position(0.0);
+        int moved = live.remix_to == 0;
+        engine_set_playing(0);
+        /* a chain of 6 bars and 2, each ending in a 4 bar remix */
+        song_default();
+        engine_init(RATE);
+        song.remix_len = RLEN_4;
+        song.chain_n = 2, song.chain_bars[0] = 6, song.chain_bars[1] = 2, song.chain_on = 1;
+        song.chain_end[0] = song.chain_end[1] = CHAIN_END_REMIX;
+        engine_set_playing(0);
+        engine_set_playing(1);
+        live.step = 0;
+        unsigned in = 0; /* the bars remixed */
+        for (int bar = 0; bar < 8; bar++) {
+            while (live.step < 16 * bar + 4)
+                render_mono(b2, 64);
+            in |= (live.remix_to > 0 && engine_step_rgb(live.step) != 0) << bar;
+        }
+        engine_set_playing(0);
+        char rp[600];
+        snprintf(rp, sizeof rp, "%s/remixlen.sav", out);
+        song.remix_len = RLEN_32;
+        song_save(rp), song_default(), song_load(rp);
+        int kept = song.remix_len == RLEN_32;
+        write_old(rp, rp, offsetof(Song, dd_bars), 5);
+        song_load(rp);
+        kept &= song.remix_len == RLEN_BAR;
+        /* the phrases: 8 bars from a bar line turn in the 4th and the 8th, that one bigger; each style's snare hits in
+         * the last beat of a bar inside, of the 4th and of the last; CHOPS fewer cuts inside (its climb at the end) */
+        int turns = 1, picks = 1, cuts = 1;
+        for (int st = 0; st < NREMIX_STYLE; st++) {
+            song_default();
+            engine_init(RATE);
+            song.remix_len = RLEN_8, song.remix_style = (uint8_t)st;
+            engine_set_playing(0);
+            engine_set_playing(1);
+            live.step = 0;
+            while (live.step < 15)
+                render_mono(b2, 64);
+            ui_l3();
+            unsigned beat[9] = {0}, all[9] = {0};
+            for (int bar = 1; bar <= 8; bar++) {
+                while (live.step < 16 * bar)
+                    render_mono(b2, 64);
+                turns &= live.remix_turn == (bar == 8 ? 2 : bar == 4);
+                unsigned a = 0, b = 0;
+                for (int v = 0; v < NBRK; v++)
+                    a += v != live.remix_snare && v != live.remix_kick ? live.trig_count[v] : 0;
+                while (live.step < 16 * bar + 11)
+                    render_mono(b2, 64);
+                b = live.trig_count[live.remix_snare];
+                while (live.step < 16 * bar + 15)
+                    render_mono(b2, 64);
+                for (int i = 0; i < 8; i++) /* (into the last 16th, its hit played) */
+                    render_mono(b2, 64);
+                beat[bar] = live.trig_count[live.remix_snare] - b;
+                for (int v = 0; v < NBRK; v++)
+                    all[bar] += v != live.remix_snare && v != live.remix_kick ? live.trig_count[v] : 0;
+                all[bar] -= a;
+            }
+            if (st == RST_CHOPS)
+                cuts = all[8] > all[4];
+            else
+                picks &= beat[8] >= 4 && beat[8] >= beat[4] && beat[8] > beat[2];
+            printf("remix phrases, %s: the snare's last beat %u %u %u %u %u %u %u %u, the others' hits in the 4th bar %u, the last %u\n",
+                   remix_style_name(st), beat[1], beat[2], beat[3], beat[4], beat[5], beat[6], beat[7], beat[8], all[4], all[8]);
+            engine_set_playing(0);
+        }
+        /* each style's 8 bars, from the second, to listen to */
+        for (int st = 0; st < NREMIX_STYLE; st++) {
+            song_default();
+            engine_init(RATE);
+            song.remix_len = RLEN_8, song.remix_style = (uint8_t)st;
+            engine_set_playing(0);
+            engine_set_playing(1);
+            int frames = (int)(10 * 16 * RATE * 15.f / song.bpm) / 512 * 512, armed = 0;
+            int16_t *pcm = malloc(sizeof(int16_t) * 2 * (size_t)frames);
+            for (int done = 0; done < frames; done += 512) {
+                if (!armed && live.step == 15)
+                    ui_l3(), armed = 1;
+                engine_render(pcm + 2 * done, 512);
+            }
+            engine_set_playing(0);
+            char wp[600];
+            snprintf(wp, sizeof wp, "%s/remix8-%s.wav", out, remix_style_name(st));
+            write_wav(wp, pcm, frames);
+            free(pcm);
+        }
+        /* none set, none played, in the turnarounds too */
+        int none = 1;
+        song_default();
+        engine_init(RATE);
+        song.remix_len = RLEN_8, song.remix_flams = -REMIX_FLAMS_DEF, song.remix_ghosts = -REMIX_GHOSTS_DEF, song.remix_roll = ROLL_NEVER;
+        engine_set_playing(0);
+        engine_set_playing(1);
+        live.step = 0;
+        while (live.step < 15)
+            render_mono(b2, 64);
+        ui_l3();
+        while (live.step < 143) {
+            render_mono(b2, 64);
+            none &= !live.remix_flams && !live.remix_ghosts && live.remix_roll < 0;
+        }
+        engine_set_playing(0);
+        int ok = spans && anew && over && max_f <= 4 && max_g <= 5 && off && moved && in == 0xfc && kept && turns && picks && cuts && none;
+        printf("remix length: 1/2 to 32 bars %d, each of %d bars its own %d (at most %d flams, %d ghosts), over at the "
+               "line %d, off part way %d, a position before it %d, the chain's bars %02x (want fc), saved %d; a turnaround every 4 bars and last %d, "
+               "a pickup into it %d, CHOPS climbs out %d, FUNK with none set none %d (want 1: %d)\n",
+               spans, rolls, anew, max_f, max_g, over, off, moved, in, kept, turns, picks, cuts, none, ok);
+    }
     /* ---- the remix's and the fill's styles and their settings (the SONG page's REMIX and FILL pop-ups): the
      * second bar played plain, or remixed or filled from its first 16th; each setting at 0 plays as before
      * (remix.wav, fill.wav) */
@@ -3966,9 +4127,17 @@ int main(int argc, char **argv)
         int fill_closed = !songpop_is_open();
         PRESS(BTN_RIGHT), ui_button(BTN_B, 1), PRESS(BTN_START), ui_button(BTN_B, 0); /* REMIX */
         int remix_open = songpop_is_open();
-        PRESS(BTN_X);                   /* STYLE: CHOPS, and its CUT UP */
+        PRESS(BTN_X);
+        int len_set = song.remix_len == RLEN_2;
+        for (int i = 0; i < 4; i++)
+            PRESS(BTN_X);
+        len_set &= song.remix_len == RLEN_32;
+        PRESS(BTN_X); /* round to the shortest */
+        len_set &= song.remix_len == RLEN_HALF;
+        PRESS(BTN_Y); /* 32 bars */
+        PRESS(BTN_DOWN), PRESS(BTN_X);  /* STYLE: CHOPS, and its CUT UP */
         PRESS(BTN_DOWN), PRESS(BTN_Y); /* 90% of the hits cut up */
-        int remix_set = song.remix_style == RST_CHOPS && song.remix_keep == 10 && song.fill_style == FST_CHOPS;
+        int remix_set = len_set && song.remix_len == RLEN_32 && song.remix_style == RST_CHOPS && song.remix_keep == 10 && song.fill_style == FST_CHOPS;
         PRESS(BTN_X), PRESS(BTN_UP), PRESS(BTN_Y);              /* back to 100%, then FUNK: FLAMS .. ROLL */
         PRESS(BTN_DOWN), PRESS(BTN_X);                            /* up to 3 flams */
         remix_set &= song.remix_style == RST_FUNK && song.remix_keep == 0 && song.remix_flams == 1;

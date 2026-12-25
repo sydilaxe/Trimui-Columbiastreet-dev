@@ -379,7 +379,13 @@ That is its FUNK style. On the SONG page's REMIX, A plays it too; its pop-up (B 
 other than the kick and the snare cut up on their own hits (reversed, an octave up or down, stuttered),
 **HALF**, the breaks in half time (the bar's first half spread over it), the bass as set; **DUB**, the snare
 thrown into the reverb with echoes a dotted 8th apart; **SWAP**, the kick and snare channels trading
-rhythms; or **REVERSE**, the hits played backwards. A chain entry can end in the fill or the remix (see the SONG
+rhythms; or **REVERSE**, the hits played backwards.
+
+The pop-up's **LENGTH** is the fill's, and longer: 1/2 BAR (the bar's second half), BAR (as before), or 2, 4, 8, 16 or
+32 BARS, the bar you press it in being the first. A remix of 2 bars or more is new in each bar (FUNK's flams, ghosts
+and roll, CHOPS's cuts) and played in phrases: every fourth bar is a turnaround into the next, and the last bar a bigger
+one, with the snare picking up into the bar line (CHOPS climbs instead). It goes on through slots switching in; pressing
+again, or a fill (the JOURNEY's too), ends it. A chain entry can end in the fill or the remix (see the SONG
 page's CHAIN).
 
 ### Mute scenes
@@ -601,7 +607,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     16 bars, the entry repeats); B + A again, or stopping, ends it at the bar line and turns the chain on, replacing
     the one before (one press of undo brings that back). On an entry X / Y pick the slot, B + X / Y the bars, A
     jumps to it at the next bar line, B + START opens the entry's pop-up: **ENDS IN** how it ends, as it plays, in
-    the **FILL** (in its last bar, or two for a 2BARS fill) or in the **REMIX** (its last bar), a strip on the
+    the **FILL** (in its last bar, or two for a 2BARS fill) or in the **REMIX** (its last bar, or as many as the remix's LENGTH, up to the whole entry), a strip on the
     entry in yellow or green; **TEMPO** its own tempo (KEEP, the tempo playing, or 40-250 BPM; B + X / Y in
     10s; a green mark on the entry), and **CHANGE** how it gets there: a **JUMP** at its first bar line or a
     **GLIDE** across its first bar (a MIDI or Wi-Fi clock followed sets the tempo instead), and **SCENE**, a mute
@@ -627,9 +633,9 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
       one of the eight, every time. CHOPS: **CLIMB** into the one, ON or OFF. DROP: the **BASS** plays
       on or drops too. ROLL-UP: the **ROLL** in 16ths then 32nds on the last beat, 32nds or 16ths, and the
       **KICK** plays on or drops out. TAPE: it winds down **OVER** a beat, 2 beats or the bar.
-    - The remix: **STYLE** FUNK, CHOPS, HALF, DUB, SWAP or REVERSE (see [the remix](#the-remix)). FUNK: the most
-      **FLAMS** (0-6, 2 as before) and **GHOSTS** (0-8, 3), and a **ROLL** AUTO (in a little over half),
-      ALWAYS or NEVER. CHOPS: how many hits are **CUT UP**, 100% down to 10%. HALF: the **BASS** as set
+    - The remix: **LENGTH**, 1/2 BAR to 32 BARS (BAR to start), and **STYLE** FUNK, CHOPS, HALF, DUB, SWAP or REVERSE (see [the remix](#the-remix)). FUNK: the most
+      **FLAMS** (0-6, 2 as before) and **GHOSTS** (0-8, 3; a turnaround has one or two more of each), and a **ROLL** AUTO (in a little over half),
+      ALWAYS or NEVER. CHOPS: how many hits are **CUT UP**, 100% down to 10% (fewer between a longer remix's turnarounds). HALF: the **BASS** as set
       or in half time too. DUB: the **ECHOES** after each snare (1-4, 2 to start) and how much goes into
       the **REVERB** (20%-100%, 60%). SWAP: the KICK AND SNARE trade, or EVERY BREAK ROUND plays the next
       one's rhythm. REVERSE: EVERY HIT, THE OFF-BEATS or THE SNARE played backwards.
