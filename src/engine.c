@@ -3355,41 +3355,58 @@ static float chan_out[NBRK][CHAN_MAX];
 static int chan_n;
 const float *engine_chan_out(int v) { return v >= 0 && v < NBRK && chan_n > 0 ? chan_out[v] : NULL; }
 
-void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
-{
-    flush_denormals();
-    if (bnc_stop && (bnc_state == BNC_ARMED || bnc_state == BNC_REC))
-        bnc_state = BNC_DONE;
-    bnc_stop = 0;
-    sps = sr * 15.f / song.bpm;
-    if (step_phase > sps)
-        step_phase = sps;
-    int note_n = notes_play(0, frames); /* the next note's frame */
+/* what one engine_render_mc works with: the settings as they are for these frames, and the inputs */
+typedef struct {
+    unsigned leave;            /* the lanes on outputs of their own, a bit each: not in the mix */
+    /* mono + clock: the sound in mono on one side, clock pulses on the other */
+    int clk_out, clk_left, clk_ppqn;
+    double clk_spp, clk_w;     /* samples per pulse, and how many of them it is up */
+    float gain[NV], gL[NV], gR[NV];
+    BrkK bk[NBRK];
+    BassK bq;
+    float bass_send;
+    int verb_out;              /* the reverb on its own output: the sources out of the mix still feed it */
+    float fb, damp;            /* the reverb's */
+    CompK gk;
+    float mdrive, mnorm, master;
+    float close_k, open_k, hand, hand_k; /* the sweep: how fast L2 closes and reopens it, the stick, and how fast it follows */
+    float fx_ramp;
+    const float *in[NBRK];     /* this block's only */
+    float trim[NBRK], in_pk[NBRK];
+} Render;
 
+/* a frame on its way to the outputs: the mix, what goes to the reverb, and the lanes left out of the mix (on outputs of
+ * their own), for the bounce */
+typedef struct { float L, R, verb_in, xL, xR; } Frame;
+
+/* the levels and pans, and the clock pulses */
+static void render_levels(Render *rn)
+{
     int any_solo = 0;
     for (int v = 0; v < NV; v++)
         any_solo |= song.solo[v];
-    /* mono + clock: the sound in mono on one side, clock pulses on the other */
-    int clk_out = song.out_mode == OUT_MONO_CLOCK, clk_left = song.clk_side;
-    int clk_ppqn = clk_ppqn_value(song.clk_ppqn);
-    double clk_spp = sps * 4.0 / clk_ppqn; /* samples per pulse */
-    double clk_w = fmin(song.clk_width * 0.001 * sr, clk_spp * 0.5);
-    float gain[NV], gL[NV], gR[NV];
+    rn->clk_out = song.out_mode == OUT_MONO_CLOCK, rn->clk_left = song.clk_side;
+    rn->clk_ppqn = clk_ppqn_value(song.clk_ppqn);
+    rn->clk_spp = sps * 4.0 / rn->clk_ppqn;
+    rn->clk_w = fmin(song.clk_width * 0.001 * sr, rn->clk_spp * 0.5);
     for (int v = 0; v < NV; v++) {
         float g = song.vol[v] / 100.f;
         g *= g;
         if (song.pat.mute[v] || (any_solo && !song.solo[v]))
             g = 0.f;
-        gain[v] = g;
-        float pan = clk_out ? 0.f : song.pan[v] / 100.f; /* mono + clock: from the centre */
-        gL[v] = g * sqrtf(0.5f * (1.f - pan));
-        gR[v] = g * sqrtf(0.5f * (1.f + pan));
+        rn->gain[v] = g;
+        float pan = rn->clk_out ? 0.f : song.pan[v] / 100.f; /* mono + clock: from the centre */
+        rn->gL[v] = g * sqrtf(0.5f * (1.f - pan));
+        rn->gR[v] = g * sqrtf(0.5f * (1.f + pan));
     }
+}
 
-    BrkK bk[NBRK];
+/* the break channels' settings */
+static void render_breaks(Render *rn)
+{
     for (int v = 0; v < NBRK; v++) {
         const int *P = song.pat.param[v];
-        BrkK *k = &bk[v];
+        BrkK *k = &rn->bk[v];
         int t = P[B_TONE];
         k->to = P[B_DEPTH] ? clampi(P[B_TO], 0, NTO - 1) : -1;
         k->mod = P[B_ENV] || k->to >= 0;
@@ -3400,8 +3417,8 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         if (k->flt_on)
             k->flt = svf_coef(k->hz, k->res);
         k->env_k = expf(-3.f / (decay_ms(P[B_DECAY]) * 0.001f * sr)); /* 5% left after DECAY */
-        k->gain = gain[v];
-        k->pan = clk_out ? 0.f : song.pan[v] / 100.f;
+        k->gain = rn->gain[v];
+        k->pan = rn->clk_out ? 0.f : song.pan[v] / 100.f;
         if (!k->mod)
             brk[v].pm = 1.0, brk[v].lev = 1.f, brk[v].pan = k->pan;
         k->hold = k->hold0 = P[B_RATE] ? powf(2.f, P[B_RATE] / 8.f) : 1.f;
@@ -3410,52 +3427,59 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         k->iq = k->q > 0.f ? 1.f / k->q : 0.f;
         k->comp_on = P[B_COMP] > 0;
         k->comp = comp_coef(P[B_COMP], 36.f, 8.f, 2.f, 80.f);
-        k->gL = gL[v];
-        k->gR = gR[v];
+        k->gL = rn->gL[v];
+        k->gR = rn->gR[v];
         k->send = song.send[v] / 100.f;
         /* DUB: the remix throws its snare into the reverb */
         if (live.remix_to > 0 && live.remix_style == RST_DUB && v == live.remix_snare && next_step > live.remix_from)
             k->send = fmaxf(k->send, clampi(60 + 20 * song.remix_space, 20, 100) / 100.f);
     }
-    BassK bq;
-    {
-        const int *P = song.pat.param[V_BASS];
-        bq.wave = P[S_WAVE];
-        bq.width = P[S_WIDTH] / 100.f;
-        bq.drive = 1.f + P[S_DRIVE] * 0.03f;
-        bq.drive_norm = 1.f / softclip(bq.drive);
-        bq.flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
-        bq.osc2 = osc2_ratio[clampi(P[S_OSC2], 0, NOSC2 - 1)];
-        bq.formant = P[S_FORMANT] / 100.f;
-        bq.steps = clampi(P[S_STEPS], 0, NBSTEPS - 1);
-        bq.low = svf_coef(140.f, 0.7f);
-        bq.wob_k = 1.f - expf(-MOD_N / (0.003f * sr));
-        bq.mod = P[S_ENV] || P[S_DEPTH] || P[S_FORMANT] || P[S_STEPS];
-        bq.env_k = expf(-3.f / (decay_ms(P[S_DECAY]) * 0.001f * sr));
-        bq.att_k = 1.f - expf(-1.f / (0.002f * sr));
-        int rings = bq.wave == WAVE_808 || bq.wave >= NWAVE_SYNTH;
-        bq.rel_k = 1.f - expf(-1.f / ((rings ? 0.12f : 0.04f) * sr));
-        bq.lfo_inc = song.bpm / 60.f * 2.f / sr; /* 1/8 note wobble */
-    }
-    float bass_send = song.send[V_BASS] / 100.f;
-    /* the reverb on its own output: the sources out of the mix still feed it */
-    const int verb_out = (leave >> V_VERB) & 1;
+}
 
-    CompK gk = comp_coef(song.glue, 20.f, 4.f, 10.f, 120.f);
-    float mdrive = 1.f + song.master_drive * 0.06f;
+/* the bass's */
+static void render_bass(Render *rn)
+{
+    BassK *bq = &rn->bq;
+    const int *P = song.pat.param[V_BASS];
+    bq->wave = P[S_WAVE];
+    bq->width = P[S_WIDTH] / 100.f;
+    bq->drive = 1.f + P[S_DRIVE] * 0.03f;
+    bq->drive_norm = 1.f / softclip(bq->drive);
+    bq->flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
+    bq->osc2 = osc2_ratio[clampi(P[S_OSC2], 0, NOSC2 - 1)];
+    bq->formant = P[S_FORMANT] / 100.f;
+    bq->steps = clampi(P[S_STEPS], 0, NBSTEPS - 1);
+    bq->low = svf_coef(140.f, 0.7f);
+    bq->wob_k = 1.f - expf(-MOD_N / (0.003f * sr));
+    bq->mod = P[S_ENV] || P[S_DEPTH] || P[S_FORMANT] || P[S_STEPS];
+    bq->env_k = expf(-3.f / (decay_ms(P[S_DECAY]) * 0.001f * sr));
+    bq->att_k = 1.f - expf(-1.f / (0.002f * sr));
+    int rings = bq->wave == WAVE_808 || bq->wave >= NWAVE_SYNTH;
+    bq->rel_k = 1.f - expf(-1.f / ((rings ? 0.12f : 0.04f) * sr));
+    bq->lfo_inc = song.bpm / 60.f * 2.f / sr; /* 1/8 note wobble */
+    rn->bass_send = song.send[V_BASS] / 100.f;
+}
+
+/* the reverb's, the bus's, and what the L2 sweep, the stick and the punch-in effects do to it */
+static void render_bus(Render *rn)
+{
+    rn->verb_out = (rn->leave >> V_VERB) & 1;
+
+    rn->gk = comp_coef(song.glue, 20.f, 4.f, 10.f, 120.f);
+    rn->mdrive = 1.f + song.master_drive * 0.06f;
     if (live.energy > 0.f) /* ENERGY drives the bus harder */
-        mdrive += live.energy * 2.4f;
-    float mnorm = 1.f / softclip(mdrive);
-    float master = song.master / 100.f;
-    master *= master * 1.3f;
-    float fb = 0.7f + song.verb_time * 0.0028f, damp = 0.6f - song.verb_tone * 0.005f;
+        rn->mdrive += live.energy * 2.4f;
+    rn->mnorm = 1.f / softclip(rn->mdrive);
+    rn->master = song.master / 100.f;
+    rn->master *= rn->master * 1.3f;
+    rn->fb = 0.7f + song.verb_time * 0.0028f, rn->damp = 0.6f - song.verb_tone * 0.005f;
 
     /* the L2 sweep closes over the chosen time and reopens in a 16th */
-    float close_k = 1.f / (sweep_steps[clampi(song.sweep_rate, 0, 3)] * sps);
-    float open_k = 1.f / sps;
+    rn->close_k = 1.f / (sweep_steps[clampi(song.sweep_rate, 0, 3)] * sps);
+    rn->open_k = 1.f / sps;
     /* the stick: followed within about 30 ms; let go, it reopens as L2 does */
-    float hand = live.sweep_hand < 0.f ? 0.f : live.sweep_hand > 1.f ? 1.f : live.sweep_hand;
-    float hand_k = 1.f / (0.03f * sr);
+    rn->hand = live.sweep_hand < 0.f ? 0.f : live.sweep_hand > 1.f ? 1.f : live.sweep_hand;
+    rn->hand_k = 1.f / (0.03f * sr);
 
     /* the punch-in effect held, or the TAPE fill's tape stop */
     int fx_want = live.fx >= 0 ? live.fx : live.tape > 0 ? FX_TAPESTOP : -1;
@@ -3464,267 +3488,305 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
         if (fx_cur >= 0)
             fx_begin(fx_cur);
     }
-    float fx_ramp = 1.f / (0.004f * sr);
-    const float *in[NBRK]; /* this block's only */
-    float trim[NBRK], in_pk[NBRK] = {0};
+    rn->fx_ramp = 1.f / (0.004f * sr);
+}
+
+/* the inputs, taken for these frames */
+static void render_inputs(Render *rn, int frames)
+{
     for (int v = 0; v < NBRK; v++) {
-        in[v] = eng_in[v];
+        rn->in[v] = eng_in[v];
         eng_in[v] = NULL;
-        trim[v] = db_to_lin((float)song.in_trim[v]);
+        rn->in_pk[v] = 0.f;
+        rn->trim[v] = db_to_lin((float)song.in_trim[v]);
     }
     chan_n = frames <= CHAN_MAX ? frames : 0;
+}
 
-    for (int n = 0; n < frames; n++) {
-        float lx[NBRK]; /* each break channel's input this frame, trimmed (into the ring untrimmed, before the
-                         * step: CHOP's bar starts at the frame the step does) */
-        for (int v = 0; v < NBRK; v++) {
-            float m = in[v] ? 0.5f * (in[v][2 * n] + in[v][2 * n + 1]) : 0.f;
-            ring[v][in_w & RING_M] = m;
-            lx[v] = m * trim[v];
-            if (fabsf(lx[v]) > in_pk[v])
-                in_pk[v] = fabsf(lx[v]);
-        }
-        if (n >= note_n)
-            note_n = notes_play(n, frames);
-        if (live.playing) {
-            step_phase -= sync_rate;
-            if (step_phase <= 0.0) {
-                step_phase += sps;
-                fire_step();
-            }
-            else if (defer_s >= 0 && (defer_cd -= sync_rate) <= 0.0)
-                play_step(defer_s, defer_fill);
-        }
-        int mod_tick = !(mod_n++ % MOD_N);
-        if (mod_tick)
-            mod_pos = live.playing ? live.step + 1.0 - step_phase / sps : mod_pos + MOD_N / (double)sps;
-        mod_tick |= !n; /* (a block starts from the settings) */
-        float L = 0.f, R = 0.f, verb_in = 0.f;
-        float xL = 0.f, xR = 0.f; /* the lanes left out of the mix (on outputs of their own), for the bounce */
-        float bnc_st[STEM_W], *stem = stems ? stems + (size_t)n * STEM_W : bnc_state == BNC_REC && bnc_stem[0] ? bnc_st : NULL;
-        if (stem)
-            memset(stem, 0, sizeof(float) * STEM_W);
-        for (int v = 0; v < NBRK; v++) {
-            BrkCh *c = &brk[v];
-            BrkK *k = &bk[v];
-            if (c->rat_left > 0 && --c->rat_cd <= 0) {
-                c->rat_left--;
-                c->rat_cd = c->rat_int;
-                c->rat_vel += (1.f - c->rat_vel) * 0.35f;
-                out_ok = live.playing;
-                brk_play(v, c->rat_slice, c->rat_rev, c->rat_semis, c->rat_vel);
-                out_ok = 0;
-            }
-            int im = song.in_mode[v], thru = in[v] && (im == IN_THRU || im == IN_DUCK);
-            if (k->mod) {
-                if (mod_tick)
-                    brk_mod(c, k, song.pat.param[v]);
-                c->env *= k->env_k;
-            }
-            int rings = k->res > 0.9f && fabsf(c->flt.ic1) + fabsf(c->flt.ic2) > 1e-4f; /* (RESO, after the hit) */
-            if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru && !rings) {
-                if (chan_n)
-                    chan_out[v][n] = 0.f;
-                continue;
-            }
-            float hg = 0.f;
-            float x = head_tick(&c->h[0], lx[v], ring[v], trim[v], c->pm, &hg) +
-                      head_tick(&c->h[1], lx[v], ring[v], trim[v], c->pm, &hg);
-            if (thru) /* DUCK: the input dips under the slices, as deep as they are loud */
-                x += lx[v] * (im == IN_THRU ? 1.f : hg < 1.f ? 1.f - hg : 0.f);
-            if (k->flt_on) {
-                float hp, lp = svf_tick(&c->flt, &k->flt, x, &hp);
-                x = k->hp ? hp : lp;
-            }
-            if (k->hold > 1.f) {
-                c->hold_ph += 1.f;
-                if (c->hold_ph >= k->hold) {
-                    c->hold_ph -= k->hold;
-                    c->hold = x;
-                }
-                x = c->hold;
-            }
-            if (k->one_bit)
-                x = x > 0.002f ? 0.5f : x < -0.002f ? -0.5f : 0.f;
-            else if (k->q > 0.f)
-                x = floorf(x * k->q + 0.5f) * k->iq;
-            if (k->comp_on)
-                x *= comp_gain(&c->comp, &k->comp, fabsf(x));
-            float pL = k->gL, pR = k->gR;
-            if (k->mod) {
-                c->lev += (c->lev_to - c->lev) * 0.01f;
-                c->pan += (c->pan_to - c->pan) * 0.01f;
-                x *= c->lev;
-                if (k->to == TO_PAN && !clk_out) {
-                    pL = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f - c->pan));
-                    pR = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f + c->pan));
-                }
-            }
-            if (chan_n)
-                chan_out[v][n] = x;
-            if (stem) {
-                stem[3 * v] = x * gain[v] * STEM_HEAD;
-                stem[3 * v + 1] = x * pL * STEM_PAIR;
-                stem[3 * v + 2] = x * pR * STEM_PAIR;
-            }
-            if (!(leave & (1u << v))) {
-                L += x * pL;
-                R += x * pR;
-                verb_in += x * gain[v] * k->send;
-            }
-            else {
-                xL += x * pL, xR += x * pR;
-                if (verb_out)
-                    verb_in += x * gain[v] * k->send;
-            }
-            float a = fabsf(x * gain[v]);
-            if (a > meter_acc[v])
-                meter_acc[v] = a;
-        }
-        if (bass.rat_left > 0 && --bass.rat_cd <= 0) {
-            bass.rat_left--;
-            bass.rat_cd = bass.rat_int;
-            out_ok = live.playing;
-            bass_note(bass.rat_note, 0, 0);
-            out_ok = 0;
-            if (song.pat.param[V_BASS][S_LEN] < 17)
-                bass.gate_left = bass.rat_int * 3 / 4;
-        }
-        if (bq.mod) {
-            if (mod_tick)
-                bass_mod(&bq, song.pat.param[V_BASS]);
-            bass.fenv *= bq.env_k;
-        }
-        float b = bass_tick(&bq);
-        if (stem) {
-            stem[3 * V_BASS] = b * gain[V_BASS] * STEM_HEAD;
-            stem[3 * V_BASS + 1] = b * gL[V_BASS] * STEM_PAIR;
-            stem[3 * V_BASS + 2] = b * gR[V_BASS] * STEM_PAIR;
-        }
-        if (!(leave & (1u << V_BASS))) {
-            L += b * gL[V_BASS];
-            R += b * gR[V_BASS];
-            verb_in += b * gain[V_BASS] * bass_send;
-        }
-        else {
-            xL += b * gL[V_BASS], xR += b * gR[V_BASS];
-            if (verb_out)
-                verb_in += b * gain[V_BASS] * bass_send;
-        }
-        if (fabsf(b * gain[V_BASS]) > meter_acc[V_BASS])
-            meter_acc[V_BASS] = fabsf(b * gain[V_BASS]);
-
-        /* reverb */
-        float vin = verb_in * 0.12f, wl = 0.f, wr = 0.f;
-        for (int i = 0; i < NCOMB; i++) {
-            wl += comb_tick(&combs[0][i], vin, fb, damp);
-            wr += comb_tick(&combs[1][i], vin, fb, damp);
-        }
-        for (int i = 0; i < 2; i++) {
-            wl = ap_tick(&aps[0][i], wl);
-            wr = ap_tick(&aps[1][i], wr);
-        }
-        if (stem) {
-            stem[3 * V_VERB] = 0.5f * (wl + wr) * STEM_HEAD;
-            stem[3 * V_VERB + 1] = wl * STEM_HEAD;
-            stem[3 * V_VERB + 2] = wr * STEM_HEAD;
-        }
-        if (!verb_out) {
-            L += wl;
-            R += wr;
-        }
-        else
-            xL += wl, xR += wr;
-
-        L *= 0.7f; /* headroom for four breaks and a sub */
-        R *= 0.7f;
-        /* glue compressor, stereo-linked */
-        if (song.glue > 0) {
-            float g = comp_gain(&glue, &gk, fmaxf(fabsf(L), fabsf(R)));
-            L *= g;
-            R *= g;
-        }
-        else
-            glue.gr_db = 0.f;
-
-        /* L2 sweep (or the stick, which moves it by hand) */
-        float tgt = live.filter_held ? 0.f : 1.f - hand;
-        if (live.energy < 0.f) /* ENERGY below 0 closes it some way */
-            tgt = fminf(tgt, 1.f + live.energy * 0.45f);
-        if (sweep_cut != tgt) {
-            if (tgt < sweep_cut)
-                sweep_cut = fmaxf(tgt, sweep_cut - (live.filter_held || hand <= 0.f ? close_k : hand_k));
-            else
-                sweep_cut = fminf(tgt, sweep_cut + (live.filter_held || hand <= 0.f ? open_k : hand_k));
-        }
-        if (sweep_cut < 0.999f) {
-            if ((n & 15) == 0) /* coefficients every 16 samples */
-                sweep_k = svf_coef(200.f * powf(90.f, sweep_cut), 2.2f);
-            L = svf_tick(&sweep[0], &sweep_k, L, NULL);
-            R = svf_tick(&sweep[1], &sweep_k, R, NULL);
-        }
-        else
-            sweep[0].ic1 = sweep[0].ic2 = sweep[1].ic1 = sweep[1].ic2 = 0.f;
-
-        /* punch-in effects read back what was just played */
-        rbL[wpos] = L;
-        rbR[wpos] = R;
-        float tm = fx_cur >= 0 ? 1.f : 0.f;
-        if (fx_mix != tm)
-            fx_mix = tm > fx_mix ? fminf(tm, fx_mix + fx_ramp) : fmaxf(tm, fx_mix - fx_ramp);
-        if (fx_mix > 0.f && fx_kind >= 0) {
-            float fl, fr;
-            fx_read(&fl, &fr);
-            L += (fl - L) * fx_mix;
-            R += (fr - R) * fx_mix;
-        }
-        wpos = (wpos + 1) & RB_MASK;
-
-        L = softclip(L * mdrive) * mnorm * master;
-        R = softclip(R * mdrive) * mnorm * master;
-        L = softclip(L);
-        R = softclip(R);
-        float m = fmaxf(fabsf(L), fabsf(R));
-        if (m > meter_acc[NV])
-            meter_acc[NV] = m;
-        /* the bounce: the mix before the clock takes a side, the lanes on outputs of their own put back in */
-        float bL = L, bR = R;
-        if (bnc_state == BNC_REC && leave) {
-            bL = softclip(L + softclip(xL * 0.7f * mdrive) * mnorm * master);
-            bR = softclip(R + softclip(xR * 0.7f * mdrive) * mnorm * master);
-        }
-        if (clk_out) {
-            float mono = 0.5f * (L + R), c = 0.f;
-            if (live.playing) {
-                /* the position in 16ths at the start of this sample */
-                double pos = live.step + 1.0 - (step_phase + sync_rate) / sps, ph = fmod(pos * clk_ppqn / 4.0, 1.0);
-                if ((ph < 0.0 ? ph + 1.0 : ph) * clk_spp < clk_w)
-                    c = 0.95f;
-            }
-            L = clk_left ? c : mono;
-            R = clk_left ? mono : c;
-        }
-        int li = (int)(L * 32767.f), ri = (int)(R * 32767.f);
-        out[2 * n] = (int16_t)(li > 32767 ? 32767 : li < -32768 ? -32768 : li);
-        out[2 * n + 1] = (int16_t)(ri > 32767 ? 32767 : ri < -32768 ? -32768 : ri);
-        if (bnc_state == BNC_REC) {
-            if (bnc_n < bnc_max) {
-                int bl = (int)(bL * 32767.f), br = (int)(bR * 32767.f);
-                bnc_buf[2 * bnc_n] = (int16_t)(bl > 32767 ? 32767 : bl < -32768 ? -32768 : bl);
-                bnc_buf[2 * bnc_n + 1] = (int16_t)(br > 32767 ? 32767 : br < -32768 ? -32768 : br);
-                for (int v = 0; bnc_stem[0] && stem && v < 2 * NSTEM; v++) {
-                    float s = stem[3 * (v >> 1) + 1 + (v & 1)] * (v < 2 * NV ? STEM_HEAD / STEM_PAIR : 1.f); /* as in the mix */
-                    int i = (int)(s * 32767.f);
-                    bnc_stem[v >> 1][2 * bnc_n + (v & 1)] = (int16_t)(i > 32767 ? 32767 : i < -32768 ? -32768 : i);
-                }
-                bnc_n++;
-            }
-            else
-                bnc_state = BNC_DONE; /* full */
-        }
-        in_w++;
+/* each break channel's input this frame, trimmed (into the ring untrimmed, before the step: CHOP's bar starts at the frame
+ * the step does) */
+static inline void input_tick(Render *rn, int n, float lx[NBRK])
+{
+    for (int v = 0; v < NBRK; v++) {
+        float m = rn->in[v] ? 0.5f * (rn->in[v][2 * n] + rn->in[v][2 * n + 1]) : 0.f;
+        ring[v][in_w & RING_M] = m;
+        lx[v] = m * rn->trim[v];
+        if (fabsf(lx[v]) > rn->in_pk[v])
+            rn->in_pk[v] = fabsf(lx[v]);
     }
+}
 
+/* the sequencer: a step when its time has come */
+static inline void step_tick(void)
+{
+    if (live.playing) {
+        step_phase -= sync_rate;
+        if (step_phase <= 0.0) {
+            step_phase += sps;
+            fire_step();
+        }
+        else if (defer_s >= 0 && (defer_cd -= sync_rate) <= 0.0)
+            play_step(defer_s, defer_fill);
+    }
+}
+
+/* a break channel's own sound this frame: its two heads and what comes through, filter, rate, bits, compressor */
+static inline float brk_sound(Render *rn, int v, float lx, int im, int thru)
+{
+    BrkCh *c = &brk[v];
+    BrkK *k = &rn->bk[v];
+    float hg = 0.f;
+    float x = head_tick(&c->h[0], lx, ring[v], rn->trim[v], c->pm, &hg) +
+              head_tick(&c->h[1], lx, ring[v], rn->trim[v], c->pm, &hg);
+    if (thru) /* DUCK: the input dips under the slices, as deep as they are loud */
+        x += lx * (im == IN_THRU ? 1.f : hg < 1.f ? 1.f - hg : 0.f);
+    if (k->flt_on) {
+        float hp, lp = svf_tick(&c->flt, &k->flt, x, &hp);
+        x = k->hp ? hp : lp;
+    }
+    if (k->hold > 1.f) {
+        c->hold_ph += 1.f;
+        if (c->hold_ph >= k->hold) {
+            c->hold_ph -= k->hold;
+            c->hold = x;
+        }
+        x = c->hold;
+    }
+    if (k->one_bit)
+        x = x > 0.002f ? 0.5f : x < -0.002f ? -0.5f : 0.f;
+    else if (k->q > 0.f)
+        x = floorf(x * k->q + 0.5f) * k->iq;
+    if (k->comp_on)
+        x *= comp_gain(&c->comp, &k->comp, fabsf(x));
+    return x;
+}
+
+/* a break channel for a frame: its rolls and moves, its sound, and where that goes */
+static inline void brk_tick(Render *rn, int v, int n, float lx, int mod_tick, float *stem, Frame *f)
+{
+    BrkCh *c = &brk[v];
+    BrkK *k = &rn->bk[v];
+    if (c->rat_left > 0 && --c->rat_cd <= 0) {
+        c->rat_left--;
+        c->rat_cd = c->rat_int;
+        c->rat_vel += (1.f - c->rat_vel) * 0.35f;
+        out_ok = live.playing;
+        brk_play(v, c->rat_slice, c->rat_rev, c->rat_semis, c->rat_vel);
+        out_ok = 0;
+    }
+    int im = song.in_mode[v], thru = rn->in[v] && (im == IN_THRU || im == IN_DUCK);
+    if (k->mod) {
+        if (mod_tick)
+            brk_mod(c, k, song.pat.param[v]);
+        c->env *= k->env_k;
+    }
+    int rings = k->res > 0.9f && fabsf(c->flt.ic1) + fabsf(c->flt.ic2) > 1e-4f; /* (RESO, after the hit) */
+    if (!c->h[0].on && !c->h[1].on && c->comp.env < 1e-5f && !thru && !rings) {
+        if (chan_n)
+            chan_out[v][n] = 0.f;
+        return;
+    }
+    float x = brk_sound(rn, v, lx, im, thru);
+    float pL = k->gL, pR = k->gR;
+    if (k->mod) {
+        c->lev += (c->lev_to - c->lev) * 0.01f;
+        c->pan += (c->pan_to - c->pan) * 0.01f;
+        x *= c->lev;
+        if (k->to == TO_PAN && !rn->clk_out) {
+            pL = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f - c->pan));
+            pR = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f + c->pan));
+        }
+    }
+    if (chan_n)
+        chan_out[v][n] = x;
+    if (stem) {
+        stem[3 * v] = x * rn->gain[v] * STEM_HEAD;
+        stem[3 * v + 1] = x * pL * STEM_PAIR;
+        stem[3 * v + 2] = x * pR * STEM_PAIR;
+    }
+    if (!(rn->leave & (1u << v))) {
+        f->L += x * pL;
+        f->R += x * pR;
+        f->verb_in += x * rn->gain[v] * k->send;
+    }
+    else {
+        f->xL += x * pL, f->xR += x * pR;
+        if (rn->verb_out)
+            f->verb_in += x * rn->gain[v] * k->send;
+    }
+    float a = fabsf(x * rn->gain[v]);
+    if (a > meter_acc[v])
+        meter_acc[v] = a;
+}
+
+/* the bass, the same */
+static inline void bass_lane_tick(Render *rn, int mod_tick, float *stem, Frame *f)
+{
+    BassK *bq = &rn->bq;
+    if (bass.rat_left > 0 && --bass.rat_cd <= 0) {
+        bass.rat_left--;
+        bass.rat_cd = bass.rat_int;
+        out_ok = live.playing;
+        bass_note(bass.rat_note, 0, 0);
+        out_ok = 0;
+        if (song.pat.param[V_BASS][S_LEN] < 17)
+            bass.gate_left = bass.rat_int * 3 / 4;
+    }
+    if (bq->mod) {
+        if (mod_tick)
+            bass_mod(bq, song.pat.param[V_BASS]);
+        bass.fenv *= bq->env_k;
+    }
+    float b = bass_tick(bq);
+    if (stem) {
+        stem[3 * V_BASS] = b * rn->gain[V_BASS] * STEM_HEAD;
+        stem[3 * V_BASS + 1] = b * rn->gL[V_BASS] * STEM_PAIR;
+        stem[3 * V_BASS + 2] = b * rn->gR[V_BASS] * STEM_PAIR;
+    }
+    if (!(rn->leave & (1u << V_BASS))) {
+        f->L += b * rn->gL[V_BASS];
+        f->R += b * rn->gR[V_BASS];
+        f->verb_in += b * rn->gain[V_BASS] * rn->bass_send;
+    }
+    else {
+        f->xL += b * rn->gL[V_BASS], f->xR += b * rn->gR[V_BASS];
+        if (rn->verb_out)
+            f->verb_in += b * rn->gain[V_BASS] * rn->bass_send;
+    }
+    if (fabsf(b * rn->gain[V_BASS]) > meter_acc[V_BASS])
+        meter_acc[V_BASS] = fabsf(b * rn->gain[V_BASS]);
+}
+
+/* the reverb */
+static inline void verb_tick(Render *rn, float *stem, Frame *f)
+{
+    float vin = f->verb_in * 0.12f, wl = 0.f, wr = 0.f;
+    for (int i = 0; i < NCOMB; i++) {
+        wl += comb_tick(&combs[0][i], vin, rn->fb, rn->damp);
+        wr += comb_tick(&combs[1][i], vin, rn->fb, rn->damp);
+    }
+    for (int i = 0; i < 2; i++) {
+        wl = ap_tick(&aps[0][i], wl);
+        wr = ap_tick(&aps[1][i], wr);
+    }
+    if (stem) {
+        stem[3 * V_VERB] = 0.5f * (wl + wr) * STEM_HEAD;
+        stem[3 * V_VERB + 1] = wl * STEM_HEAD;
+        stem[3 * V_VERB + 2] = wr * STEM_HEAD;
+    }
+    if (!rn->verb_out) {
+        f->L += wl;
+        f->R += wr;
+    }
+    else
+        f->xL += wl, f->xR += wr;
+}
+
+/* the glue compressor, stereo-linked */
+static inline void glue_tick(Render *rn, Frame *f)
+{
+    f->L *= 0.7f; /* headroom for four breaks and a sub */
+    f->R *= 0.7f;
+    if (song.glue > 0) {
+        float g = comp_gain(&glue, &rn->gk, fmaxf(fabsf(f->L), fabsf(f->R)));
+        f->L *= g;
+        f->R *= g;
+    }
+    else
+        glue.gr_db = 0.f;
+}
+
+/* the L2 sweep (or the stick, which moves it by hand); n: the frame of the block */
+static inline void sweep_tick(Render *rn, int n, Frame *f)
+{
+    float tgt = live.filter_held ? 0.f : 1.f - rn->hand;
+    if (live.energy < 0.f) /* ENERGY below 0 closes it some way */
+        tgt = fminf(tgt, 1.f + live.energy * 0.45f);
+    if (sweep_cut != tgt) {
+        if (tgt < sweep_cut)
+            sweep_cut = fmaxf(tgt, sweep_cut - (live.filter_held || rn->hand <= 0.f ? rn->close_k : rn->hand_k));
+        else
+            sweep_cut = fminf(tgt, sweep_cut + (live.filter_held || rn->hand <= 0.f ? rn->open_k : rn->hand_k));
+    }
+    if (sweep_cut < 0.999f) {
+        if ((n & 15) == 0) /* coefficients every 16 samples */
+            sweep_k = svf_coef(200.f * powf(90.f, sweep_cut), 2.2f);
+        f->L = svf_tick(&sweep[0], &sweep_k, f->L, NULL);
+        f->R = svf_tick(&sweep[1], &sweep_k, f->R, NULL);
+    }
+    else
+        sweep[0].ic1 = sweep[0].ic2 = sweep[1].ic1 = sweep[1].ic2 = 0.f;
+}
+
+/* the punch-in effects read back what was just played */
+static inline void punch_tick(Render *rn, Frame *f)
+{
+    rbL[wpos] = f->L;
+    rbR[wpos] = f->R;
+    float tm = fx_cur >= 0 ? 1.f : 0.f;
+    if (fx_mix != tm)
+        fx_mix = tm > fx_mix ? fminf(tm, fx_mix + rn->fx_ramp) : fmaxf(tm, fx_mix - rn->fx_ramp);
+    if (fx_mix > 0.f && fx_kind >= 0) {
+        float fl, fr;
+        fx_read(&fl, &fr);
+        f->L += (fl - f->L) * fx_mix;
+        f->R += (fr - f->R) * fx_mix;
+    }
+    wpos = (wpos + 1) & RB_MASK;
+}
+
+/* the drive and the master, and the level shown */
+static inline void master_tick(Render *rn, Frame *f)
+{
+    f->L = softclip(f->L * rn->mdrive) * rn->mnorm * rn->master;
+    f->R = softclip(f->R * rn->mdrive) * rn->mnorm * rn->master;
+    f->L = softclip(f->L);
+    f->R = softclip(f->R);
+    float m = fmaxf(fabsf(f->L), fabsf(f->R));
+    if (m > meter_acc[NV])
+        meter_acc[NV] = m;
+}
+
+/* mono + clock: the sound on one side, the pulses on the other */
+static inline void clock_side_tick(Render *rn, Frame *f)
+{
+    float mono = 0.5f * (f->L + f->R), c = 0.f;
+    if (live.playing) {
+        /* the position in 16ths at the start of this sample */
+        double pos = live.step + 1.0 - (step_phase + sync_rate) / sps, ph = fmod(pos * rn->clk_ppqn / 4.0, 1.0);
+        if ((ph < 0.0 ? ph + 1.0 : ph) * rn->clk_spp < rn->clk_w)
+            c = 0.95f;
+    }
+    f->L = rn->clk_left ? c : mono;
+    f->R = rn->clk_left ? mono : c;
+}
+
+/* the bounce: the mix before the clock takes a side, the lanes on outputs of their own put back in */
+static inline void bounce_tick(Render *rn, const float *stem, const Frame *f)
+{
+    float bL = f->L, bR = f->R;
+    if (rn->leave) {
+        bL = softclip(f->L + softclip(f->xL * 0.7f * rn->mdrive) * rn->mnorm * rn->master);
+        bR = softclip(f->R + softclip(f->xR * 0.7f * rn->mdrive) * rn->mnorm * rn->master);
+    }
+    if (bnc_n < bnc_max) {
+        int bl = (int)(bL * 32767.f), br = (int)(bR * 32767.f);
+        bnc_buf[2 * bnc_n] = (int16_t)(bl > 32767 ? 32767 : bl < -32768 ? -32768 : bl);
+        bnc_buf[2 * bnc_n + 1] = (int16_t)(br > 32767 ? 32767 : br < -32768 ? -32768 : br);
+        for (int v = 0; bnc_stem[0] && stem && v < 2 * NSTEM; v++) {
+            float s = stem[3 * (v >> 1) + 1 + (v & 1)] * (v < 2 * NV ? STEM_HEAD / STEM_PAIR : 1.f); /* as in the mix */
+            int i = (int)(s * 32767.f);
+            bnc_stem[v >> 1][2 * bnc_n + (v & 1)] = (int16_t)(i > 32767 ? 32767 : i < -32768 ? -32768 : i);
+        }
+        bnc_n++;
+    }
+    else
+        bnc_state = BNC_DONE; /* full */
+}
+
+/* what the screen shows: meters, gain reduction, places in the slices */
+static void render_shown(const Render *rn)
+{
     for (int v = 0; v <= NV; v++) {
         live.meter[v] = meter_acc[v];
         meter_acc[v] = 0.f;
@@ -3737,7 +3799,60 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
     live.gr[NV] = glue.gr_db;
     live.cutoff_norm = sweep_cut;
     for (int v = 0; v < NBRK; v++)
-        live.in_meter[v] = in_pk[v];
+        live.in_meter[v] = rn->in_pk[v];
+}
+
+void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
+{
+    flush_denormals();
+    if (bnc_stop && (bnc_state == BNC_ARMED || bnc_state == BNC_REC))
+        bnc_state = BNC_DONE;
+    bnc_stop = 0;
+    sps = sr * 15.f / song.bpm;
+    if (step_phase > sps)
+        step_phase = sps;
+    Render rnd, *rn = &rnd;
+    rn->leave = leave;
+    int note_n = notes_play(0, frames); /* the next note's frame */
+    render_levels(rn);
+    render_breaks(rn);
+    render_bass(rn);
+    render_bus(rn);
+    render_inputs(rn, frames);
+
+    for (int n = 0; n < frames; n++) {
+        float lx[NBRK];
+        input_tick(rn, n, lx);
+        if (n >= note_n)
+            note_n = notes_play(n, frames);
+        step_tick();
+        int mod_tick = !(mod_n++ % MOD_N);
+        if (mod_tick)
+            mod_pos = live.playing ? live.step + 1.0 - step_phase / sps : mod_pos + MOD_N / (double)sps;
+        mod_tick |= !n; /* (a block starts from the settings) */
+        Frame f = {0};
+        float bnc_st[STEM_W], *stem = stems ? stems + (size_t)n * STEM_W : bnc_state == BNC_REC && bnc_stem[0] ? bnc_st : NULL;
+        if (stem)
+            memset(stem, 0, sizeof(float) * STEM_W);
+        for (int v = 0; v < NBRK; v++)
+            brk_tick(rn, v, n, lx[v], mod_tick, stem, &f);
+        bass_lane_tick(rn, mod_tick, stem, &f);
+        verb_tick(rn, stem, &f);
+        glue_tick(rn, &f);
+        sweep_tick(rn, n, &f);
+        punch_tick(rn, &f);
+        master_tick(rn, &f);
+        if (bnc_state == BNC_REC)
+            bounce_tick(rn, stem, &f);
+        if (rn->clk_out)
+            clock_side_tick(rn, &f);
+        int li = (int)(f.L * 32767.f), ri = (int)(f.R * 32767.f);
+        out[2 * n] = (int16_t)(li > 32767 ? 32767 : li < -32768 ? -32768 : li);
+        out[2 * n + 1] = (int16_t)(ri > 32767 ? 32767 : ri < -32768 ? -32768 : ri);
+        in_w++;
+    }
+
+    render_shown(rn);
     if (live.playing)
         notes_release_due(engine_position(), 0); /* the notes out whose time is up */
     note_npf = 0.0; /* the next block says its own */
