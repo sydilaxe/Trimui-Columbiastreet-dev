@@ -134,7 +134,9 @@ position heard (`ui_heard`: `aclock_position`, else `engine_position`) in while 
 (`lock[v][bit]`, a `StepLock`: `slice`, `pitch` from `LOCK_PITCH0`, `skip`, `cond` (`COND_*`, `cond_ok`: the lane's pass,
 the fill), `roll` and `alt` (`LOCK_OFF` none there, above it a count or an action)), which the engine reads in `play_step`
 (`lock_at`: the condition and the chance there, the rest through `lk_slice` / `lk_pitch` / `lk_roll` / `lk_alt` into
-`brk_trigger` / `bass_trigger`). The PADS pop-up (L2 + R1, `src/ui_pads.c`) plays a channel live and, with REC on, records
+`brk_trigger` / `bass_trigger`). B + START opens STEPS first (`src/ui_steps.c`): every
+channel's HIT row on brickio's step editor (`stepedit`), which works on copies (`fill` from the pattern, `take` back into it);
+the pattern keeps its own shape and the engine knows nothing of it. B + START there goes to the SEQUENCER. The PADS pop-up (L2 + R1, `src/ui_pads.c`) plays a channel live and, with REC on, records
 its hits and the MIDI notes in (`midi_take_note` now carries channels 1-5; `ui_rec_note`) into the steps with their slice
 or note locked; R2 tapped sets REPEAT, a held pad repeating on the grid from the engine (`engine_pad_repeat`, `rep_step` in
 `fire_step`), recorded by `padpop_tick`. Each chain
@@ -188,6 +190,13 @@ same each time), applied every `MOD_N` samples by `brk_mod` and `bass_mod`. `son
 defaults (not all 0: `ParamDef.def`). With them at their defaults the sound is as before; `make test` checks them
 (`stretch`, `filter and LFO`) and writes `stretch.wav` to listen to.
 
+MOTION (`"CST8"`: `Pattern.mv`, two `Mover`s a channel at the pattern's end; `src/motion.c` the shapes and rates, HI5's; the
+`move_*` in `src/engine.c`; `src/ui_motion.c` its pop-up) is off with no target, and the engine is then sample for sample what it was.
+It never writes to a channel's settings: a hit reads them through `hit_params`, and every `MOD_N` samples `move_setup` works out
+`brk_setup` / `bass_setup` again from `mv_f`, the settings between whole numbers. Code that plays a hit takes its params from `hit_params`, not from
+`song.pat.param`. What it may move is `move_target_ok`. A field added to `Pattern` later goes after `mv` and needs a new magic and a
+size like `PATTERN_V22_SIZE`. `make test`: `motion`; `build/cs_test DIR APP --motion` runs its checks alone.
+
 The talking bass took six of the bass's spare params (`NBASS_P` 22, was 16; no new song layout: they were 0 in every CST6 song
 and 0 is off, VOWEL doing nothing without FORMANT, so keep it so): OSC 2 (a second `bass_osc`), FORMANT, VOWEL and TALK
 (`bass_mouth`: two band-passes round a low-pass), SHAPE, and STEPS (`bass_rate`: the wobble's rate by the beat, each a whole
@@ -202,6 +211,10 @@ B + L1 / R1 copy / paste (`chan_copy_here` / `chan_paste_here`, the SEQUENCER's 
 for the cell (`pattern_roll`), B + START the pop-up of what's picked (`song_pop`, `chop_pop`), R2 + Y clears. A new
 control should fit it; each page's hint shows its B layer while B is held, and `make test` checks every hint fits
 (`button grammar`, `ui_hint`).
+
+RANGE goes past 16, to the break's slices and then `RANGE_ALL` (`brk_range`, `brk_in_play`, `range_stops` in
+`src/engine.c`): up to 16 it is as it always was, sample for sample, and a pattern keeps the setting when a shorter break
+is loaded. The page, the MIDI knob and the highlights on the waveform all go through those functions.
 
 The LEDs cue what's coming (`src/leds.c`): `engine_change_in` gives the 16ths until the next change of pattern lands
 (a slot or song queued, the chain's next entry, the journey's next, the anchor), and the last bar before it counts

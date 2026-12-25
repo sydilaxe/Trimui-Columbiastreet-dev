@@ -98,7 +98,12 @@ void pattern_roll(void);   /* B + SELECT: a new rhythm for the cell picked */
 void pattern_keep(void);   /* B + A: the pattern kept in the slot playing */
 int chop_pop(void);        /* B + START / B + A on the CHOP stop: the name pop-up (0: not there) */
 int song_pop(void);        /* B + START on the SONG page: the pop-up of what's picked (0: none) */
-void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */
+void pattern_seq_toggle(void); /* B + START: STEPS, every channel's HIT steps; again: the channel's SEQUENCER, its other rows */
+void steps_open(void);
+void steps_close(void);
+void steps_button(int b, int repeat);
+void steps_tick(void);
+void draw_steps(void);
 void steppop_button(int b);
 void steppop_tick(void); /* L1 held in it while it plays: the steps erased as they pass */
 double ui_heard(void);   /* the position heard now, in 16ths (the audio clock's, else the engine's) */
@@ -109,6 +114,12 @@ void padpop_tick(void);
 void draw_padpop(void);
 int rec_hit(int v, int x); /* a slice (a break) or note (the bass) played live, into the steps while REC: 1 if kept */
 void draw_steppop(void);
+/* ui_motion.c: MOTION, B + START on CHOP, BASS and MIX (motpop_is_open in ui.h); target the TG_* to offer first */
+void motpop_open(int v, int target);
+void motpop_button(int b);
+void draw_motpop(void);
+int chop_param(void); /* the param picked on the page, or -1 */
+int bass_param(void);
 void draw_pattern(void);
 const char *pattern_hint(void);
 

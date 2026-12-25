@@ -208,6 +208,7 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
         pthread_mutex_unlock(&bio_mx);
         dx_mark("engine");
         route_out(&pl, s, sm, out + (size_t)done * (size_t)(out_ch > 0 ? out_ch : 0), out_ch, n);
+        perf_audio_gain(g0 + (g1 - g0) * (float)done / (float)frames, g0 + (g1 - g0) * (float)(done + n) / (float)frames, n);
         perf_audio_output(s, n);
         leds_audio(s, n);
         dx_mark("outputs");

@@ -160,6 +160,7 @@ void ui_set_bass_row(int p)
     riff_k = 0;
 }
 
+int bass_param(void) { return bass_p == RIFF_STOP ? -1 : bass_p; }
 int bass_on_riff(void) { return bass_p == RIFF_STOP; }
 
 void bass_action(int b, int repeats)
@@ -233,5 +234,5 @@ const char *bass_hint(void)
     if (bass_p == RIFF_STOP)
         return riff_k >= riff_len(song.pat.param[V_BASS][S_RIFF]) ? "<>:NOTE  A:ONE MORE NOTE"
                                                                   : "<>:NOTE  X/Y:+/-1  B+X/Y:OCTAVE  R2+Y:REMOVE";
-    return held[BTN_B] ? "B+ X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "DPAD:PICK  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
+    return held[BTN_B] ? "B+ X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE  START:MOTION" : "DPAD:PICK  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
 }
