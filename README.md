@@ -481,10 +481,18 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   - **ACC**, the fourth column: the accents, a Euclidean cell of its own (E(4,16) the first time A turns
     it on). Its hits play at full level, the others softer by its **DEPTH** (B + X / Y, 40% to start),
     the bass too. Off, everything plays at full level as before.
+  - **Rate**: how long a step of a channel (lane) is: **1/2, 1/4, 1/4T, 1/8, 1/8T, 1/16** (as it starts), **1/16T, 1/32 or
+    1/64** (T: triplets), Euclidean or steps, all four of its cells together. In the lane's SEQUENCER pop-up (B + START twice), down
+    to RATE: left / right or X / Y change it, A goes back to 1/16. A row of 16 at 1/8 takes two bars, at 1/32 half a bar.
+    A lane not at 1/16 shows its rate by its name. The rates are the pattern's: each slot keeps its own, so loading another
+    slot, or the chain, changes them. SWING and BREATH bend the 1/32s and 1/64s with the 16ths, and leave the
+    triplets straight; the groove's lock and ghost notes, which are 16ths, leave a triplet lane as it is. GRID, BEAT and KIT
+    pick their slices by the song's place, whatever the lane's rate. Older songs open with every lane at 1/16; a song
+    saved now doesn't open in an older version.
   - **Copy and paste**: B + L1 copies the channel you're on; B + R1 pastes it on another (on any page with a
     channel: PATTERN, CHOP, BASS, MIX) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
     playing). Break to break or bass to bass, everything goes, its settings too; between a break and the
-    bass, its cells only. A channel pasted brings its sequencer (Euclidean or steps) and its steps.
+    bass, its cells only. A channel pasted brings its sequencer (Euclidean or steps), its steps and its rate.
   - **STEPS**: B + START opens every channel's HIT steps on one page. Up / down pick the channel, left / right a
     step, A sets or clears it. There is nothing to switch first: a channel is dim while it is Euclidean, and the
     first step you change makes it a step channel with the rest of its beat as it was. Under the channels is
@@ -503,7 +511,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     | B + START | on to the channel's other rows, ROLL, ALT and ACC (below), and back |
     | B | closes it; START still plays and stops |
   - **The channel's rows**: B + START again (or A on a step channel's ROLL, ALT or ACC cell)
-    opens the channel's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right). Switched to
+    opens the channel's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right), and the row
+    under it the channel's **RATE** (above). Switched to
     steps, the lane plays the same beat as before, now as steps to set one by one. Down to a row (HIT, ROLL,
     ALT, ACC), left / right pick a step, A sets or clears it, X / Y change the row's length (1-32 steps,
     still polymetric). **R1 taps steps in** while the beat plays: each tap sets the step nearest what you hear on

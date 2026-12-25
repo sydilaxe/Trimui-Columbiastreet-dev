@@ -918,7 +918,7 @@ static void draw_slot(int i, int x, int y, int w, int h)
         const Pattern *sp = song_slot(&song, i);
         for (int v = 0; v < NV; v++)
             for (int k = 0; k < 16; k++)
-                if (sp->cell[v][ROW_HIT].on && cell_hit(sp, v, ROW_HIT, k))
+                if (sp->cell[v][ROW_HIT].on && lane_hit_in(sp, v, k))
                     gfx_fill(x + 34 + k * 5, y + 7 + v * 10, 4, 8, vcol[v]);
         if (song.slot_groove[i][0] || song.slot_groove[i][1] || song.slot_feel[i][0] || song.slot_feel[i][1])
             gfx_text(x + 10, y + h - 24, "G", C_GROOVE, FONT_SMALL);

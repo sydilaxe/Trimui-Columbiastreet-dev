@@ -46,9 +46,9 @@ static int pad_slice(int v, int i)
     return n > 0 ? (song.pat.param[v][B_SLICE] + i) % n : 0;
 }
 
-/* a hit played live (slice, or the bass's note) into channel v's step at pos while REC is on and it plays (roll2:
+/* a hit played live (slice, or the bass's note) into channel v's step nearest pos (in 16ths) while REC is on and it plays (roll2:
  * a x2 roll locked on it): 1 if kept */
-static int rec_at(int v, int x, int pos, int roll2)
+static int rec_at(int v, int x, double pos, int roll2)
 {
     if (!rec || !live.playing || v < 0 || v >= NV)
         return 0;
@@ -57,7 +57,7 @@ static int rec_at(int v, int x, int pos, int roll2)
         pattern_set_step(p, v, 1);
         say("%s TO STEPS: RECORDING", voice_names[v]);
     }
-    int i = cell_step_set(p, v, ROW_HIT, pos);
+    int i = cell_step_set(p, v, ROW_HIT, (int)floor(lane_pos(p, v, pos) + 0.5));
     if (v == V_BASS)
         p->lock[v][i].pitch = (uint8_t)(LOCK_PITCH0 + clampi(x - bass_root(), RIFF_LO, RIFF_HI));
     else
@@ -67,7 +67,7 @@ static int rec_at(int v, int x, int pos, int roll2)
     changed = 1;
     return 1;
 }
-int rec_hit(int v, int x) { return rec_at(v, x, (int)floor(ui_heard() + 0.5), 0); }
+int rec_hit(int v, int x) { return rec_at(v, x, ui_heard(), 0); }
 
 static void rep_stop(void)
 {
@@ -86,8 +86,12 @@ void padpop_tick(void)
         rep_last = now;
     undo_begin(); /* (ui_tick holds the lock) the repeats of one hold add to its press's edit */
     for (int g = rep_last + 1; g <= now; g++)
-        if (g % stride == 0)
-            rec_at(pp_v, rep_x, g, rep == REP_32);
+        if (g % stride == 0) {
+            int own = rep == REP_32 && song.pat.rate[pp_v] >= 2; /* 32nds: steps of their own on a lane that has them, else a roll */
+            rec_at(pp_v, rep_x, g, rep == REP_32 && !own);
+            if (own)
+                rec_at(pp_v, rep_x, g + 0.5, 0);
+        }
     undo_end(1);
     rep_last = now > rep_last ? now : rep_last;
 }

@@ -154,8 +154,8 @@ static void take(int v, int what, void *ud)
 
 static double heard(int v, void *ud)
 {
-    (void)v, (void)ud;
-    double at = live.playing ? ui_heard() : -1.0;
+    (void)ud;
+    double at = live.playing ? lane_pos(&song.pat, v, ui_heard()) : -1.0; /* (in the channel's own steps: its RATE) */
     return live.playing && at < 0 ? 0 : at;
 }
 static void tell(const char *s, void *ud)

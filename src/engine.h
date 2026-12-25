@@ -159,16 +159,25 @@ typedef struct {
     uint32_t step_mask[NV][NROW + 1];
     uint8_t step_seq[NV];
     StepLock lock[NV][MAX_STEPS]; /* each HIT step's locks on a step lane, by its bit in step_mask */
-    /* (song files "CST7"), 0 in older songs, which is off: MOTION, each channel's modulators (motion.h) */
+    /* v0.22 (song files "CST7"), 0 in older songs: how long a step of each channel (lane) is, RATE_SLOW .. RATE_FAST
+     * (lane_rate_names), 0 a 16th; Euclidean or steps, all its cells together */
+    int8_t rate[NV];
+    /* (song files "CST8"), 0 in older songs, which is off: MOTION, each channel's modulators (motion.h) */
     Mover mv[NV][NMOVE];
 } Pattern;
+#define RATE_SLOW (-5) /* 1/2 */
+#define RATE_FAST 3    /* 1/64 */
+#define NLRATE 9
+extern const char *const lane_rate_names[NLRATE]; /* by rate - RATE_SLOW */
 #define LOCK_PITCH0 64
 #define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */
 #define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
 /* a pattern as saved up to v0.18 ("CST5"), whose channels had NP_V18 params: so much smaller, and the older ones */
 #define PARAMS_LESS (NV * (NP - NP_V18) * sizeof(int))
-/* a pattern as saved up to v0.12.0 ("CST6"): no MOTION, its size rounded as the struct was */
-#define PATTERN_V21_SIZE ((offsetof(Pattern, mv) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
+/* a pattern as saved in v0.22 ("CST7"), without MOTION, its size rounded as the struct was */
+#define PATTERN_V22_SIZE ((offsetof(Pattern, mv) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
+/* a pattern as saved up to v0.21 ("CST6"), without the lanes' rates, its size rounded as the struct was */
+#define PATTERN_V21_SIZE ((offsetof(Pattern, rate) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
 #define PATTERN_V18_SIZE (PATTERN_V21_SIZE - PARAMS_LESS)
 #define PATTERN_V13_SIZE (offsetof(Pattern, step_mask) - PARAMS_LESS) /* as saved in v0.13 .. v0.15 ("CST3") */
 /* a pattern as saved by v0.9.0 ("CST4", the steps without their locks), its size rounded as the struct was */
@@ -605,6 +614,11 @@ void step_locks_clear(Pattern *p, int v, int bit);      /* a HIT step's locks of
 /* the groove's view of a step: TRIG_ flags after the lock, and the velocity
  * of the ghost note there, or 0 for none (channel v, any step) */
 int groove_flags(int v, int step);
+/* the lanes' rates: where lane v of p is, in its own steps, when the song is at `steps` 16ths; the step it is on now
+ * (its cells' playheads); and whether any of its HIT steps begins within the song's 16th k (a slot's sketch) */
+double lane_pos(const Pattern *p, int v, double steps);
+int lane_now(int v);
+int lane_hit_in(const Pattern *p, int v, int k);
 float groove_ghost_at(int v, int step);
 float groove_lock_now(void);  /* live.groove_lock, or the kept one: -1..1 */
 float groove_ghost_now(void);
@@ -638,8 +652,8 @@ int song_save(const char *path);
 int song_load(const char *path);
 /* a song saved by an older version (n bytes of it) into s in this layout, its patterns widened: from "CST1"
  * (up to v0.11, PatternV11, from 1), "CST2" (v0.12, PatternV12, from 2) "CST3" (v0.13 .. v0.15, PATTERN_V13_SIZE,
- * from 3), "CST4" (v0.9.0, the steps without their locks, PATTERN_V16_SIZE, from 4) or "CST5" (up to v0.18,
- * PATTERN_V18_SIZE, from 5). The size it has in this layout,
+ * from 3), "CST4" (v0.9.0, the steps without their locks, PATTERN_V16_SIZE, from 4), "CST5" (up to v0.18,
+ * PATTERN_V18_SIZE, from 5), "CST6" (up to v0.21, PATTERN_V21_SIZE, from 6) or "CST7" (v0.22, PATTERN_V22_SIZE, from 7). The size it has in this layout,
  * so the checks for still older versions work on it */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from);
 
