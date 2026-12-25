@@ -28,8 +28,8 @@ BIO_CLOCK := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(B
              $(BIO)/blinkauto.c $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/aring.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO)/uapanel.c
 BIOH   := $(wildcard $(BIO)/*.h)
-SRC    := src/engine.c src/breaks.c src/ui.c src/ui_perform.c src/ui_pattern.c src/ui_chop.c src/ui_bass.c src/ui_mix.c src/ui_song.c src/ui_midi.c src/ui_undo.c src/ui_pads.c src/bounce.c src/songsave.c src/gfx.c src/sampler.c src/route.c $(BIO)/uaroute.c $(BIO)/namepop.c $(BIO)/samplefs.c $(BIO)/padnav.c
-HDR    := src/engine.h src/breaks.h src/ui.h src/ui_int.h src/gfx.h src/sampler.h src/route.h src/font_data.h src/update.h $(BIOH)
+SRC    := src/engine.c src/breaks.c src/ui.c src/ui_perform.c src/ui_pattern.c src/ui_chop.c src/ui_bass.c src/ui_mix.c src/ui_song.c src/ui_midi.c src/ui_undo.c src/ui_pads.c src/bounce.c src/songsave.c $(BIO)/gfx.c src/sampler.c src/route.c $(BIO)/uaroute.c $(BIO)/namepop.c $(BIO)/samplefs.c $(BIO)/padnav.c
+HDR    := src/engine.h src/breaks.h src/ui.h src/ui_int.h src/sampler.h src/route.h src/update.h $(BIOH)
 NET    := lib/brickio/https.c lib/brickio/appupdate.c src/update.c # the self-updater, on the device and in build/cs_update
 CA_H   := build/cacert.h # the CA certificates it checks GitHub with, compiled in (tools/mkcacert.py)
 PLAT   := src/midi.c src/leds.c src/main_trimui.c $(BIO_CLOCK) $(BIO_AUDIO)
@@ -63,9 +63,6 @@ $(SAMPLES): tools/fetch_samples.sh
 $(CA_H): $(APP)/cacert.pem tools/mkcacert.py
 	@mkdir -p build
 	python3 tools/mkcacert.py $< $@
-
-src/font_data.h: tools/mkfont.py
-	python3 tools/mkfont.py /usr/share/fonts/google-noto/NotoSansMono-Bold.ttf $@
 
 # a stand-in for the device's libSDL2-2.0.so.0, to link against (the device has the real one)
 build/sdl2/libSDL2-2.0.so.0: lib/brickio/tools/mksdlstub.py src/main_trimui.c $(BIO_AUDIO)

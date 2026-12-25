@@ -1041,7 +1041,7 @@ SHA-256) into `third_party/mbedtls/` (not committed) and links in statically.
 | `src/ui.c` | What the pages share: the buttons, the header and footer, the groove, the fill, the mute scenes (`src/ui_int.h`) |
 | `src/ui_pattern.c`, `ui_chop.c`, `ui_bass.c`, `ui_mix.c`, `ui_song.c` | Each page: its buttons, its drawing and its footer |
 | `src/ui_midi.c` | The MIDI CCs and their chart |
-| `src/gfx.c`, `src/font_data.h` | Framebuffer drawing and the font |
+| `lib/brickio/gfx.c`, `lib/brickio/gfx_font.h` | Framebuffer drawing and the font (brickio's) |
 | `src/sampler.c` | The sampler: one for each break channel, records its input pair, the output or the link in time, cut and swapped in live |
 | `src/update.c` | Self-update: which release is the app's and which files are yours; the rest is brickio's `appupdate` and `https` |
 | `src/main_trimui.c` | Device entry point (SDL2: video scaled 1.6x, buttons, sticks; audio through brickio, or SDL) |
