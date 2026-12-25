@@ -16,6 +16,21 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New in 0.12: DOUBLE DROP and a talking bass**
+- **DOUBLE DROP** (**B + SELECT** on PERFORM) plays two slots at once: your breaks over another slot's bass, trading every few bars.
+- **The bass talks**: OSC 2 doubles it, FORMANT, VOWEL and TALK put it through a mouth the wobble moves, SHAPE sets the wobble's
+  shape and STEPS gives it a rate for each beat. All off at first, so saved songs sound the same. VOWEL and TALK are CC 12 and 13.
+- **A longer REMIX**: 1/2 bar to 32 bars, played in phrases.
+- **Bounce with stems**: **B + A** on BOUNCE also writes a file for each part that sounded.
+- **MIDI program changes** 1-10 load the slots A-J (`CS_MIDI_PROGRAM=0` in `launch.sh` ignores them).
+
+**Fixed in 0.12**
+- **Songs survive the Brick being switched off.** A save counts only once the card has all of it, and the one before it stays as
+  `.bak`, opened if the song is damaged.
+- A bounce to a card that can't be written says so before it starts, and a finished one is safely on the card.
+- **Fewer dropouts on some USB interfaces**: one that asks for more sound than it sends (a 1010music bluebox, for one) no longer
+  runs the output dry (BrickIO 0.9.7).
+
 **New in 0.11: time-stretch, filter envelopes and LFOs**
 - **FIT: STRETCH** (CHOP) keeps a break in time at its own pitch, and PITCH then moves only the pitch. **GRAIN** goes from SMOOTH
   to fixed sizes down to 6 ms, for the metallic stretch of the old samplers.

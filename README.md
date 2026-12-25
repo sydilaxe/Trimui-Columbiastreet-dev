@@ -25,7 +25,7 @@ beat, a JOURNEY that wanders through your saved patterns with fills between them
 patterns at once, and an ANCHOR to come back to.
 L1 + R1 takes you to the editing pages and back.
 
-**Latest release:** [v0.11.0](../../releases/tag/v0.11.0) · [all releases](../../releases) · each release has this manual as a PDF
+**Latest release:** [v0.12.0](../../releases/tag/v0.12.0) · [all releases](../../releases) · each release has this manual as a PDF
 
 ## Install
 

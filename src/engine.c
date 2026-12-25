@@ -1589,9 +1589,9 @@ static void bass_mod(BassK *k, const int *P)
     k->flt = svf_coef(40.f * exp2f(clampf(oct, -1.f, 8.8f)), 0.6f + P[S_RES] * 0.08f);
 }
 
-/* one oscillator of the bass: a synth wave at dt cycles a sample. pe the 808's pitch envelope, idx GROWL's FM */
 float engine_bass_wobble(void) { return bass.wob; } /* (for the tests) */
 
+/* one oscillator of the bass: a synth wave at dt cycles a sample. pe the 808's pitch envelope, idx GROWL's FM */
 static inline float bass_osc(const BassK *k, double *ph, double dt, float pe, float idx)
 {
     float x;
@@ -2486,7 +2486,6 @@ int engine_double(int slot)
     return 1;
 }
 
-/* the next slot by the order (from cur; -1 none saved). CHAIN: the next entry (its bars in *bars) */
 /* the slots saved, in order, into out; returns how many */
 static int slots_used(int *out)
 {
