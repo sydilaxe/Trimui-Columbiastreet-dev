@@ -54,6 +54,7 @@ static struct {
     int steps;                 /* from the step sequencer: its steps */
     uint32_t mask[NROW + 1];
     StepLock lock[MAX_STEPS]; /* its steps' locks */
+    Mover mv[NMOVE];
 } clip;
 
 static void chan_copy(int v)
@@ -70,6 +71,7 @@ static void chan_copy(int v)
     clip.steps = p->step_seq[v];
     memcpy(clip.mask, p->step_mask[v], sizeof clip.mask);
     memcpy(clip.lock, p->lock[v], sizeof clip.lock);
+    memcpy(clip.mv, p->mv[v], sizeof clip.mv);
     say("%s COPIED  B+R1: PASTE ON A CHANNEL OR A SLOT", voice_names[v]);
 }
 
@@ -95,6 +97,7 @@ static int chan_paste(Pattern *p, int v)
     if ((v == V_BASS) != (clip.v == V_BASS))
         return 2;
     memcpy(p->param[v], clip.param, sizeof clip.param);
+    memcpy(p->mv[v], clip.mv, sizeof clip.mv);
     if (v == V_BASS)
         memcpy(p->riff, clip.riff, sizeof clip.riff), p->riff_n = clip.riff_n;
     return 1;

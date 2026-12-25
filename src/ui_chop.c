@@ -258,6 +258,7 @@ void name_button(int b)
         name_bank = -1, say("NOTHING RENAMED");
 }
 
+int chop_param(void) { return chop_p >= 0 ? chop_p : -1; }
 int ui_naming(void) { return np_is_open(); }
 
 /* the CHOP stop: X / Y cut the channel's break again, live */
@@ -568,5 +569,5 @@ const char *chop_hint(void)
         return held[BTN_B] ? "B+ A or START:NAME IT, MOVE IT" : "X/Y:CUT IT AGAIN, LIVE  A:PLAY  B+A:NAME / MOVE";
     if (chop_p < 0)
         return "^v:PARAMS  X/Y:PICK A SET (OR + NEW)  A:LOAD IT  B:MUTE";
-    return held[BTN_B] ? "B+ <>:COLUMN  X/Y:BIG STEPS  A:KEEP  L1/R1:COPY/PASTE" : "<>:CHANNEL  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
+    return held[BTN_B] ? "B+ <>:COLUMN  A:KEEP  L1/R1:COPY/PASTE  START:MOTION" : "<>:CHANNEL  X/Y:+/-  A:PLAY  B:MUTE  HOLD B:MORE";
 }

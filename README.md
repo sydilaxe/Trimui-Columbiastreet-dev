@@ -234,7 +234,7 @@ The footer shows them for the page you're on; hold B and it shows what B does th
 | B + A | **Keep it**: the pattern into the slot playing (or the slot picked on SONG), a song, CHAIN REC, the anchor on PERFORM, a break's name on CHOP |
 | B + L1 / B + R1 | **Copy / paste** the channel you're on (on SONG, paste into the slot picked; in the SEQUENCER, a step's locks) |
 | B + SELECT | A new rhythm for the cell picked (SELECT alone: a new beat on every channel); on PERFORM, the DOUBLE DROP |
-| B + START | **Open its pop-up**: the deeper settings of what's picked (every channel's STEPS, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
+| B + START | **Open its pop-up**: the deeper settings of what's picked (every channel's STEPS, a channel's MOTION, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
 | R2 + Y | **Clear it**: a slot, a chain entry, a riff note, a step's locks, the groove |
 | R2 + SELECT / START | Undo / redo |
 
@@ -274,6 +274,29 @@ These work on every page:
 | HOME (Brick Pro, MustardOS) | Half time: the tempo halved; press again for the tempo it was |
 | MENU | Quit (when it's let go) |
 | Hold MENU | The audio pop-up, over any page (see below) |
+
+### MOTION
+
+**B + START** on CHOP, BASS or MIX opens the channel's **MOTION**: two modulators that move its settings for you, as
+HI5's do. (On CHOP's CHOP stop it names the break, as before.)
+
+| Row | Does |
+| --- | --- |
+| MOVES | What it moves: LEVEL, PAN, SEND (reverb), or nearly any of the channel's settings. X from OFF takes the setting you had picked on the page |
+| SHAPE | SINE, TRIANGLE, RISE, FALL, SQUARE; **RANDOM** (a new value each time round), **DRIFT** (a slow wander), **PATTERN** (eight values that loop); or **BY** a channel: how loud it is, heard or muted |
+| RATE | 4 bars to 1/32 on the beat, with 11/16, 7/16 and 5/16 to run across the bar, then 0.1 to 25 Hz. BY a channel it is FALL, how slowly it lets go |
+| DEPTH | How far, -100 to +100 % of the setting's range |
+
+Up / down pick a row, left / right the other modulator, L1 / R1 another channel. X / Y change it (B + X / Y in big steps). A
+is the row's shortcut: any setting, new numbers, any rate, or the depth turned round. **R2 + Y** switches the modulator off. B closes.
+
+LEVEL, PAN, SEND and what colours the sound (FILTER, BITS, RATE, COMP, RESO, the bass's CUTOFF, VOWEL and the rest) go on
+moving while it rings. What a hit is made of (SLICE, PITCH, LENGTH, ROLL, the bass's OCTAVE...) is taken as the hit is struck, so it
+can change from hit to hit. The beat's rates follow the song's place, so a pattern plays the same each time. The settings themselves are
+never changed. MOTION is kept with the pattern and its slot, and B + L1 / R1 copy it with its channel.
+
+Some to try: the bass's LEVEL, BY BRK1, at -70 (it ducks under the kick); BRK3's SLICE on a PATTERN at 1/2; BRK4's FILTER on a
+SINE at 7/16; BRK2's PITCH at RANDOM, 1/4, at 20; the bass's VOWEL on DRIFT.
 
 ### The audio pop-up
 

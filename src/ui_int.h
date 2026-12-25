@@ -114,6 +114,12 @@ void padpop_tick(void);
 void draw_padpop(void);
 int rec_hit(int v, int x); /* a slice (a break) or note (the bass) played live, into the steps while REC: 1 if kept */
 void draw_steppop(void);
+/* ui_motion.c: MOTION, B + START on CHOP, BASS and MIX (motpop_is_open in ui.h); target the TG_* to offer first */
+void motpop_open(int v, int target);
+void motpop_button(int b);
+void draw_motpop(void);
+int chop_param(void); /* the param picked on the page, or -1 */
+int bass_param(void);
 void draw_pattern(void);
 const char *pattern_hint(void);
 

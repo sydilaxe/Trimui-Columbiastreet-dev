@@ -15,7 +15,8 @@
  * cells, the chances and the bass's own riff, "CST4" from v0.16 (released as v0.9.0), when they grew the step
  * sequencer, and "CST5" after it, when the steps grew their locks (and Song the chain's tempos, scenes and the choke
  * groups after it), "CST6" from v0.19, when the channels grew the stretch, the filter's envelope and the LFO: older builds then refuse a newer song rather than misread it. An older song loads, brought up to the new layout (song_upgrade) */
-#define SONG_MAGIC 0x36545343u    /* "CST6": NP params a channel */
+#define SONG_MAGIC 0x37545343u    /* "CST7": MOTION */
+#define SONG_MAGIC_V6 0x36545343u /* "CST6": up to v0.12.0, no MOTION */
 #define SONG_MAGIC_V5 0x35545343u /* "CST5": up to v0.18, NP_V18 params a channel */
 #define SONG_MAGIC_V4 0x34545343u /* "CST4": v0.9.0, the steps without their locks */
 #define SONG_MAGIC_V3 0x33545343u /* "CST3": v0.13 .. v0.15 */
@@ -184,12 +185,37 @@ void param_set(int v, int p, int x)
         song.pat.param[v][B_SLICE] = clampi(song.pat.param[v][B_SLICE], 0, param_max(v, B_SLICE));
 }
 
-int brk_range(int v)
+static int range_of(int v, int x)
 {
-    int x = song.pat.param[v][B_RANGE];
     const Bank *b = chan_bank(v);
     int n = song.in_mode[v] == IN_CHOP ? 16 : b && b->nslices > 0 ? b->nslices : 1; /* (CHOP: the input's bar in 16) */
     return x >= RANGE_ALL ? n : x > 16 && x > n ? n : x < 1 ? 1 : x;
+}
+int brk_range(int v) { return range_of(v, song.pat.param[v][B_RANGE]); }
+
+/* MOTION moves any setting but the ones that say what the channel is: its break, its MODE and FIT, the bass's WAVE and
+ * ROOT, and what the LFOs do */
+static int move_target_ok(int v, int t)
+{
+    int p = t - TG_PARAM;
+    if (p < 0)
+        return t >= TG_NONE;
+    if (v == V_BASS)
+        return p < NBASS_P && p != S_WAVE && p != S_ROOT && p != S_SHAPE;
+    return p < NP && p != B_BANK && p != B_MODE && p != B_FIT && p != B_SHAPE && p != B_TO;
+}
+int move_target_next(int v, int t, int dir)
+{
+    int n = TG_PARAM + nparam(v);
+    do
+        t = ((t + dir) % n + n) % n;
+    while (!move_target_ok(v, t));
+    return t;
+}
+const char *move_target_name(int v, int t)
+{
+    static const char *const names[TG_PARAM] = {"-", "LEVEL", "PAN", "SEND"};
+    return t < TG_PARAM ? names[clampi(t, 0, TG_PARAM - 1)] : param_def(v, t - TG_PARAM)->name;
 }
 
 int brk_ranged(int v)
@@ -867,6 +893,107 @@ typedef struct {
 } BrkCh;
 
 static BrkCh brk[NBRK];
+
+/* ---------------------------------------------------------------- MOTION (after HI5's) */
+
+#define MOD_N 16 /* samples between looks: here, and the LFOs' */
+static double mod_pos; /* the LFOs' and the modulators' place in the song in 16ths, going on while it is stopped */
+static double mv_sec;  /* for the rates in Hz */
+static float mv_pk[NV]; /* each channel's loudest since the last look, before its level: what FOLLOW follows */
+static float mv_env[NV][NMOVE], mv_out[NV][NMOVE]; /* FOLLOW's envelope; the value, with a step's edge rounded off */
+static int mv_p[NV][NP];   /* a moving channel's settings as they stand, never the song's own */
+static float mv_f[NV][NP]; /* and between whole numbers, for what glides */
+
+static int move_on(int v) { return song.pat.mv[v][0].target || song.pat.mv[v][1].target; }
+static int moves(int v, int t) { return song.pat.mv[v][0].target == t || song.pat.mv[v][1].target == t; }
+
+static float move_now(int v, int k, double pos)
+{
+    const Mover *m = &song.pat.mv[v][k];
+    return m->shape >= SH_FOLLOW ? mv_env[v][k] : move_shape(m, move_cycles(m, pos, mv_sec));
+}
+
+/* what the channel's modulators add to a setting of the mix */
+static float move_add(int v, int target, const float *x)
+{
+    float a = 0.f;
+    for (int k = 0; k < NMOVE; k++)
+        if (song.pat.mv[v][k].target == target)
+            a += x[k] * song.pat.mv[v][k].depth;
+    return a;
+}
+
+/* LEVEL's factor on the fader */
+static float move_level(int v)
+{
+    float at = (float)song.vol[v], add = move_add(v, TG_LEVEL, mv_out[v]);
+    if (at <= 0.f || add == 0.f)
+        return 1.f;
+    float r = clampf(at + add, 0.f, 100.f) / at;
+    return r * r;
+}
+
+/* channel v's settings with its modulators at x[], into mv_p and mv_f */
+static void move_params(int v, const float *x)
+{
+    int n = nparam(v);
+    for (int p = 0; p < n; p++)
+        mv_f[v][p] = (float)(mv_p[v][p] = song.pat.param[v][p]);
+    for (int k = 0; k < NMOVE; k++) {
+        const Mover *m = &song.pat.mv[v][k];
+        int p = m->target - TG_PARAM;
+        if (p < 0 || p >= n)
+            continue;
+        int lo = param_min(v, p), hi = param_max(v, p);
+        if (v < NBRK && p == B_RANGE) {
+            int all = range_of(v, RANGE_ALL);
+            hi = all > 16 ? all : 16;
+            if (mv_p[v][p] > hi)
+                mv_f[v][p] = (float)hi;
+        }
+        else if (v == V_BASS && p == S_LEN) {
+            if (mv_p[v][p] >= hi) /* HOLD holds */
+                continue;
+            hi--;
+        }
+        mv_f[v][p] = clampf(mv_f[v][p] + x[k] * m->depth / 100.f * (float)(lo < 0 ? hi : hi - lo), (float)lo, (float)hi);
+        mv_p[v][p] = (int)lrintf(mv_f[v][p]);
+    }
+}
+
+/* the settings a hit on channel v is struck with, now: the song's, or as its modulators have them */
+static const int *hit_params(int v)
+{
+    if (!move_on(v))
+        return song.pat.param[v];
+    float x[NMOVE];
+    double pos = live.playing ? engine_position() : mod_pos;
+    for (int k = 0; k < NMOVE; k++)
+        x[k] = song.pat.mv[v][k].target ? move_now(v, k, pos) : 0.f;
+    move_params(v, x);
+    return mv_p[v];
+}
+
+/* every MOD_N samples: the modulators on. What goes on moving follows mv_out */
+static void move_tick(void)
+{
+    mv_sec += MOD_N / (double)sr;
+    for (int v = 0; v < NV; v++) {
+        for (int k = 0; k < NMOVE; k++) {
+            const Mover *m = &song.pat.mv[v][k];
+            if (!m->target) {
+                live.move_out[v][k] = mv_out[v][k] = mv_env[v][k] = 0.f;
+                continue;
+            }
+            if (m->shape >= SH_FOLLOW)
+                mv_env[v][k] = fmaxf(fminf(1.f, mv_pk[m->shape - SH_FOLLOW]), mv_env[v][k] * expf(-MOD_N / (sr * move_release(m))));
+            float x = move_now(v, k, mod_pos);
+            mv_out[v][k] += (x - mv_out[v][k]) * (move_stepped(m) || m->shape >= SH_FOLLOW ? 0.2f : 1.f);
+            live.move_out[v][k] = mv_out[v][k];
+        }
+    }
+    memset(mv_pk, 0, sizeof mv_pk);
+}
 static float sps; /* samples per 16th */
 
 static void head_release(Head *h)
@@ -1031,7 +1158,7 @@ static void brk_play_ex(int v, int slice, int rev, float semis, float vel, int g
             }
     slice = ((slice % b->nslices) + b->nslices) % b->nslices;
     note_out(v, slice, vel, 1.0);
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     int im = song.in_mode[v];
     c->env = vel; /* (with the input through the channel too: the hits play its filter) */
     if (im == IN_THRU) { /* the input plays all the time; the hit plays nothing */
@@ -1139,9 +1266,9 @@ static void brk_play(int v, int slice, int rev, float semis, float vel)
 
 static int brk_pick(int v, int step)
 {
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     const Bank *b = chan_bank(v);
-    int n = b ? b->nslices : 1, r = brk_range(v);
+    int n = b ? b->nslices : 1, r = range_of(v, P[B_RANGE]);
     switch (P[B_MODE]) {
     case MODE_WALK: return P[B_SLICE] + (brk[v].walk++ % r);
     case MODE_GRID: return song.in_mode[v] == IN_CHOP ? step % 16 : b ? bank_slice_at(b, step) : 0;
@@ -1287,7 +1414,7 @@ static float energy_ghost(int v, int s, float g, float gv)
 static void brk_trigger(int v, int flags, int step)
 {
     BrkCh *c = &brk[v];
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     const Bank *b = chan_bank(v);
     if (!b)
         return;
@@ -1345,7 +1472,7 @@ static void brk_trigger(int v, int flags, int step)
 static void brk_ghost(int v, float vel)
 {
     BrkCh *c = &brk[v];
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     if (!chan_bank(v) || c->rat_left > 0 || (P[B_MODE] == MODE_GRID && c->h[0].on && c->h[0].rel >= 1.f))
         return;
     brk_play_ex(v, live.slice[v], 0, (float)P[B_PITCH], vel * step_gain, 0);
@@ -1414,12 +1541,9 @@ static inline float head_tick(Head *h, float lx, const float *rg, float trim, do
     return x * g;
 }
 
-/* the LFOs' place in the song in 16ths, and on from where it stopped while it doesn't play; moved every MOD_N
- * samples (mod_n), as the filters they and the envelopes move are */
-#define MOD_N 16
+/* the LFOs and the filters they and the envelopes move, every MOD_N samples (mod_n) */
 #define ENV_OCT 6.f /* how far ENV and the LFO move a filter at their most, in octaves */
 #define LFO_OCT 3.f
-static double mod_pos;
 static unsigned mod_n;
 
 /* -1..1 */
@@ -1467,7 +1591,7 @@ static float note_hz(int note) { return 440.f * powf(2.f, (note - 69) / 12.f); }
 
 static void bass_note(int note, int legato_ok, int slide)
 {
-    const int *P = song.pat.param[V_BASS];
+    const int *P = hit_params(V_BASS);
     float hz = note_hz(note);
     float lt = log2f(hz);
     float glide_ms = slide ? 120.f : P[S_GLIDE] * 1.5f;
@@ -1510,7 +1634,7 @@ static void bass_rest(void)
 
 static void bass_trigger(int flags, int step)
 {
-    const int *P = song.pat.param[V_BASS];
+    const int *P = hit_params(V_BASS);
     int off = riff_note(P[S_RIFF], bass.riff_pos);
     bass.riff_pos++;
     if (lk_pitch) /* a step's own note, from the root (the riff's note, or rest, left out) */
@@ -1590,11 +1714,11 @@ typedef struct {
 } BassK;
 
 /* the wobble's rate now: WOBBLE's, or this beat's of STEPS */
-static int bass_rate(const int *P)
+static int bass_rate(const float *P)
 {
-    int s = clampi(P[S_STEPS], 0, NBSTEPS - 1);
+    int s = clampi((int)P[S_STEPS], 0, NBSTEPS - 1);
     if (!s)
-        return P[S_WOBBLE];
+        return (int)P[S_WOBBLE];
     int64_t beat = (int64_t)floor(mod_pos / 4.0);
     if (s < NBSTEPS - 1)
         return steps_rate[s - 1][beat & 3];
@@ -1616,9 +1740,9 @@ static void bass_mouth(BassK *k, float x)
 }
 
 /* every MOD_N samples: its filter where its envelope and wobble have it */
-static void bass_mod(BassK *k, const int *P)
+static void bass_mod(BassK *k, const float *P)
 {
-    float w = lfo_at(clampi(P[S_SHAPE], 0, NSHAPE - 1), bass_rate(P));
+    float w = lfo_at(clampi((int)P[S_SHAPE], 0, NSHAPE - 1), bass_rate(P));
     bass.wob = P[S_SHAPE] ? bass.wob + (w - bass.wob) * k->wob_k : w; /* (a square's edges rounded: no clicks) */
     if (k->formant > 0.f)
         bass_mouth(k, P[S_VOWEL] / 100.f + 0.5f * P[S_TALK] / 100.f * bass.wob);
@@ -1918,7 +2042,7 @@ static void brk_fill_hit(int v, int tag, float vel, int flam, int pair)
     int slice = clampi(P[B_SLICE], 0, b->nslices - 1);
     if (!(b->tag[slice] & tag) && bank_find_tag(b, tag, 0) >= 0)
         slice = bank_find_tag(b, tag, 0);
-    float semis = (float)P[B_PITCH];
+    float semis = (float)hit_params(v)[B_PITCH];
     brk_play_ex(v, slice, 0, semis, flam ? 0.3f : vel, 0);
     c->rat_left = flam || pair;
     if (c->rat_left) {
@@ -1972,7 +2096,7 @@ static int remix_play(int v, int s, int flags)
     int i = s & 15;
     unsigned seed = (unsigned)live.remix_seed;
     float h = groove_hash(v, i, seed), h2 = groove_hash(v, i, seed ^ 0x7f4a7c15u);
-    float semis = (float)P[B_PITCH];
+    float semis = (float)hit_params(v)[B_PITCH];
     if (s == live.remix_roll && (flags == TRIG_HIT || !flags)) {
         /* three 48ths swelling into the hit, or softer as a pickup */
         int slice = flags ? ((brk_pick(v, s) % b->nslices) + b->nslices) % b->nslices : live.slice[v];
@@ -2448,6 +2572,7 @@ static void chan_copy(Pattern *dst, const Pattern *src, int v)
     memcpy(dst->step_mask[v], src->step_mask[v], sizeof dst->step_mask[v]);
     dst->step_seq[v] = src->step_seq[v];
     memcpy(dst->lock[v], src->lock[v], sizeof dst->lock[v]);
+    memcpy(dst->mv[v], src->mv[v], sizeof dst->mv[v]);
     if (v == V_BASS) {
         memcpy(dst->riff, src->riff, sizeof dst->riff);
         dst->riff_n = src->riff_n;
@@ -2775,7 +2900,7 @@ static void rep_step(int s)
         if (!b || b->nslices < 1)
             return;
         int sl = ((rep_note - NOTE_SLICE0) % b->nslices + b->nslices) % b->nslices;
-        float semis = (float)song.pat.param[v][B_PITCH], vel = 110.f / 127.f;
+        float semis = (float)hit_params(v)[B_PITCH], vel = 110.f / 127.f;
         brk_play(v, sl, 0, semis, vel);
         c->rat_left = 0;
         if (two)
@@ -2875,7 +3000,7 @@ static unsigned chops_mask(int snare, int kick)
 static void chops_step(int v, int s, int flags, int to, unsigned seed)
 {
     BrkCh *c = &brk[v];
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     const Bank *b = chan_bank(v);
     if (!b || b->nslices < 1)
         return;
@@ -3285,7 +3410,7 @@ void engine_audition_note(int note)
     sps = sr * 15.f / song.bpm;
     bass.soft = 0.f;
     bass_note(clampi(note, 12, 127), 0, 0);
-    if (song.pat.param[V_BASS][S_LEN] >= 17)
+    if (hit_params(V_BASS)[S_LEN] >= 17)
         bass.gate_left = (long)(4 * sps);
     live.trig_count[V_BASS]++;
 }
@@ -3294,11 +3419,11 @@ void engine_audition(int v)
 {
     sps = sr * 15.f / song.bpm;
     if (v == V_BASS) {
-        const int *P = song.pat.param[V_BASS];
+        const int *P = hit_params(V_BASS);
         engine_audition_note(12 * (P[S_OCT] + 1) + P[S_ROOT]);
         return;
     }
-    const int *P = song.pat.param[v];
+    const int *P = hit_params(v);
     brk_play(v, P[B_SLICE], 0, (float)P[B_PITCH], 1.f);
     live.trig_count[v]++;
 }
@@ -3378,7 +3503,7 @@ static int notes_play(int n, int frames)
             continue;
         }
         if (vel > 0 && !stale) {
-            brk_play(v, note - NOTE_SLICE0, 0, (float)song.pat.param[v][B_PITCH], vel / 127.f);
+            brk_play(v, note - NOTE_SLICE0, 0, (float)hit_params(v)[B_PITCH], vel / 127.f);
             live.trig_count[v]++;
         }
     }
@@ -3437,14 +3562,15 @@ typedef struct {
     int comp_on;
     float gL, gR, send;
     /* the envelope and the LFO; to is what the LFO moves, or -1 */
-    int mod, to;
+    int mod, to, pans; /* pans: something moves the pan */
+    float level;       /* MOTION's on the fader */
     float hz, res, hold0, gain, pan, env_k;
 } BrkK;
 
 /* every MOD_N samples: channel v's filter, pitch, level, pan and rate where its envelope and LFO have them */
-static void brk_mod(BrkCh *c, BrkK *k, const int *P)
+static void brk_mod(BrkCh *c, BrkK *k, const float *P)
 {
-    float d = P[B_DEPTH] / 100.f, x = k->to >= 0 ? lfo_at(P[B_SHAPE], P[B_LFO]) : 0.f;
+    float d = P[B_DEPTH] / 100.f, x = k->to >= 0 ? lfo_at((int)P[B_SHAPE], (int)P[B_LFO]) : 0.f;
     if (k->flt_on) {
         float oct = c->env * P[B_ENV] / 100.f * ENV_OCT + (k->to == TO_FILTER ? x * d * LFO_OCT : 0.f);
         float hz = k->hz * exp2f(oct);
@@ -3452,6 +3578,7 @@ static void brk_mod(BrkCh *c, BrkK *k, const int *P)
     }
     c->pm = k->to == TO_PITCH ? exp2f(x * d * d) : 1.0; /* an octave at the most; a vibrato low down */
     c->lev_to = k->to == TO_LEVEL ? 1.f - d * (0.5f - 0.5f * x) : 1.f;
+    c->lev_to *= k->level;
     c->pan_to = k->to == TO_PAN ? clampf(k->pan + x * d, -1.f, 1.f) : k->pan;
     if (k->to == TO_CRUSH)
         k->hold = k->hold0 * exp2f(d * (2.f + 2.f * x));
@@ -3540,63 +3667,115 @@ static void render_levels(Render *rn)
     }
 }
 
+/* a break channel's settings: P as MOTION may have them (whole and between), mv its modulators on */
+static void brk_setup(Render *rn, int v, const float *P, int mv)
+{
+    BrkK *k = &rn->bk[v];
+    float t = P[B_TONE];
+    k->to = P[B_DEPTH] ? clampi((int)P[B_TO], 0, NTO - 1) : -1;
+    k->mod = P[B_ENV] || k->to >= 0 || mv;
+    k->pans = k->to == TO_PAN || (mv && moves(v, TG_PAN));
+    k->flt_on = t != 0 || P[B_ENV] || P[B_RESO] || k->to == TO_FILTER ||
+                (mv && moves(v, TG_PARAM + B_TONE)); /* (going through 0: the filter stays in) */
+    k->hp = t > 0;
+    k->res = 0.9f + 9.f * (P[B_RESO] / 100.f) * (P[B_RESO] / 100.f);
+    k->hz = t > 0 ? 20.f * powf(4000.f / 20.f, t / 50.f) : 18000.f * powf(150.f / 18000.f, -t / 50.f);
+    if (k->flt_on)
+        k->flt = svf_coef(k->hz, k->res);
+    k->env_k = expf(-3.f / (decay_ms((int)P[B_DECAY]) * 0.001f * sr)); /* 5% left after DECAY */
+    k->gain = rn->gain[v];
+    k->pan = rn->clk_out ? 0.f : song.pan[v] / 100.f;
+    k->level = 1.f;
+    if (!k->mod)
+        brk[v].pm = 1.0, brk[v].lev = 1.f, brk[v].pan = k->pan;
+    k->hold = k->hold0 = P[B_RATE] ? powf(2.f, P[B_RATE] / 8.f) : 1.f;
+    k->one_bit = P[B_BITS] <= 1;
+    k->q = P[B_BITS] >= 24 ? 0.f : (float)(1 << ((int)P[B_BITS] - 1));
+    k->iq = k->q > 0.f ? 1.f / k->q : 0.f;
+    k->comp_on = P[B_COMP] > 0;
+    k->comp = comp_coef((int)P[B_COMP], 36.f, 8.f, 2.f, 80.f);
+    k->gL = rn->gL[v];
+    k->gR = rn->gR[v];
+    k->send = song.send[v] / 100.f;
+    /* DUB: the remix throws its snare into the reverb */
+    if (live.remix_to > 0 && live.remix_style == RST_DUB && v == live.remix_snare && next_step > live.remix_from)
+        k->send = fmaxf(k->send, clampi(60 + 20 * song.remix_space, 20, 100) / 100.f);
+    if (!mv)
+        return;
+    if (P[B_BITS] > 1.f && P[B_BITS] < 24.f) /* gliding between the bits */
+        k->q = exp2f(P[B_BITS] - 1.f), k->iq = 1.f / k->q, k->one_bit = 0;
+    k->level = move_level(v);
+    k->pan = rn->clk_out ? 0.f : clampf(k->pan + move_add(v, TG_PAN, mv_out[v]) / 100.f, -1.f, 1.f);
+    k->send = clampf(k->send + move_add(v, TG_SEND, mv_out[v]) / 100.f, 0.f, 1.f);
+}
+
+/* the settings as numbers */
+static const float *params_f(const int *P, float *f)
+{
+    for (int i = 0; i < NP; i++)
+        f[i] = (float)P[i];
+    return f;
+}
+
 /* the break channels' settings */
 static void render_breaks(Render *rn)
 {
-    for (int v = 0; v < NBRK; v++) {
-        const int *P = song.pat.param[v];
-        BrkK *k = &rn->bk[v];
-        int t = P[B_TONE];
-        k->to = P[B_DEPTH] ? clampi(P[B_TO], 0, NTO - 1) : -1;
-        k->mod = P[B_ENV] || k->to >= 0;
-        k->flt_on = t != 0 || P[B_ENV] || P[B_RESO] || k->to == TO_FILTER;
-        k->hp = t > 0;
-        k->res = 0.9f + 9.f * (P[B_RESO] / 100.f) * (P[B_RESO] / 100.f);
-        k->hz = t > 0 ? 20.f * powf(4000.f / 20.f, t / 50.f) : 18000.f * powf(150.f / 18000.f, -t / 50.f);
-        if (k->flt_on)
-            k->flt = svf_coef(k->hz, k->res);
-        k->env_k = expf(-3.f / (decay_ms(P[B_DECAY]) * 0.001f * sr)); /* 5% left after DECAY */
-        k->gain = rn->gain[v];
-        k->pan = rn->clk_out ? 0.f : song.pan[v] / 100.f;
-        if (!k->mod)
-            brk[v].pm = 1.0, brk[v].lev = 1.f, brk[v].pan = k->pan;
-        k->hold = k->hold0 = P[B_RATE] ? powf(2.f, P[B_RATE] / 8.f) : 1.f;
-        k->one_bit = P[B_BITS] <= 1;
-        k->q = P[B_BITS] >= 24 ? 0.f : (float)(1 << (P[B_BITS] - 1));
-        k->iq = k->q > 0.f ? 1.f / k->q : 0.f;
-        k->comp_on = P[B_COMP] > 0;
-        k->comp = comp_coef(P[B_COMP], 36.f, 8.f, 2.f, 80.f);
-        k->gL = rn->gL[v];
-        k->gR = rn->gR[v];
-        k->send = song.send[v] / 100.f;
-        /* DUB: the remix throws its snare into the reverb */
-        if (live.remix_to > 0 && live.remix_style == RST_DUB && v == live.remix_snare && next_step > live.remix_from)
-            k->send = fmaxf(k->send, clampi(60 + 20 * song.remix_space, 20, 100) / 100.f);
-    }
+    float f[NP];
+    for (int v = 0; v < NBRK; v++)
+        brk_setup(rn, v, params_f(song.pat.param[v], f), 0);
 }
 
+static float bass_lev = 1.f, bass_lev_to = 1.f; /* MOTION on the bass's LEVEL, followed within 2 ms */
+
 /* the bass's */
-static void render_bass(Render *rn)
+static void bass_setup(Render *rn, const float *P, int mv)
 {
     BassK *bq = &rn->bq;
-    const int *P = song.pat.param[V_BASS];
-    bq->wave = P[S_WAVE];
+    bq->wave = (int)P[S_WAVE];
     bq->width = P[S_WIDTH] / 100.f;
     bq->drive = 1.f + P[S_DRIVE] * 0.03f;
     bq->drive_norm = 1.f / softclip(bq->drive);
     bq->flt = svf_coef(40.f * powf(2.f, P[S_CUT] / 100.f * 7.5f), 0.6f + P[S_RES] * 0.08f);
-    bq->osc2 = osc2_ratio[clampi(P[S_OSC2], 0, NOSC2 - 1)];
+    bq->osc2 = osc2_ratio[clampi((int)P[S_OSC2], 0, NOSC2 - 1)];
     bq->formant = P[S_FORMANT] / 100.f;
-    bq->steps = clampi(P[S_STEPS], 0, NBSTEPS - 1);
+    bq->steps = clampi((int)P[S_STEPS], 0, NBSTEPS - 1);
     bq->low = svf_coef(140.f, 0.7f);
     bq->wob_k = 1.f - expf(-MOD_N / (0.003f * sr));
-    bq->mod = P[S_ENV] || P[S_DEPTH] || P[S_FORMANT] || P[S_STEPS];
-    bq->env_k = expf(-3.f / (decay_ms(P[S_DECAY]) * 0.001f * sr));
+    bq->mod = P[S_ENV] || P[S_DEPTH] || P[S_FORMANT] || P[S_STEPS] || mv;
+    bq->env_k = expf(-3.f / (decay_ms((int)P[S_DECAY]) * 0.001f * sr));
     bq->att_k = 1.f - expf(-1.f / (0.002f * sr));
     int rings = bq->wave == WAVE_808 || bq->wave >= NWAVE_SYNTH;
     bq->rel_k = 1.f - expf(-1.f / ((rings ? 0.12f : 0.04f) * sr));
     bq->lfo_inc = song.bpm / 60.f * 2.f / sr; /* 1/8 note wobble */
     rn->bass_send = song.send[V_BASS] / 100.f;
+    if (!mv)
+        return;
+    float pan = rn->clk_out ? 0.f : clampf((song.pan[V_BASS] + move_add(V_BASS, TG_PAN, mv_out[V_BASS])) / 100.f, -1.f, 1.f);
+    rn->gL[V_BASS] = rn->gain[V_BASS] * sqrtf(0.5f * (1.f - pan));
+    rn->gR[V_BASS] = rn->gain[V_BASS] * sqrtf(0.5f * (1.f + pan));
+    rn->bass_send = clampf(rn->bass_send + move_add(V_BASS, TG_SEND, mv_out[V_BASS]) / 100.f, 0.f, 1.f);
+    bass_lev_to = move_level(V_BASS);
+}
+
+static void render_bass(Render *rn)
+{
+    float f[NP];
+    bass_lev_to = 1.f;
+    bass_setup(rn, params_f(song.pat.param[V_BASS], f), 0);
+}
+
+/* MOTION's channels as they stand, from the settings and mv_out: the first sample of a block, and every MOD_N */
+static void move_setup(Render *rn)
+{
+    for (int v = 0; v < NV; v++) {
+        if (!move_on(v))
+            continue;
+        move_params(v, mv_out[v]);
+        if (v < NBRK)
+            brk_setup(rn, v, mv_f[v], 1);
+        else
+            bass_setup(rn, mv_f[v], 1);
+    }
 }
 
 /* the reverb's, the bus's, and what the L2 sweep, the stick and the punch-in effects do to it */
@@ -3705,6 +3884,7 @@ static inline void brk_tick(Render *rn, int v, int n, float lx, int mod_tick, fl
 {
     BrkCh *c = &brk[v];
     BrkK *k = &rn->bk[v];
+    float pf[NP];
     if (c->rat_left > 0 && --c->rat_cd <= 0) {
         c->rat_left--;
         c->rat_cd = c->rat_int;
@@ -3716,7 +3896,7 @@ static inline void brk_tick(Render *rn, int v, int n, float lx, int mod_tick, fl
     int im = song.in_mode[v], thru = rn->in[v] && (im == IN_THRU || im == IN_DUCK);
     if (k->mod) {
         if (mod_tick)
-            brk_mod(c, k, song.pat.param[v]);
+            brk_mod(c, k, move_on(v) ? mv_f[v] : params_f(song.pat.param[v], pf));
         c->env *= k->env_k;
     }
     int rings = k->res > 0.9f && fabsf(c->flt.ic1) + fabsf(c->flt.ic2) > 1e-4f; /* (RESO, after the hit) */
@@ -3726,12 +3906,13 @@ static inline void brk_tick(Render *rn, int v, int n, float lx, int mod_tick, fl
         return;
     }
     float x = brk_sound(rn, v, lx, im, thru);
+    mv_pk[v] = fmaxf(mv_pk[v], fabsf(x));
     float pL = k->gL, pR = k->gR;
     if (k->mod) {
         c->lev += (c->lev_to - c->lev) * 0.01f;
         c->pan += (c->pan_to - c->pan) * 0.01f;
         x *= c->lev;
-        if (k->to == TO_PAN && !rn->clk_out) {
+        if (k->pans && !rn->clk_out) {
             pL = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f - c->pan));
             pR = k->gain * sqrtf(0.5f * fmaxf(0.f, 1.f + c->pan));
         }
@@ -3762,21 +3943,29 @@ static inline void brk_tick(Render *rn, int v, int n, float lx, int mod_tick, fl
 static inline void bass_lane_tick(Render *rn, int mod_tick, float *stem, Frame *f)
 {
     BassK *bq = &rn->bq;
+    float pf[NP];
     if (bass.rat_left > 0 && --bass.rat_cd <= 0) {
         bass.rat_left--;
         bass.rat_cd = bass.rat_int;
         out_ok = live.playing;
         bass_note(bass.rat_note, 0, 0);
         out_ok = 0;
-        if (song.pat.param[V_BASS][S_LEN] < 17)
+        if (hit_params(V_BASS)[S_LEN] < 17)
             bass.gate_left = bass.rat_int * 3 / 4;
     }
     if (bq->mod) {
         if (mod_tick)
-            bass_mod(bq, song.pat.param[V_BASS]);
+            bass_mod(bq, move_on(V_BASS) ? mv_f[V_BASS] : params_f(song.pat.param[V_BASS], pf));
         bass.fenv *= bq->env_k;
     }
     float b = bass_tick(bq);
+    mv_pk[V_BASS] = fmaxf(mv_pk[V_BASS], 2.f * fabsf(b)); /* (it plays at half) */
+    if (bass_lev != 1.f || bass_lev_to != 1.f) {
+        bass_lev += (bass_lev_to - bass_lev) * 0.01f;
+        if (bass_lev_to == 1.f && fabsf(bass_lev - 1.f) < 1e-4f)
+            bass_lev = 1.f;
+        b *= bass_lev;
+    }
     if (stem) {
         stem[3 * V_BASS] = b * rn->gain[V_BASS] * STEM_HEAD;
         stem[3 * V_BASS + 1] = b * rn->gL[V_BASS] * STEM_PAIR;
@@ -3966,9 +4155,13 @@ void engine_render_mc(int16_t *out, float *stems, unsigned leave, int frames)
             note_n = notes_play(n, frames);
         step_tick();
         int mod_tick = !(mod_n++ % MOD_N);
-        if (mod_tick)
+        if (mod_tick) {
             mod_pos = live.playing ? live.step + 1.0 - step_phase / sps : mod_pos + MOD_N / (double)sps;
+            move_tick();
+        }
         mod_tick |= !n; /* (a block starts from the settings) */
+        if (mod_tick)
+            move_setup(rn);
         Frame f = {0};
         float bnc_st[STEM_W], *stem = stems ? stems + (size_t)n * STEM_W : bnc_state == BNC_REC && bnc_stem[0] ? bnc_st : NULL;
         if (stem)
@@ -4236,6 +4429,14 @@ void song_clamp(void)
                 p->skip[v][r] = (uint8_t)clampi(p->skip[v][r], 0, 99);
         }
         p->acc_depth[v] = (uint8_t)clampi(p->acc_depth[v], 0, 100);
+        for (int k = 0; k < NMOVE; k++) {
+            Mover *m = &p->mv[v][k];
+            m->shape = (uint8_t)clampi(m->shape, 0, NMSHAPE - 1);
+            m->rate = (uint8_t)clampi(m->rate, 0, NRATE - 1);
+            if (!move_target_ok(v, m->target))
+                m->target = TG_NONE;
+            m->depth = (int8_t)clampi(m->depth, -100, 100);
+        }
         for (int i = 0; i < MAX_STEPS; i++) {
             p->lock[v][i].skip = (uint8_t)clampi(p->lock[v][i].skip, 0, 95);
             if (p->lock[v][i].pitch)
@@ -4541,7 +4742,7 @@ static int song_whole(const char *path)
     int ok = fread(hdr, sizeof hdr, 1, f) == 1 && stat(path, &st) == 0;
     fclose(f);
     return ok && (hdr[0] == SONG_MAGIC || hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 ||
-                  hdr[0] == SONG_MAGIC_V4 || hdr[0] == SONG_MAGIC_V5) &&
+                  hdr[0] == SONG_MAGIC_V4 || (hdr[0] == SONG_MAGIC_V5 || hdr[0] == SONG_MAGIC_V6)) &&
            (uint64_t)st.st_size >= (uint64_t)hdr[1] + sizeof(Names) * (1 + NSLOT_V4);
 }
 
@@ -4580,7 +4781,7 @@ int song_save(const char *path)
     return song_write(path, &song);
 }
 
-/* a song in an older layout ("CST1", from 1, to "CST5", from 5: engine.h) into s in this one, n bytes of it, what is
+/* a song in an older layout ("CST1", from 1, to "CST6", from 6: engine.h) into s in this one, n bytes of it, what is
  * new off (0, or a param's default). Returns the size the song has in this layout, so the checks for older versions still work */
 size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
 {
@@ -4588,11 +4789,12 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
                            : from == 2 ? sizeof(PatternV12)
                            : from == 3 ? PATTERN_V13_SIZE
                            : from == 4 ? PATTERN_V16_SIZE
-                                       : PATTERN_V18_SIZE;
+                           : from == 5 ? PATTERN_V18_SIZE
+                                       : PATTERN_V21_SIZE;
     /* an old pattern: its cells, np_old params a channel, then from its mutes on as now, so far */
-    const int np_old = from == 1 ? NP_V11 : NP_V18;
+    const int np_old = from == 1 ? NP_V11 : from <= 5 ? NP_V18 : NP, np_bass = from <= 5 ? NBASS_P_V18 : NP;
     const size_t rest = from <= 2 ? sizeof s->pat.mute : (from == 3 ? offsetof(Pattern, step_mask)
-                                                          : from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern)) -
+                                                          : from == 4 ? offsetof(Pattern, lock) : offsetof(Pattern, mv)) -
                                                              offsetof(Pattern, mute);
     unsigned char *out = (unsigned char *)s;
     size_t o = 0, w = 0;     /* where in the old song, and in s */
@@ -4610,13 +4812,13 @@ size_t song_upgrade(const unsigned char *in, size_t n, Song *s, int from)
     do {                                                               \
         const unsigned char *p_ = in + o;                              \
         for (int v_ = 0; v_ < NV; v_++)                                \
-            for (int q_ = v_ == V_BASS ? NBASS_P_V18 : np_old; q_ < NP; q_++) \
+            for (int q_ = v_ == V_BASS ? np_bass : np_old; q_ < NP; q_++) \
                 (dst)->param[v_][q_] = param_def(v_, q_)->def;         \
         if (o + old_pat <= n) {                                        \
             memcpy((dst)->cell, p_, sizeof (dst)->cell);               \
             p_ += sizeof (dst)->cell;                                  \
             for (int v_ = 0; v_ < NV; v_++, p_ += np_old * sizeof(int)) \
-                memcpy((dst)->param[v_], p_, (v_ == V_BASS ? NBASS_P_V18 : np_old) * sizeof(int)); \
+                memcpy((dst)->param[v_], p_, (v_ == V_BASS ? np_bass : np_old) * sizeof(int)); \
             memcpy((dst)->mute, p_, rest);                             \
         }                                                              \
         o += old_pat, w += sizeof(Pattern);                            \
@@ -4656,8 +4858,8 @@ static int song_read_one(const char *path, Song *s, Names *nm)
     memset(nm, 0, sizeof(Names) * (1 + NSLOT));
     int ok = fread(hdr, sizeof hdr, 1, f) == 1;
     if (ok && (hdr[0] == SONG_MAGIC_V1 || hdr[0] == SONG_MAGIC_V2 || hdr[0] == SONG_MAGIC_V3 || hdr[0] == SONG_MAGIC_V4 ||
-               hdr[0] == SONG_MAGIC_V5)) {
-        /* up to v0.18: read as it was saved, then each pattern widened */
+               (hdr[0] == SONG_MAGIC_V5 || hdr[0] == SONG_MAGIC_V6))) {
+        /* up to v0.12.0: read as it was saved, then each pattern widened */
         static unsigned char raw[sizeof *s];
         ok = hdr[1] >= sizeof hdr && hdr[1] <= sizeof raw && fseek(f, 0, SEEK_SET) == 0 &&
              fread(raw, hdr[1], 1, f) == 1;
@@ -4668,7 +4870,8 @@ static int song_read_one(const char *path, Song *s, Names *nm)
                                             : hdr[0] == SONG_MAGIC_V2 ? 2
                                             : hdr[0] == SONG_MAGIC_V3 ? 3
                                             : hdr[0] == SONG_MAGIC_V4 ? 4
-                                                                      : 5);
+                                            : hdr[0] == SONG_MAGIC_V5 ? 5
+                                                                      : 6);
         ok = ok && fseek(f, (long)at, SEEK_SET) == 0;
     }
     else {
@@ -4927,6 +5130,8 @@ void engine_init(int sample_rate)
     }
     memset(brk, 0, sizeof brk);
     memset(&bass, 0, sizeof bass);
+    memset(mv_env, 0, sizeof mv_env), memset(mv_out, 0, sizeof mv_out), memset(mv_pk, 0, sizeof mv_pk);
+    mv_sec = 0.0, bass_lev = 1.f;
     for (int v = 0; v < NBRK; v++)
         live.play_pos[v] = -1.f;
     live.fx = -1;

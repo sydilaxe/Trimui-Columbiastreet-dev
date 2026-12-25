@@ -92,6 +92,7 @@ int ui_scene_on(void);    /* the mute scene switched on (0 M1, 1 M2), or -1 */
 int songpop_is_open(void); /* a SONG page pop-up (MIDI, or FILL & REMIX) is up */
 int steppop_is_open(void); /* a pop-up of steps is up: STEPS (every channel's HIT steps) or a channel's SEQUENCER */
 int steps_is_open(void);   /* STEPS (ui_steps.c) */
+int motpop_is_open(void);  /* MOTION is up */
 int padpop_is_open(void);  /* the PADS pop-up (L2 + R1) is up */
 int ui_rec(void);          /* REC is on: pads and MIDI notes go into the steps as it plays */
 void ui_rec_note(int ch, int note); /* a MIDI note on (channel 0-4), played already: into the steps while REC */

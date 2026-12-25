@@ -62,7 +62,8 @@ static int upd_open, upd_asked; /* the update prompt is up; it has been shown th
 /* the update prompt or the name pop-up is up: the music plays on, the buttons are theirs */
 int ui_modal(void)
 {
-    return upd_open || np_is_open() || songpop_is_open() || steppop_is_open() || padpop_is_open() || perfpop_is_open();
+    return upd_open || np_is_open() || songpop_is_open() || steppop_is_open() || padpop_is_open() || perfpop_is_open() ||
+           motpop_is_open();
 }
 /* the mute scene switched on (0, 1) or -1, and the mutes and solos it
  * replaced, which switching it off brings back */
@@ -722,10 +723,14 @@ static void action(int b, int repeats)
                 pattern_seq_toggle(); /* every channel's steps */
             else if (page == PAGE_PERFORM)
                 perfpop_open(); /* the JOURNEY */
-            else if (!(page == PAGE_CHOP && chop_pop()) && !(page == PAGE_SONG && song_pop()))
-                say(page == PAGE_CHOP   ? "B+START: ON THE CHOP STOP, NAME AND MOVE THE BREAK"
-                    : page == PAGE_SONG ? "B+START: ON FILL, REMIX, MIDI OR A CHAIN ENTRY, ITS SETTINGS"
-                                        : "B+START: NO POP-UP ON %s", page_names[page]);
+            else if (page == PAGE_SONG) {
+                if (!song_pop())
+                    say("B+START: ON FILL, REMIX, MIDI OR A CHAIN ENTRY, ITS SETTINGS");
+            }
+            else if (!(page == PAGE_CHOP && chop_pop())) { /* (on the CHOP stop: the break's name) */
+                int p = page == PAGE_MIX ? -1 : page == PAGE_CHOP ? chop_param() : bass_param();
+                motpop_open(chan_of(page), page == PAGE_MIX ? TG_LEVEL : p < 0 ? TG_NONE : TG_PARAM + p);
+            }
         }
         else
             engine_set_playing(!live.playing);
@@ -849,7 +854,8 @@ void ui_button(int b, int down)
             b_used = 1;
     }
     else if (down && held[BTN_R2] && (b == BTN_SELECT || b == BTN_START) &&
-             (padpop_is_open() || steppop_is_open() || songpop_is_open() || perfpop_is_open()))
+             (padpop_is_open() || steppop_is_open() || songpop_is_open() || perfpop_is_open() ||
+              motpop_is_open()))
         undo_step(b == BTN_START); /* undo and redo work in the pop-ups as on the pages */
     else if (padpop_is_open()) { /* the pads take every button, up and down */
         padpop_button(b, down);
@@ -858,6 +864,8 @@ void ui_button(int b, int down)
     }
     else if (steppop_is_open())
         pop_route(steps_is_open() ? steps_press : steppop_button, b, down);
+    else if (motpop_is_open())
+        pop_route(motpop_button, b, down);
     else if (perfpop_is_open())
         pop_route(perfpop_button, b, down);
     else if (songpop_is_open())
@@ -944,12 +952,14 @@ void ui_tick(int ms)
         int n = pn_tick(&pad, (unsigned)now_ms, r, 8);
         for (int i = 0; i < n; i++) {
             int b = r[i].button;
-            int sp = steppop_is_open() && (is_dpad(b) || b == BTN_X || b == BTN_Y); /* its steps and length repeat */
+            int sp = (steppop_is_open() || motpop_is_open()) && (is_dpad(b) || b == BTN_X || b == BTN_Y); /* its steps and length repeat */
             if (!held[b] || !repeatable(b) || (ui_modal() && !sp))
                 continue;
             ui_lock();
             undo_begin();
-            if (sp && steps_is_open())
+            if (sp && motpop_is_open())
+                motpop_button(b);
+            else if (sp && steps_is_open())
                 steps_button(b, r[i].repeat);
             else if (sp)
                 steppop_button(b);
@@ -1249,6 +1259,7 @@ void ui_draw(uint32_t *fb)
     draw_name();
     draw_songpop();
     draw_steppop();
+    draw_motpop();
     draw_steps();
     draw_padpop();
     draw_toast();

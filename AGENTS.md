@@ -183,6 +183,13 @@ same each time), applied every `MOD_N` samples by `brk_mod` and `bass_mod`. `son
 defaults (not all 0: `ParamDef.def`). With them at their defaults the sound is as before; `make test` checks them
 (`stretch`, `filter and LFO`) and writes `stretch.wav` to listen to.
 
+MOTION (`"CST7"`: `Pattern.mv`, two `Mover`s a channel at the pattern's end; `src/motion.c` the shapes and rates, HI5's; the
+`move_*` in `src/engine.c`; `src/ui_motion.c` its pop-up) is off with no target, and the engine is then sample for sample what it was.
+It never writes to a channel's settings: a hit reads them through `hit_params`, and every `MOD_N` samples `move_setup` works out
+`brk_setup` / `bass_setup` again from `mv_f`, the settings between whole numbers. Code that plays a hit takes its params from `hit_params`, not from
+`song.pat.param`. What it may move is `move_target_ok`. A field added to `Pattern` later goes after `mv` and needs a new magic and a
+size like `PATTERN_V21_SIZE`. `make test`: `motion`; `build/cs_test DIR APP --motion` runs its checks alone.
+
 The talking bass took six of the bass's spare params (`NBASS_P` 22, was 16; no new song layout: they were 0 in every CST6 song
 and 0 is off, VOWEL doing nothing without FORMANT, so keep it so): OSC 2 (a second `bass_osc`), FORMANT, VOWEL and TALK
 (`bass_mouth`: two band-passes round a low-pass), SHAPE, and STEPS (`bass_rate`: the wobble's rate by the beat, each a whole

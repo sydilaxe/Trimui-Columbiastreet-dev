@@ -425,12 +425,13 @@ static int near(float a, float b) { return fabsf(a - b) < 1e-6f; }
  * build saved it ("CST1", the patterns NP_V11 params a channel), cut where the
  * field at cut (an offset in this layout) begins, as that version ended; the
  * bank names follow as they were. 1 if written */
-static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE), 4 "CST4", 5 "CST5" */
+static int old_from = 1; /* write_old's: 1 "CST1" (PatternV11), 2 "CST2" (PatternV12), 3 "CST3" (PATTERN_V13_SIZE), 4 "CST4", 5 "CST5", 6 "CST6" */
 static size_t old_pat(void)
 {
     return old_from == 1 ? sizeof(PatternV11) : old_from == 2 ? sizeof(PatternV12) : old_from == 3 ? PATTERN_V13_SIZE
                                                                               : old_from == 4 ? PATTERN_V16_SIZE
-                                                                                              : PATTERN_V18_SIZE;
+                                                                              : old_from == 5 ? PATTERN_V18_SIZE
+                                                                                              : PATTERN_V21_SIZE;
 }
 static size_t v1_off(size_t at)
 {
@@ -456,7 +457,12 @@ static void v1_pat(unsigned char *o, const Pattern *p)
         for (int v = 0; v < NV; v++)
             memcpy(t.param[v], p->param[v], (v == V_BASS ? NBASS_P_V18 : NP_V18) * sizeof(int));
         size_t to = old_from == 2 ? offsetof(Pattern, acc) : old_from == 3 ? offsetof(Pattern, step_mask)
-                                                         : old_from == 4 ? offsetof(Pattern, lock) : sizeof(Pattern);
+                                                         : old_from == 4 ? offsetof(Pattern, lock) : offsetof(Pattern, mv);
+        if (old_from == 6) {
+            memset(o, 0, old_pat());
+            memcpy(o, p, to);
+            return;
+        }
         memset(o, 0, old_pat());
         memcpy(o, &t, offsetof(PatternV12, mute));
         memcpy(o + offsetof(PatternV12, mute), p->mute, to - offsetof(Pattern, mute));
@@ -498,7 +504,8 @@ static int write_old(const char *src, const char *dst, size_t cut, int from)
         v1_pat(o + v1_off(offsetof(Song, slot_more) + i * sizeof(Pattern)), &s->slot_more[i]);
     a = offsetof(Song, slot_more) + (NSLOT - NSLOT_V4) * sizeof(Pattern);
     memcpy(o + v1_off(a), b + a, sizeof(Song) - a);
-    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : from == 4 ? 0x34545343u : 0x35545343u,
+    uint32_t hdr[2] = {from == 1 ? 0x31545343u : from == 2 ? 0x32545343u : from == 3 ? 0x33545343u : from == 4 ? 0x34545343u
+                       : from == 5 ? 0x35545343u : 0x36545343u,
                        (uint32_t)v1_off(cut)};
     memcpy(o, hdr, sizeof hdr);
     f = fopen(dst, "wb");
@@ -1588,6 +1595,187 @@ static inline float softclip(float x)
     return x * (27.f + x2) / (27.f + 9.f * x2);
 }
 
+/* MOTION: off it is nothing (the other sounds here are as they were); on, it plays the same each time and in any
+ * block size, never writes to the settings, ducks the bass under a kick, and goes with its channel and slot */
+static void test_movers(const char *out)
+{
+    static int16_t a1[2 * 65536], a2[2 * 65536];
+    static uint32_t fb[SCREEN_W * SCREEN_H];
+    char q[600];
+#define TAP(b) (ui_button(b, 1), ui_button(b, 0))
+#define WITH(h, b) (ui_button(h, 1), TAP(b), ui_button(h, 0))
+#define PLAY(buf, blk)                                              \
+do {                                                            \
+    engine_init(RATE), engine_set_playing(0);                   \
+    engine_set_playing(1);                                      \
+    for (int i_ = 0; i_ < 65536; i_ += (blk))                   \
+        engine_render((buf) + 2 * i_, (blk));                   \
+    engine_set_playing(0);                                      \
+} while (0)
+    song_default();
+    undo_forget();
+    Pattern *p = &song.pat;
+    for (int v = 0; v < NV; v++)
+        p->cell[v][ROW_ROLL].on = p->cell[v][ROW_ALT].on = 0;
+    for (int v = 0; v < NBRK; v++)
+        if (p->param[v][B_MODE] == MODE_RAND || p->param[v][B_MODE] == MODE_SHUF)
+            p->param[v][B_MODE] = MODE_WALK;
+    /* depth 0 is off, to the bit, at least in what a hit is made of */
+    PLAY(a1, 512);
+    for (int v = 0; v < NV; v++)
+        p->mv[v][0] = (Mover){SH_SINE, 4, (uint8_t)(TG_PARAM + (v == V_BASS ? (int)S_GLIDE : (int)B_LEN)), 0, 0, {0}};
+    PLAY(a2, 512);
+    long diff = 0, most = 0;
+    for (int i = 0; i < 2 * 65536; i++) {
+        long d = labs((long)a1[i] - a2[i]);
+        diff += d, most = d > most ? d : most;
+    }
+    int none = most <= 40;
+    for (int v = 0; v < NV; v++) { /* nothing idle: a roll and an ALT, an envelope, an LFO, STRETCH, a mouth */
+        p->cell[v][ROW_ROLL] = (Cell){1, 16, 2, 4}, p->cell[v][ROW_ALT] = (Cell){1, 16, 2, 8};
+        if (v < NBRK)
+            p->cell[v][ROW_HIT] = (Cell){1, 16, 8, 0}, p->param[v][B_MODE] = MODE_WALK, p->param[v][B_FIT] = FIT_STRETCH, p->param[v][B_ENV] = 40,
+            p->param[v][B_DEPTH] = 40, p->param[v][B_GATE] = 0, p->param[v][B_ALT] = ALT_OCTUP, p->param[v][B_LEN] = 60, p->param[v][B_PITCH] = 3;
+    }
+    p->cell[V_BASS][ROW_HIT] = (Cell){1, 16, 4, 0};
+    p->param[V_BASS][S_ENV] = p->param[V_BASS][S_DEPTH] = p->param[V_BASS][S_FORMANT] = p->param[V_BASS][S_TALK] = 50;
+    p->param[V_BASS][S_RIFF] = 3, p->param[V_BASS][S_WAVE] = WAVE_REESE, p->param[V_BASS][S_LEN] = 2, p->param[V_BASS][S_CUT] = 50;
+    char deaf[200] = "";
+    /* every target of every channel: heard, finite, the settings as they were, the same again and in other blocks */
+    int heard = 0, targets = 0, same = 1, kept = 1, blocks = 1;
+    for (int v = 0; v < NV; v++)
+        for (int t = move_target_next(v, 0, 1), n = 0; t; t = move_target_next(v, t, 1), n++) {
+            if ((n + v) % 3) /* (a third of them each: the time) */
+                continue;
+            memset(p->mv, 0, sizeof p->mv);
+            p->mv[v][0] = (Mover){SH_PATTERN, 5, (uint8_t)t, 3, 100, {0}};
+            Pattern was = *p;
+            PLAY(a1, 512);
+            PLAY(a2, 512);
+            same &= !memcmp(a1, a2, sizeof a1) || (v < NBRK && t == TG_PARAM + B_ALT); /* (one of the ALTs is a random slice) */
+            kept &= !memcmp(&was, p, sizeof was);
+            targets++;
+            memset(p->mv, 0, sizeof p->mv);
+            PLAY(a2, 512);
+            int h = memcmp(a1, a2, sizeof a1) != 0;
+            heard += h;
+            if (!h)
+                snprintf(deaf + strlen(deaf), sizeof deaf - strlen(deaf), " %s %s", voice_names[v], move_target_name(v, t));
+        }
+    p->mv[0][0] = (Mover){SH_SINE, 7, TG_PARAM + B_TONE, 0, 80, {0}}, p->mv[V_BASS][0] = (Mover){SH_TRIANGLE, 7, TG_PARAM + S_CUT, 0, -60, {0}};
+    PLAY(a1, 512);
+    PLAY(a2, 128);
+    double e1 = 0, ed = 0;
+    for (int i = 0; i < 2 * 65536; i++)
+        e1 += (double)a1[i] * a1[i], ed += (double)(a1[i] - a2[i]) * (a1[i] - a2[i]);
+    blocks &= e1 > 0 && ed < 1e-3 * e1;
+    /* PATTERN on SLICE at 1/16 for 2 beats' cycle: the same slices each time round */
+    memset(p->mv, 0, sizeof p->mv);
+    p->cell[0][ROW_HIT] = (Cell){1, 16, 16, 0};
+    p->param[0][B_MODE] = MODE_FIX, p->param[0][B_FIT] = FIT_ON, p->param[0][B_SLICE] = 0;
+    p->mv[0][0] = (Mover){SH_PATTERN, 4, TG_PARAM + B_SLICE, 5, 100, {0}}; /* 1/2 */
+    int sl[32], loops = 1, kinds = 0, seen_sl[MAX_SLICES] = {0};
+    engine_init(RATE), engine_set_playing(1);
+    for (int k = 0; k < 32;) {
+        int s0 = live.step;
+        engine_render(a1, 64);
+        if (live.step != s0)
+            sl[k++] = live.slice[0];
+    }
+    engine_set_playing(0);
+    for (int k = 1; k < 32; k++) {
+        loops &= k < 9 || sl[k] == sl[k - 8];
+        kinds += !seen_sl[sl[k]], seen_sl[sl[k]] = 1;
+    }
+    loops &= kinds >= 3 && song.pat.param[0][B_SLICE] == 0;
+    /* the duck: BRK1 loud, the bass down under it, BRK1 muted all the same */
+    song_default();
+    memset(p->mv, 0, sizeof p->mv);
+    for (int v = 0; v < NV; v++)
+        p->cell[v][ROW_HIT].on = v == 0 || v == V_BASS, p->cell[v][ROW_ROLL].on = p->cell[v][ROW_ALT].on = 0;
+    p->cell[0][ROW_HIT] = (Cell){1, 16, 4, 0}, p->cell[V_BASS][ROW_HIT] = (Cell){1, 16, 1, 0};
+    p->param[V_BASS][S_WAVE] = WAVE_SUB, p->param[V_BASS][S_LEN] = 17, p->param[V_BASS][S_RIFF] = 0;
+    p->mute[0] = 1;
+    PLAY(a1, 512);
+    p->mv[V_BASS][0] = (Mover){SH_FOLLOW, 3, TG_LEVEL, 0, -100, {0}};
+    PLAY(a2, 512);
+    double under = 0, was_e = 0;
+    int st = (int)(RATE * 15.f / song.bpm);
+    for (int i = 2 * (4 * st + 600); i < 2 * (4 * st + 2600); i++)
+        under += (double)a2[i] * a2[i], was_e += (double)a1[i] * a1[i];
+    int duck = under < 0.5 * was_e && was_e > 0;
+    /* kept with its slot, copied with its channel, undone, saved; an older song loads with none and all else as it was */
+    slot_save(2);
+    memset(p->mv, 0, sizeof p->mv);
+    slot_load(2);
+    int goes = p->mv[V_BASS][0].depth == -100;
+    snprintf(q, sizeof q, "%s/motion.jng", out);
+    song_save(q);
+    song_default();
+    goes &= song_load(q) && p->mv[V_BASS][0].shape == SH_FOLLOW && song.slot[2].mv[V_BASS][0].target == TG_LEVEL;
+    static Song full, old;
+    full = song;
+    write_old(q, q, sizeof(Song), 6); /* as v0.12.0 saved it */
+    song_default();
+    goes &= song_load(q);
+    old = song;
+    memset(full.pat.mv, 0, sizeof full.pat.mv), memset(full.slot[2].mv, 0, sizeof full.slot[2].mv);
+    goes &= !memcmp(&full, &old, sizeof old);
+    /* the pop-up: CHOP's TONE picked, X on MOVES takes it; the shape, rate, depth; the other one; off; undo; the bass */
+    song_default();
+    undo_forget();
+    engine_init(RATE), engine_set_playing(0);
+    memset(p->mv, 0, sizeof p->mv);
+    ui_set_page(PAGE_CHOP);
+    ui_set_chop_channel(1);
+    ui_set_chop_row(B_TONE);
+    WITH(BTN_B, BTN_START);
+    int pop = motpop_is_open() && ui_modal();
+    const Mover *m = &p->mv[1][0];
+    TAP(BTN_X);
+    pop &= m->target == TG_PARAM + B_TONE && m->depth == 30;
+    TAP(BTN_DOWN), TAP(BTN_X), TAP(BTN_X);
+    pop &= m->shape == SH_RISE;
+    TAP(BTN_DOWN), WITH(BTN_B, BTN_X);
+    pop &= m->rate == 6;
+    TAP(BTN_DOWN), WITH(BTN_B, BTN_X), TAP(BTN_A);
+    pop &= m->depth == -40;
+    TAP(BTN_RIGHT), TAP(BTN_UP), TAP(BTN_UP), TAP(BTN_UP), TAP(BTN_Y);
+    pop &= p->mv[1][1].target != 0;
+    WITH(BTN_R2, BTN_Y);
+    pop &= !p->mv[1][1].target && motpop_is_open();
+    WITH(BTN_R2, BTN_SELECT);
+    pop &= p->mv[1][1].target != 0;
+    p->mv[1][1] = (Mover){SH_FOLLOW, 5, TG_LEVEL, 0, -60, {0}};
+    engine_set_playing(1);
+    for (int i = 0; i < 40; i++)
+        engine_render(a1, 512), ui_tick(100);
+    ui_draw(fb);
+    snprintf(q, sizeof q, "%s/motion.ppm", out), write_ppm(q, fb);
+    engine_set_playing(0);
+    for (int i = 0; i < 3; i++)
+        TAP(BTN_R1);
+    for (int i = 0; i < 30; i++)
+        TAP(BTN_A);
+    pop &= p->mv[V_BASS][1].target != 0;
+    TAP(BTN_B);
+    pop &= !motpop_is_open() && !p->mute[1];
+    WITH(BTN_B, BTN_L1); /* BRK2 copied, onto BRK3 */
+    ui_set_chop_channel(2);
+    WITH(BTN_B, BTN_R1);
+    goes &= !memcmp(p->mv[2], p->mv[1], sizeof p->mv[1]);
+    printf("motion: depth 0 is off (at most %ld out) %d; %d of %d targets heard%s, the same again %d, the settings as they were "
+           "%d, in blocks of 128 %d; PATTERN's slices round again %d; the bass ducks %.2f %d; slots, copies, songs old and new %d; "
+           "its pop-up %d (want 1: %d)\n", most, none, heard, targets, deaf, same, kept, blocks, loops, sqrt(under / was_e), duck, goes, pop,
+           none && heard == targets && same && kept && blocks && loops && duck && goes && pop);
+    song_default();
+    engine_init(RATE);
+    undo_forget();
+#undef TAP
+#undef WITH
+#undef PLAY
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--midi-chart")) { /* the CC table of docs/MIDI.md */
@@ -1612,6 +1800,12 @@ int main(int argc, char **argv)
         printf("bank %-6s %5.1f BPM %2d steps %2d slices (kick %d, snare %d, hat %d)\n", banks[i].name, banks[i].bpm,
                banks[i].steps, banks[i].nslices, bank_count_tag(&banks[i], TAG_KICK),
                bank_count_tag(&banks[i], TAG_SNARE), bank_count_tag(&banks[i], TAG_HAT));
+
+    if (argc > 3 && !strcmp(argv[3], "--motion")) { /* MOTION's checks alone */
+        ui_init();
+        test_movers(out);
+        return 0;
+    }
 
     /* ---- the scripted session */
     song_default();
@@ -2066,13 +2260,13 @@ int main(int argc, char **argv)
         song_save(p11);
         FILE *f = fopen(p11, "rb");
         uint32_t hdr[2] = {0, 0};
-        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x36545343u && hdr[1] == sizeof(Song);
+        int cst2 = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == 0x37545343u && hdr[1] == sizeof(Song);
         if (f)
             fclose(f);
         song_default();
         int back = song_load(p11) && song.pat.param[0][B_REL] == 30;
         printf("save compat v0.11: loads %d, params and cells kept %d, ATTACK RELEASE GATE off %d, the rest %d; "
-               "saved as CST6 %d, read back %d (want 1: %d)\n",
+               "saved as CST7 %d, read back %d (want 1: %d)\n",
                ok, same, off, rest, cst2, back, ok && same && off && rest && cst2 && back);
     }
 
@@ -6874,6 +7068,7 @@ int main(int argc, char **argv)
 #undef WITH
 #undef LOCK_AT
     }
+    test_movers(out);
     /* ---- the button grammar: B tapped mutes the channel you're on (PATTERN, CHOP, BASS, MIX; SONG and PERFORM
      * nothing), B used as the shift mutes nothing, B closes a pop-up when let go; B + X / Y in big steps; every
      * footer fits beside its margin, plain and with B held */

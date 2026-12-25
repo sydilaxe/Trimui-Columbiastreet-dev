@@ -5,6 +5,7 @@
  * bus: reverb, a glue compressor, drive, the L2 filter sweep and punch-in
  * repeat / reverse / tape-stop effects. */
 #pragma once
+#include "motion.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -158,13 +159,17 @@ typedef struct {
     uint32_t step_mask[NV][NROW + 1];
     uint8_t step_seq[NV];
     StepLock lock[NV][MAX_STEPS]; /* each HIT step's locks on a step lane, by its bit in step_mask */
+    /* (song files "CST7"), 0 in older songs, which is off: MOTION, each channel's modulators (motion.h) */
+    Mover mv[NV][NMOVE];
 } Pattern;
 #define LOCK_PITCH0 64
 #define NOTE_SLICE0 36 /* MIDI in on channels 1-4: note 36 + n plays slice n */
 #define ROW_ACC NROW /* the ACC cell, after the three rows, where a function takes a row */
 /* a pattern as saved up to v0.18 ("CST5"), whose channels had NP_V18 params: so much smaller, and the older ones */
 #define PARAMS_LESS (NV * (NP - NP_V18) * sizeof(int))
-#define PATTERN_V18_SIZE (sizeof(Pattern) - PARAMS_LESS)
+/* a pattern as saved up to v0.12.0 ("CST6"): no MOTION, its size rounded as the struct was */
+#define PATTERN_V21_SIZE ((offsetof(Pattern, mv) + _Alignof(Pattern) - 1) / _Alignof(Pattern) * _Alignof(Pattern))
+#define PATTERN_V18_SIZE (PATTERN_V21_SIZE - PARAMS_LESS)
 #define PATTERN_V13_SIZE (offsetof(Pattern, step_mask) - PARAMS_LESS) /* as saved in v0.13 .. v0.15 ("CST3") */
 /* a pattern as saved by v0.9.0 ("CST4", the steps without their locks), its size rounded as the struct was */
 #define PATTERN_V16_SIZE \
@@ -417,6 +422,7 @@ typedef struct {
     volatile int slice[NBRK];   /* slice each break channel last played */
     volatile float play_pos[NBRK]; /* playhead, 0..1 of the bank, -1 when silent */
     volatile int note;          /* MIDI note the bass last played */
+    volatile float move_out[NV][NMOVE]; /* the modulators where they stand, -1..1 (FOLLOW 0..1), for the screen */
     volatile float meter[NV + 1];
     volatile float gr[NV + 1];  /* compressor gain reduction in dB (bass slot unused, last = glue) */
     volatile float cutoff_norm;
@@ -458,6 +464,8 @@ int param_max(int v, int p);
  * break has. brk_range is how many that is now: over 16, never more than the break has (up to 16 it is played as set, going
  * round a shorter break, as it always was) */
 #define RANGE_ALL (MAX_SLICES + 1)
+int move_target_next(int v, int t, int dir); /* what a modulator of channel v can move, after TG_* t (TG_NONE among them) */
+const char *move_target_name(int v, int t);
 int brk_range(int v);
 int brk_ranged(int v);       /* its MODE plays RANGE */
 int brk_in_play(int v, int s); /* slice s is one its hits can play as set (the ALT cell and locks aside) */

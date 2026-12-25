@@ -54,6 +54,7 @@ POPUPS = [
     ("step_locks", "Step locks: a step's own slice"),
     ("step_cond", "Step locks: a condition (1:2)"),
     ("lock_paste", "Holding R2: copy and paste a step's locks"),
+    ("motion", "MOTION (B + START on CHOP, BASS or MIX): a channel's two modulators"),
     ("pads", "PADS (L2 + R1), recording"),
     ("pads_repeat", "PADS with REPEAT 1/32"),
     ("chain_entry", "A chain entry's pop-up (B + A)"),

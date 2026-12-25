@@ -183,5 +183,5 @@ const char *mix_hint(void)
 {
     if (held[BTN_R2])
         return "R2+ L1/R1:SAVE THE MUTES AS M1/M2";
-    return held[BTN_B] ? "B+ X/Y:IN 10s  A:KEEP  L1/R1:COPY/PASTE" : "X/Y:+/-  A:SOLO  B:MUTE  HOLD B:MORE";
+    return held[BTN_B] ? "B+ X/Y:IN 10s  A:KEEP  L1/R1:COPY/PASTE  START:MOTION" : "X/Y:+/-  A:SOLO  B:MUTE  HOLD B:MORE";
 }
