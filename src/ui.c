@@ -1129,7 +1129,11 @@ static int param_idle(int v, int p)
 {
     const int *P = song.pat.param[v];
     if (v == V_BASS)
-        return (p == S_DECAY && !P[S_ENV]) || (p == S_WOBBLE && !P[S_DEPTH]);
+        return (p == S_DECAY && !P[S_ENV]) || (p == S_OSC2 && P[S_WAVE] >= NWAVE_SYNTH) ||
+               ((p == S_VOWEL || p == S_TALK) && !P[S_FORMANT]) ||
+               ((p == S_WOBBLE || p == S_SHAPE || p == S_STEPS) && !P[S_DEPTH] && !(P[S_FORMANT] && P[S_TALK]) &&
+                !(P[S_WAVE] == WAVE_GROWL && P[S_STEPS])) ||
+               (p == S_WOBBLE && P[S_STEPS]);
     return (p == B_GRAIN && P[B_FIT] != FIT_STRETCH) || (p == B_DECAY && !P[B_ENV]) ||
            ((p == B_LFO || p == B_SHAPE || p == B_TO) && !P[B_DEPTH]);
 }

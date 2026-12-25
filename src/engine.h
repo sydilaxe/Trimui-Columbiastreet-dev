@@ -59,6 +59,9 @@ enum { FIT_OFF, FIT_ON, FIT_STRETCH, NFIT };
 #define NLFO 9
 #define LFO_1_4 4
 #define LFO_1_8 5
+#define LFO_1_8T 6
+#define LFO_1_16 7
+#define LFO_1_32 8
 enum { SHAPE_SINE, SHAPE_TRI, SHAPE_SAW, SHAPE_SQUARE, SHAPE_RANDOM, NSHAPE };
 enum { TO_FILTER, TO_PITCH, TO_LEVEL, TO_PAN, TO_CRUSH, NTO };
 enum { GATE_OFF, GATE_32, GATE_16, GATE_8, NGATE };
@@ -77,9 +80,15 @@ enum {
     S_WAVE, S_ROOT, S_OCT, S_RIFF, S_LEN, S_GLIDE, S_CUT, S_RES,
     S_WIDTH, S_DRIVE, S_ROLL, S_ALT,
     /* v0.19: the filter's envelope, as the breaks', and its wobble, a sine in time with the song (S_WOBBLE LFO_*) */
-    S_ENV, S_DECAY, S_WOBBLE, S_DEPTH
+    S_ENV, S_DECAY, S_WOBBLE, S_DEPTH,
+    /* a second oscillator (OSC2_*); two formants, a mouth: how much of it (0: none), its VOWEL (OO to EE), how far the
+     * wobble moves that (TALK); the wobble's shape (SHAPE_*) and STEPS: a rate for each beat of the bar in WOBBLE's
+     * place (0: WOBBLE's), which GROWL's own growl follows too. All 0 in an older song, VOWEL aside: as it was */
+    S_OSC2, S_FORMANT, S_VOWEL, S_TALK, S_SHAPE, S_STEPS
 };
-#define NBASS_P 16
+#define NBASS_P 22
+enum { OSC2_OFF, OSC2_SAME, OSC2_FIFTH, OSC2_UP, OSC2_DOWN, NOSC2 };
+#define NBSTEPS 7 /* OFF, five patterns, a rate at random each beat */
 #define NBASS_P_V18 12
 enum { WAVE_SUB, WAVE_REESE, WAVE_808, WAVE_GROWL, NWAVE_SYNTH }; /* then the bass/ samples */
 enum { BALT_OCTUP, BALT_FIFTH, BALT_OCTDN, BALT_SLIDE, BALT_REST, NBALT };
@@ -432,6 +441,7 @@ extern const char *const voice_names[NV];
 
 const ParamDef *param_def(int v, int p);
 int nparam(int v);
+float engine_bass_wobble(void); /* the bass's wobble now, -1 .. 1 */
 int param_min(int v, int p);
 int param_max(int v, int p);
 void param_format(int v, int p, char *buf, int n);

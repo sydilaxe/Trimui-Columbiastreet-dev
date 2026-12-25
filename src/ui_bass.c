@@ -138,6 +138,22 @@ int ui_midi_note(int note)
     return 1;
 }
 
+/* the params as laid out: the notes, the tone, and the mouth and what moves it */
+#define BASS_ROWS 8
+static const int8_t bass_order[NBASS_P] = {
+    S_WAVE,  S_ROOT,  S_OCT, S_RIFF, S_LEN, S_GLIDE, S_ROLL,  S_ALT,
+    S_OSC2,  S_WIDTH, S_CUT, S_RES,  S_ENV, S_DECAY, S_DRIVE, S_FORMANT,
+    S_VOWEL, S_TALK,  S_DEPTH, S_WOBBLE, S_SHAPE, S_STEPS,
+};
+
+static int bass_at(int p)
+{
+    int i = 0;
+    while (i < NBASS_P - 1 && bass_order[i] != p)
+        i++;
+    return i;
+}
+
 void ui_set_bass_row(int p)
 {
     bass_p = clampi(p, RIFF_STOP, NBASS_P - 1);
@@ -148,19 +164,23 @@ int bass_on_riff(void) { return bass_p == RIFF_STOP; }
 
 void bass_action(int b, int repeats)
 {
-    int half = (NBASS_P + 1) / 2;
+    int at = bass_p == RIFF_STOP ? RIFF_STOP : bass_at(bass_p);
     if (bass_p == RIFF_STOP && b != BTN_UP && b != BTN_DOWN) {
         riff_action(b, repeats);
         return;
     }
     switch (b) {
     case BTN_UP:
-        /* above the first row of either column: the riff's notes */
-        bass_p = bass_p == RIFF_STOP ? NBASS_P - 1 : bass_p == 0 || bass_p == half ? RIFF_STOP : bass_p - 1;
+        /* above the first row of a column: the riff's notes */
+        bass_p = at == RIFF_STOP ? bass_order[NBASS_P - 1] : at % BASS_ROWS == 0 ? RIFF_STOP : bass_order[at - 1];
         break;
-    case BTN_DOWN: bass_p = bass_p == RIFF_STOP ? 0 : bass_p == NBASS_P - 1 ? RIFF_STOP : bass_p + 1; break;
+    case BTN_DOWN: bass_p = at == NBASS_P - 1 ? RIFF_STOP : bass_order[at + 1]; break;
     case BTN_LEFT:
-    case BTN_RIGHT: bass_p = bass_p < half ? bass_p + half : bass_p - half; break;
+    case BTN_RIGHT: { /* the column beside it, and round; past the end of a short one, its last */
+        int cols = (NBASS_P + BASS_ROWS - 1) / BASS_ROWS, col = wrap(at / BASS_ROWS + (b == BTN_RIGHT ? 1 : -1), cols);
+        bass_p = bass_order[clampi(col * BASS_ROWS + at % BASS_ROWS, 0, NBASS_P - 1)];
+        break;
+    }
     case BTN_X: adjust_param(V_BASS, bass_p, +1, repeats); break;
     case BTN_Y: adjust_param(V_BASS, bass_p, -1, repeats); break;
     case BTN_A: engine_audition(V_BASS); break;
@@ -205,7 +225,7 @@ void draw_bass(void)
     float m = meter_disp[V_BASS];
     gfx_fill(8, y0 + 92, 624, 6, C_PANEL2);
     gfx_fill(8, y0 + 92, (int)(624 * fminf(1.f, m)), 6, col);
-    draw_params(V_BASS, NBASS_P, NULL, bass_p, 8, y0 + 110, 316, (NBASS_P + 1) / 2, 34);
+    draw_params(V_BASS, NBASS_P, bass_order, bass_p, 8, y0 + 110, 211, BASS_ROWS, 34);
 }
 
 const char *bass_hint(void)

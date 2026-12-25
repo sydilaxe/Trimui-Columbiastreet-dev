@@ -43,11 +43,11 @@ keeps its feel at any buffer size.
 
 The important channel, mixer, pattern and play settings, all on one channel (any channel is heard). A CC's 0-127
 spans the setting's whole range; an on / off setting is on from 64. The channel settings act on the channel CC 2
-chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order of its page, so their meaning depends on
+chooses (breaks 1-4, or the bass): CC 14-26 are its params in the order below, so their meaning depends on
 whether a break channel or the bass is chosen. The CC numbers are ones MIDI leaves free, in blocks: 14-31 the
 channel, 85-90 the tempo and bus, 102-113 the channel's cells, 114-116 the scenes and pattern slot, 117-118 the
 channel's live input (IN and its TRIM). Then, as they came: 3, 9 and 119 the fill (a press plays it, its length and
-style), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press), and the PERFORM page's 91-95: the double drop in or out, ENERGY, the JOURNEY on or off, the anchor dropped and back to it (presses).
+style), 12 and 13 the bass's VOWEL and TALK (whichever channel is chosen), 75-79 the channel's accents and chances, 80 the chain, 81 and 82 the remix (a press plays it, its style), 83 mutate (a press), and the PERFORM page's 91-95: the double drop in or out, ENERGY, the JOURNEY on or off, the anchor dropped and back to it (presses).
 A press is a CC going to 64 or over from under it: a button sending 127, then 0. The styles' own settings are
 set in their pop-ups on the SONG page, not by CC. On a channel on the step sequencer (the PATTERN page's SEQUENCER
 pop-up), the steps set are what plays: its cells' ON (and CC 75, ACC) do nothing, and HITS spreads that many evenly
@@ -60,6 +60,8 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 2 | CHANNEL: the one the channel CCs act on | 0-25 BREAK 1, 26-50 BREAK 2, 51-76 BREAK 3, 77-101 BREAK 4, 102-127 BASS |
 | 3 | FILL: plays it, or calls it off | 64-127 after 0-63: a press (a button sending 127, then 0) |
 | 9 | FILL length | 0-42 HALF, 43-85 BAR, 86-127 2BARS |
+| 12 | BASS VOWEL, whichever the channel | 0 to 100 |
+| 13 | BASS TALK, whichever the channel | 0 to 100 |
 | 14 | Channel param 1 | breaks: BREAK (what is loaded); bass: WAVE (what is loaded) |
 | 15 | Channel param 2 | breaks: SLICE (what is loaded); bass: ROOT 0 to 11 |
 | 16 | Channel param 3 | breaks: MODE 0 to 8; bass: OCTAVE 0 to 3 |
