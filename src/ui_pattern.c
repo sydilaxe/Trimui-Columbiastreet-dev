@@ -132,8 +132,18 @@ static void steppop_open(int row)
 {
     sp_open = 1, sp_v = pat_v, sp_row = row, sp_k = 0;
 }
-void pattern_seq_toggle(void) { steppop_open(0); }
-int steppop_is_open(void) { return sp_open; }
+void pattern_seq_toggle(void)
+{
+    if (steps_is_open()) { /* on: from every channel's HIT steps to all this one's rows */
+        steps_close();
+        steppop_open(0);
+    }
+    else {
+        sp_open = 0;
+        steps_open();
+    }
+}
+int steppop_is_open(void) { return sp_open || steps_is_open(); }
 
 static void seq_switch(void)
 {
@@ -503,7 +513,10 @@ void pattern_action(int b, int repeats)
         return;
     }
     if (steps && b == BTN_A) { /* a step lane's cell: its steps, in the pop-up */
-        steppop_open(pat_r + 1);
+        if (pat_r == ROW_HIT)
+            steps_open();
+        else
+            steppop_open(pat_r + 1);
         return;
     }
     if (steps && (b == BTN_X || b == BTN_Y)) { /* the hits spread evenly, one more or fewer */
@@ -656,8 +669,10 @@ void draw_pattern(void)
 const char *pattern_hint(void)
 {
     int steps = song.pat.step_seq[pat_v];
+    if (steps_is_open())
+        return held[BTN_B] ? "B+ START:THIS CHANNEL'S ROLL, ALT AND ACC STEPS" : "START:PLAY  B+START:ROLL, ALT, ACC  R2+SEL/START:UNDO";
     if (sp_open) /* the SEQUENCER pop-up */
-        return held[BTN_B]           ? "B+ L1:COPY A STEP'S LOCKS  R1:PASTE (AGAIN: EVERY STEP)"
+        return held[BTN_B]           ? "B+ L1:COPY LOCKS  R1:PASTE  START:EVERY CHANNEL'S HITS"
                : held[BTN_R2]        ? "R2+ Y:THE STEP'S LOCKS CLEARED  SEL/START:UNDO/REDO"
                                      : "^v:ROW  <>:STEP  A:SET  X/Y:CHANGE  B:CLOSE  HOLD B:MORE";
     if (held[BTN_B])

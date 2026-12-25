@@ -49,7 +49,8 @@ SECTION_SHOTS = {
 }
 # the pop-ups, shown together after the controls
 POPUPS = [
-    ("step_pop", "The SEQUENCER pop-up (B + START): a lane as steps"),
+    ("steps", "STEPS (B + START on PATTERN): every channel's steps"),
+    ("step_pop", "The SEQUENCER pop-up (B + START again): all of a channel's rows"),
     ("step_locks", "Step locks: a step's own slice"),
     ("step_cond", "Step locks: a condition (1:2)"),
     ("lock_paste", "Holding R2: copy and paste a step's locks"),

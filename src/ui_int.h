@@ -98,7 +98,12 @@ void pattern_roll(void);   /* B + SELECT: a new rhythm for the cell picked */
 void pattern_keep(void);   /* B + A: the pattern kept in the slot playing */
 int chop_pop(void);        /* B + START / B + A on the CHOP stop: the name pop-up (0: not there) */
 int song_pop(void);        /* B + START on the SONG page: the pop-up of what's picked (0: none) */
-void pattern_seq_toggle(void); /* B + START: the lane's SEQUENCER pop-up (Euclid or steps, and the steps) */
+void pattern_seq_toggle(void); /* B + START: STEPS, every channel's HIT steps; again: the channel's SEQUENCER, its other rows */
+void steps_open(void);
+void steps_close(void);
+void steps_button(int b, int repeat);
+void steps_tick(void);
+void draw_steps(void);
 void steppop_button(int b);
 void steppop_tick(void); /* L1 held in it while it plays: the steps erased as they pass */
 double ui_heard(void);   /* the position heard now, in 16ths (the audio clock's, else the engine's) */

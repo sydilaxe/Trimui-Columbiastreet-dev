@@ -642,6 +642,11 @@ static void pop_route(void (*button)(int), int b, int down)
             button(BTN_B);
         return;
     }
+    if (down && b == BTN_START && held[BTN_B] && steppop_is_open()) { /* B + START: on to the other pop-up of steps */
+        pattern_seq_toggle();
+        changed = 1;
+        return;
+    }
     if (down && b == BTN_START) { /* START plays / stops in every pop-up, as on the pages */
         engine_set_playing(!live.playing);
         return;
@@ -649,6 +654,8 @@ static void pop_route(void (*button)(int), int b, int down)
     if (down)
         button(b);
 }
+
+static void steps_press(int b) { steps_button(b, 0); }
 
 static void action(int b, int repeats)
 {
@@ -712,7 +719,7 @@ static void action(int b, int repeats)
             b_used = 1;
             changed = 1;
             if (page == PAGE_PATTERN)
-                pattern_seq_toggle(); /* the lane's SEQUENCER */
+                pattern_seq_toggle(); /* every channel's steps */
             else if (page == PAGE_PERFORM)
                 perfpop_open(); /* the JOURNEY */
             else if (!(page == PAGE_CHOP && chop_pop()) && !(page == PAGE_SONG && song_pop()))
@@ -850,7 +857,7 @@ void ui_button(int b, int down)
             b_used = 1;
     }
     else if (steppop_is_open())
-        pop_route(steppop_button, b, down);
+        pop_route(steps_is_open() ? steps_press : steppop_button, b, down);
     else if (perfpop_is_open())
         pop_route(perfpop_button, b, down);
     else if (songpop_is_open())
@@ -901,6 +908,7 @@ void ui_tick(int ms)
     song_saves_poll();
     groove_edit(ms);
     steppop_tick();
+    steps_tick();
     padpop_tick();
     if (live.chain_pos != chain_seen) { /* a chain entry with a scene of its own: the scene shown as on */
         chain_seen = live.chain_pos;
@@ -941,7 +949,9 @@ void ui_tick(int ms)
                 continue;
             ui_lock();
             undo_begin();
-            if (sp)
+            if (sp && steps_is_open())
+                steps_button(b, r[i].repeat);
+            else if (sp)
                 steppop_button(b);
             else
                 action(b, r[i].repeat);
@@ -1239,6 +1249,7 @@ void ui_draw(uint32_t *fb)
     draw_name();
     draw_songpop();
     draw_steppop();
+    draw_steps();
     draw_padpop();
     draw_toast();
 }

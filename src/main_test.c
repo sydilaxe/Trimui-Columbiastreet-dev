@@ -4743,7 +4743,7 @@ int main(int argc, char **argv)
         /* the pop-up, on BRK2: its sequencer to steps, then its HIT row cleared and steps 1, 3 and 16 set */
         while (pattern_channel() != 1)
             TAP(BTN_DOWN);
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         int open = steppop_is_open();
         TAP(BTN_A);
         int lane = song.pat.step_seq[1] && !song.pat.step_seq[0] && !song.pat.step_seq[2];
@@ -4805,7 +4805,7 @@ int main(int argc, char **argv)
         /* undo takes the pop-up's edits back, one press at a time */
         song.pat = keep;
         undo_forget();
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         TAP(BTN_DOWN), TAP(BTN_A);
         int k1 = song.pat.step_mask[1][ROW_HIT] != keep.step_mask[1][ROW_HIT];
         TAP(BTN_B);
@@ -4814,7 +4814,7 @@ int main(int argc, char **argv)
         /* R1 taps steps in as it plays: the step nearest the position heard, set (a second tap leaves it) */
         song.pat.step_mask[1][ROW_HIT] = 0;
         cell_step_sync(&song.pat, 1, ROW_HIT);
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         TAP(BTN_DOWN);
         TAP(BTN_R1);
         int idle = !song.pat.step_mask[1][ROW_HIT]; /* stopped: nothing */
@@ -4882,7 +4882,7 @@ int main(int argc, char **argv)
         /* the pop-up: SELECT to SLICE, X on HIT step 2 locks slice 1 (the channel's own) and sets the step */
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         TAP(BTN_DOWN), TAP(BTN_RIGHT), TAP(BTN_RIGHT);
         TAP(BTN_SELECT);
         TAP(BTN_X), TAP(BTN_X);
@@ -5078,7 +5078,7 @@ int main(int argc, char **argv)
         /* the pop-up: SELECT round to ROLL, X on HIT step 1: no roll; then to COND, X: 1:2 */
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         TAP(BTN_DOWN), TAP(BTN_RIGHT);
         for (int k = 0; k < 4; k++)
             TAP(BTN_SELECT);
@@ -5236,7 +5236,7 @@ int main(int argc, char **argv)
         p->lock[0][0].slice = 4, p->lock[0][0].roll = LOCK_OFF + 3;
         while (pattern_channel() != 0)
             TAP(BTN_DOWN);
-        WITH(BTN_B, BTN_START);
+        WITH(BTN_B, BTN_START); WITH(BTN_B, BTN_START); /* (again: from STEPS to its rows) */
         TAP(BTN_DOWN);
         WITH(BTN_B, BTN_L1); /* the step's locks copied */
         TAP(BTN_RIGHT), TAP(BTN_RIGHT);
@@ -6722,6 +6722,157 @@ int main(int argc, char **argv)
                    was_rec && opened && closed && there && named && dirt_kept && cancelled && in2 && renamed);
         }
         engine_set_playing(0);
+    }
+    /* ---- STEPS (B + START): every channel's HIT steps on one page. Opening it changes nothing; a step changed switches
+     * that channel alone to steps, the rest of its beat as it was, whatever its length and turn; its locks, the shift's
+     * edits, the taps and the erasing; B + START goes on to the channel's rows and back */
+    {
+#define TAP(b) (ui_button(b, 1), ui_button(b, 0))
+#define WITH(h, b) (ui_button(h, 1), TAP(b), ui_button(h, 0))
+#define LOCK_AT(v, k) (song.pat.lock[v][cell_step_bit(&song.pat, v, ROW_HIT, k)])
+        static uint32_t fb[SCREEN_W * SCREEN_H];
+        static int16_t sb[2 * 4096];
+        char q[600];
+        int same = 1, only = 1, back = 1;
+        srand(7);
+        ui_set_page(PAGE_PATTERN);
+        for (int t = 0; t < 200; t++) { /* any pattern: a step set and cleared again, all the others and their locks as they were */
+            song_default();
+            Pattern *p = &song.pat;
+            for (int v = 0; v < NV; v++) {
+                Cell *c = &p->cell[v][ROW_HIT];
+                *c = (Cell){1, (uint8_t)(2 + rand() % 31), 1, 0};
+                c->hits = (uint8_t)(1 + rand() % c->steps), c->rot = (uint8_t)(rand() % c->steps);
+                if (rand() % 2) {
+                    pattern_set_step(p, v, 1);
+                    c->rot = (uint8_t)(rand() % c->steps); /* (turned after: an older song's can be) */
+                    for (int i = 0; i < MAX_STEPS; i++)
+                        if (p->step_mask[v][ROW_HIT] >> i & 1u)
+                            p->lock[v][i] = (StepLock){(uint8_t)(v == V_BASS ? 0 : rand() % 9), (uint8_t)(LOCK_PITCH0 + rand() % 20 - 9),
+                                                       (uint8_t)(rand() % 96), (uint8_t)(rand() % NCOND), (uint8_t)(rand() % 7), (uint8_t)(rand() % 6)};
+                }
+            }
+            int v = t % NV, n = p->cell[v][ROW_HIT].steps, k = rand() % n;
+            pattern_set_channel(v);
+            Pattern was = *p;
+            WITH(BTN_B, BTN_START);
+            ui_draw(fb);
+            same &= steps_is_open() && !memcmp(&was, p, sizeof was);
+            for (int i = 0; i < k; i++)
+                TAP(BTN_RIGHT);
+            if (cell_hit(&was, v, ROW_HIT, k)) /* (a step cleared loses its locks: not one of those) */
+                TAP(BTN_L2);
+            else {
+                TAP(BTN_A);
+                only &= p->step_seq[v] && cell_hit(p, v, ROW_HIT, k);
+                TAP(BTN_A);
+            }
+            for (int u = 0; u < NV; u++)
+                for (int i = 0; i < was.cell[u][ROW_HIT].steps; i++) {
+                    only &= cell_hit(&was, u, ROW_HIT, i) == cell_hit(p, u, ROW_HIT, i);
+                    if (was.step_seq[u] && cell_hit(&was, u, ROW_HIT, i))
+                        only &= !memcmp(&was.lock[u][cell_step_bit(&was, u, ROW_HIT, i)], &LOCK_AT(u, i), sizeof(StepLock));
+                    for (int r = ROW_ROLL; r <= ROW_ACC; r++)
+                        only &= cell_hit(&was, u, r, i) == cell_hit(p, u, r, i) || !pattern_cell(&was, u, r)->on;
+                }
+            for (int u = 0; u < NV; u++)
+                only &= u == v || p->step_seq[u] == was.step_seq[u];
+            TAP(BTN_B);
+            back &= !steppop_is_open() && !p->mute[v];
+        }
+        /* the locks: X from none is the channel's own slice, the bass's note its root; Y down again to none */
+        song_default();
+        undo_forget();
+        Pattern *p = &song.pat;
+        p->param[0][B_SLICE] = 5;
+        for (int v = 0; v < NV; v++)
+            p->cell[v][ROW_HIT] = (Cell){1, 16, 4, 0};
+        pattern_set_channel(0);
+        WITH(BTN_B, BTN_START);
+        TAP(BTN_X);
+        int lock = LOCK_AT(0, 0).slice == 6;
+        TAP(BTN_X), TAP(BTN_Y), TAP(BTN_Y);
+        lock &= LOCK_AT(0, 0).slice == 5;
+        TAP(BTN_SELECT), TAP(BTN_Y), TAP(BTN_Y), TAP(BTN_SELECT), TAP(BTN_Y), TAP(BTN_SELECT), TAP(BTN_X), TAP(BTN_X), TAP(BTN_SELECT),
+            TAP(BTN_X), TAP(BTN_X), TAP(BTN_SELECT), TAP(BTN_X), TAP(BTN_X);
+        lock &= LOCK_AT(0, 0).pitch == LOCK_PITCH0 - 2 && LOCK_AT(0, 0).skip == 5 && LOCK_AT(0, 0).roll == LOCK_OFF + 1 &&
+                LOCK_AT(0, 0).alt == LOCK_OFF + 1 && LOCK_AT(0, 0).cond == COND_2OF2;
+        TAP(BTN_UP); /* round to the bass */
+        TAP(BTN_SELECT), TAP(BTN_X);
+        lock &= pattern_channel() == V_BASS && LOCK_AT(V_BASS, 0).pitch == LOCK_PITCH0;
+        TAP(BTN_DOWN);
+        /* the shift: turned, longer, even; copied and pasted; the dice; undone a press at a time */
+        StepLock L = LOCK_AT(0, 0);
+        WITH(BTN_B, BTN_RIGHT);
+        int shift = !cell_hit(p, 0, ROW_HIT, 0) && cell_hit(p, 0, ROW_HIT, 1) && !memcmp(&L, &LOCK_AT(0, 1), sizeof L);
+        WITH(BTN_B, BTN_LEFT);
+        shift &= !memcmp(&L, &LOCK_AT(0, 0), sizeof L);
+        WITH(BTN_B, BTN_L1), TAP(BTN_RIGHT), TAP(BTN_RIGHT), WITH(BTN_B, BTN_R1);
+        shift &= cell_hit(p, 0, ROW_HIT, 2) && !memcmp(&L, &LOCK_AT(0, 2), sizeof L) && LOCK_AT(0, 4).slice == 0;
+        snprintf(q, sizeof q, "%s/steps.ppm", out);
+        for (int i = 0; i < 30; i++)
+            ui_tick(100);
+        engine_set_playing(1);
+        for (int i = 0; i < 12; i++)
+            engine_render(sb, 4096);
+        ui_draw(fb), write_ppm(q, fb);
+        engine_set_playing(0);
+        WITH(BTN_B, BTN_R1);
+        shift &= !memcmp(&L, &LOCK_AT(0, 4), sizeof L) && !memcmp(&L, &LOCK_AT(0, 12), sizeof L);
+        WITH(BTN_R2, BTN_Y);
+        shift &= cell_hit(p, 0, ROW_HIT, 2) && LOCK_AT(0, 2).slice == 0 && LOCK_AT(0, 4).slice;
+        WITH(BTN_B, BTN_UP);
+        shift &= p->cell[0][ROW_HIT].steps == 17 && p->cell[0][ROW_HIT].hits == 5;
+        WITH(BTN_R2, BTN_SELECT);
+        shift &= p->cell[0][ROW_HIT].steps == 16 && steps_is_open();
+        WITH(BTN_B, BTN_A);
+        shift &= !p->step_seq[0] && p->cell[0][ROW_HIT].hits == 5 && p->cell[0][ROW_HIT].on;
+        WITH(BTN_R2, BTN_SELECT);
+        shift &= p->step_seq[0] && LOCK_AT(0, 4).slice;
+        uint32_t m0 = p->step_mask[0][ROW_HIT];
+        WITH(BTN_B, BTN_SELECT);
+        shift &= p->step_mask[0][ROW_HIT] != m0 && steps_is_open();
+        /* a channel switched off: A brings it in first */
+        p->cell[1][ROW_HIT].on = 0;
+        TAP(BTN_DOWN), TAP(BTN_A);
+        shift &= p->cell[1][ROW_HIT].on && !p->step_seq[1];
+        /* tapped in and erased as it plays, a hold one edit */
+        engine_init(RATE);
+        song.bpm = 170;
+        pattern_set_step(p, 1, 1);
+        p->step_mask[1][ROW_HIT] = 0, cell_step_sync(p, 1, ROW_HIT);
+        engine_set_playing(1);
+        for (int i = 0; i < 20; i++)
+            engine_render(sb, 512), ui_tick(10);
+        TAP(BTN_R1);
+        int live_ok = p->cell[1][ROW_HIT].hits == 1;
+        p->step_mask[1][ROW_HIT] = 0xffff, cell_step_sync(p, 1, ROW_HIT);
+        undo_forget();
+        ui_button(BTN_L1, 1);
+        for (int i = 0; i < 400 && p->cell[1][ROW_HIT].hits; i++)
+            engine_render(sb, 512), ui_tick(10);
+        ui_button(BTN_L1, 0);
+        live_ok &= p->cell[1][ROW_HIT].hits == 0;
+        WITH(BTN_R2, BTN_SELECT);
+        live_ok &= p->step_mask[1][ROW_HIT] == 0xffff;
+        TAP(BTN_START);
+        live_ok &= !live.playing && steps_is_open();
+        /* on to its rows, and back */
+        WITH(BTN_B, BTN_START);
+        int rows = steppop_is_open() && !steps_is_open() && pattern_channel() == 1;
+        WITH(BTN_B, BTN_START);
+        rows &= steps_is_open();
+        TAP(BTN_B);
+        rows &= !steppop_is_open();
+        printf("steps page: opening changes nothing %d, a step changes that channel alone %d, closes %d; locks %d; turned, pasted, "
+               "longer, even, dice, undone %d; tapped and erased %d; its rows and back %d (want 1: %d)\n", same, only, back, lock, shift,
+               live_ok, rows, same && only && back && lock && shift && live_ok && rows);
+        song_default();
+        engine_init(RATE);
+        undo_forget();
+#undef TAP
+#undef WITH
+#undef LOCK_AT
     }
     /* ---- the button grammar: B tapped mutes the channel you're on (PATTERN, CHOP, BASS, MIX; SONG and PERFORM
      * nothing), B used as the shift mutes nothing, B closes a pop-up when let go; B + X / Y in big steps; every

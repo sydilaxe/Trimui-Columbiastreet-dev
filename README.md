@@ -234,7 +234,7 @@ The footer shows them for the page you're on; hold B and it shows what B does th
 | B + A | **Keep it**: the pattern into the slot playing (or the slot picked on SONG), a song, CHAIN REC, the anchor on PERFORM, a break's name on CHOP |
 | B + L1 / B + R1 | **Copy / paste** the channel you're on (on SONG, paste into the slot picked; in the SEQUENCER, a step's locks) |
 | B + SELECT | A new rhythm for the cell picked (SELECT alone: a new beat on every channel); on PERFORM, the DOUBLE DROP |
-| B + START | **Open its pop-up**: the deeper settings of what's picked (a lane's SEQUENCER, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
+| B + START | **Open its pop-up**: the deeper settings of what's picked (every channel's STEPS, the FILL, REMIX, MIDI, a chain entry, the JOURNEY) |
 | R2 + Y | **Clear it**: a slot, a chain entry, a riff note, a step's locks, the groove |
 | R2 + SELECT / START | Undo / redo |
 
@@ -300,7 +300,8 @@ Below them: what runs (the path, the hardware's format and period, the latency, 
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
+three on the page its **MORE** row opens (A; B goes back):
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -461,15 +462,32 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     channel: PATTERN, CHOP, BASS, MIX) or into a slot (on the SONG page, the channel it came from; an empty slot starts as the pattern
     playing). Break to break or bass to bass, everything goes, its settings too; between a break and the
     bass, its cells only. A channel pasted brings its sequencer (Euclidean or steps) and its steps.
-  - **Step sequencer**: each channel (lane) is either Euclidean (the default) or a step sequencer. B + START
-    opens the lane's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right). Switched to
+  - **STEPS**: B + START opens every channel's HIT steps on one page. Up / down pick the channel, left / right a
+    step, A sets or clears it. There is nothing to switch first: a channel is dim while it is Euclidean, and the
+    first step you change makes it a step channel with the rest of its beat as it was. Under the channels is
+    everything the step picked does (its **locks**, below); SELECT picks one and X / Y change it.
+
+    | Button | Does |
+    |---|---|
+    | R1 | taps a step in while it plays: the one nearest what you hear |
+    | hold L1 | erases the steps as they pass (one press of undo brings them back) |
+    | B + left / right | turns the channel's steps, their locks with them |
+    | B + up / down | a longer / shorter channel, 1 to 32 steps, still polymetric |
+    | B + A | Euclidean again, with as many hits; again: steps |
+    | B + SELECT | the dice: new steps, about as many |
+    | B + L1, B + R1 | copy the step's locks, paste them; B + R1 again: on every step set |
+    | R2 + Y | clears the step's locks |
+    | B + START | on to the channel's other rows, ROLL, ALT and ACC (below), and back |
+    | B | closes it; START still plays and stops |
+  - **The channel's rows**: B + START again (or A on a step channel's ROLL, ALT or ACC cell)
+    opens the channel's **SEQUENCER** pop-up: its top row picks EUCLID or STEPS (A or left / right). Switched to
     steps, the lane plays the same beat as before, now as steps to set one by one. Down to a row (HIT, ROLL,
     ALT, ACC), left / right pick a step, A sets or clears it, X / Y change the row's length (1-32 steps,
     still polymetric). **R1 taps steps in** while the beat plays: each tap sets the step nearest what you hear on
     the row picked (HIT from the top row), so a rhythm can be played in as it goes round. **Hold L1** while it
     plays to erase the steps as they pass (on the row picked, or every row from the top one; one press of undo
     brings them back). B closes it; START still plays and stops.
-  - **Step locks**: SELECT in the pop-up picks what X / Y change on the HIT row: LENGTH, or the HIT step picked's
+  - **Step locks**: SELECT, in either pop-up, picks what X / Y change: the HIT step picked's
     own **SLICE** (a break), **PITCH** (semitones on a break, the bass's note from its root in place of the riff's),
     **CHANCE** (100% down to 5%: a ghost that plays some of the time), **ROLL** (none there, or a roll of ×2 to ×8,
     whatever the ROLL cell does), **ALT** (none there, or one of the ALT actions: reverse, an octave, the next or a
@@ -479,8 +497,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     shows the layer's values (a mark on a locked step with LENGTH picked). On the HIT row, **B + L1** copies the
     step picked's locks and **B + R1** pastes them on the step picked (setting it); B + R1 again, right after, pastes
     them on every HIT step set (holding B shows them in the pop-up's last line). **R2 + Y** clears the step's locks
-    (the step stays set). On a step lane's cell, A opens the pop-up on
-    that row, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
+    (the step stays set). On a step lane's cell, A opens its steps, X / Y spread the hits evenly (one more or fewer), B + left / right turn the steps round, and B + up
     / down, B + X / Y and B + SELECT work as on a Euclidean cell. Back to EUCLID, each cell keeps its number of
     hits, spread evenly again. A new beat (SELECT) keeps each lane's sequencer.
 - **CHOP**: one break channel at a time (left / right). The waveform shows the bank's slices,
