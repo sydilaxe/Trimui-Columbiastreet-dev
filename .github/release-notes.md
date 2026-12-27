@@ -16,6 +16,29 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New in 0.13: modulators, every step on one page, and more for the live input**
+- **RING and GMIX**, two more ways for a break channel to use the interface's input (**IN** on MIX). RING ring modulates the break with
+  the input. GMIX plays the break with the input mixed in only while the break's slices sound.
+- **MOTION** (B + START on CHOP, BASS or MIX): two modulators for each channel, on LEVEL, PAN, SEND or nearly any setting. One can
+  follow another channel's loudness, so the bass can duck under a break.
+- **STEPS** (B + START on PATTERN): every channel's steps on one page, with the locks of the step you're on. The first step you change
+  keeps the rest of its beat. B + START again opens the SEQUENCER, as before.
+- **A rate for each channel**: 1/2 to 1/64, with triplets (the SEQUENCER's RATE row), kept with each pattern slot.
+- **RANGE** goes to the break's last slice, and **ALL** follows whichever break is loaded.
+
+**Changed in 0.13**
+- **MIDI**: CC 117 (IN) has seven ranges now, not five, and CC 17 (RANGE, on a break) runs over the new stops. A controller set up for
+  either needs setting again: see the MIDI chart in the manual.
+- **A song saved by this version won't open in an older Columbia Street.** Older songs open here as they were.
+
+**Fixed in 0.13**
+- **The audio pop-up is one page** (hold MENU). What is set once, like LATENCY, AUDIO MODE and DRIVER, is on the page its **MORE** row
+  opens, with the status in full.
+- **The Roland E-4** goes to the newer USB audio driver by itself; it was silent on the built-in one. The switch by itself
+  hasn't been tried on an E-4 yet.
+- **An interface that stops answering no longer freezes the app.**
+- **Fewer needless buffer changes**: AUTO's buffer no longer grows because an interface was unplugged (BrickIO 0.10.0).
+
 **New in 0.12: DOUBLE DROP and a talking bass**
 - **DOUBLE DROP** (**B + SELECT** on PERFORM) plays two slots at once: your breaks over another slot's bass, trading every few bars.
 - **The bass talks**: OSC 2 doubles it, FORMANT, VOWEL and TALK put it through a mouth the wobble moves, SHAPE sets the wobble's
