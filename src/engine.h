@@ -331,8 +331,14 @@ enum { CHANGE_JUMP, CHANGE_GLIDE, NCHANGE };
  *          REV, ROLL, LENGTH, GATE, ATTACK and RELEASE as on a break (FIT: none, it is at the tempo). The input
  *          is lined up by its latency (engine_set_input_latency), so a 16th holds what was played on it
  *   DUCK   the slices play, and the input plays all the time, dipping under them (as deep as the hit is loud,
- *          for as long and in the shape the slice has: LENGTH, GATE, ATTACK, RELEASE) */
-enum { IN_OFF, IN_THRU, IN_GATED, IN_CHOP, IN_DUCK, NINMODE };
+ *          for as long and in the shape the slice has: LENGTH, GATE, ATTACK, RELEASE)
+ *   RING   the slices ring modulated by the input: the two multiplied (IN_RING_GAIN up), so nothing sounds
+ *          without both
+ *   GMIX   the slices play, and the input with them only while they do: DUCK the other way round, opened by the
+ *          slices' own gain (the same LENGTH, GATE, ATTACK, RELEASE)
+ * Saved as numbers: a new one goes at the end */
+enum { IN_OFF, IN_THRU, IN_GATED, IN_CHOP, IN_DUCK, IN_RING, IN_GMIX, NINMODE };
+#define IN_RING_GAIN 2.f /* (inputs peak well under full scale: at half of it a slice keeps its level) */
 const char *in_mode_name(int m);
 
 /* the MIDI clock: AUTO sends it and follows one that comes in, SEND always

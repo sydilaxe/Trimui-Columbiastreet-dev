@@ -60,7 +60,7 @@ static const ParamDef bass_defs[NP] = {
     {"STEPS", 0, NBSTEPS - 1, 0},
 };
 
-static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED", "CHOP", "DUCK"};
+static const char *const in_names[NINMODE] = {"OFF", "THRU", "GATED", "CHOP", "DUCK", "RING", "GMIX"};
 const char *in_mode_name(int m) { return in_names[clampi(m, 0, NINMODE - 1)]; }
 static const char *const mode_names[NMODE] = {"FIX", "WALK", "GRID", "RAND", "BACK", "BOUNCE", "SHUF", "BEAT", "KIT"};
 static const char *const alt_names[NALT] = {"REV", "OCT+", "OCT-", "NEXT", "RAND", "STOP"};
@@ -1536,7 +1536,7 @@ static void brk_ghost(int v, float vel)
 }
 
 /* one sample of a head: a slice, an opening of the live input (lx, the channel's this frame, trimmed) or a slice
- * of its ring (rg, trimmed by trim), its pitch moved by pm (the LFO's; 1 none); its gain added to *g_out (DUCK dips the input by it) */
+ * of its ring (rg, trimmed by trim), its pitch moved by pm (the LFO's; 1 none); its gain in *g_out (DUCK dips the input by it, GMIX opens it) */
 static inline float head_tick(Head *h, float lx, const float *rg, float trim, double pm, float *g_out)
 {
     if (!h->on)
@@ -1588,7 +1588,7 @@ static inline float head_tick(Head *h, float lx, const float *rg, float trim, do
         if (h->rel < 1e-3f)
             h->on = 0;
     }
-    *g_out += g;
+    *g_out = g;
     return x * g;
 }
 
@@ -4004,11 +4004,16 @@ static inline float brk_sound(Render *rn, int v, float lx, int im, int thru)
 {
     BrkCh *c = &brk[v];
     BrkK *k = &rn->bk[v];
-    float hg = 0.f;
-    float x = head_tick(&c->h[0], lx, ring[v], rn->trim[v], c->pm, &hg) +
-              head_tick(&c->h[1], lx, ring[v], rn->trim[v], c->pm, &hg);
+    float g0 = 0.f, g1 = 0.f;
+    float x = head_tick(&c->h[0], lx, ring[v], rn->trim[v], c->pm, &g0) +
+              head_tick(&c->h[1], lx, ring[v], rn->trim[v], c->pm, &g1);
+    float hg = g0 + g1;
     if (thru) /* DUCK: the input dips under the slices, as deep as they are loud */
         x += lx * (im == IN_THRU ? 1.f : hg < 1.f ? 1.f - hg : 0.f);
+    else if (im == IN_RING)
+        x *= lx * IN_RING_GAIN;
+    else if (im == IN_GMIX) /* (the louder head's, not both: no bump where a hit takes over from the last) */
+        x += lx * fmaxf(g0, g1);
     if (k->flt_on) {
         float hp, lp = svf_tick(&c->flt, &k->flt, x, &hp);
         x = k->hp ? hp : lp;

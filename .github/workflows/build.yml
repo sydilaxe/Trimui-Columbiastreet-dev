@@ -238,6 +238,7 @@ jobs:
           grep -q "^input chop: .*(want 1: 1)" $r
           grep -q "^input own: .*(want 1: 1)" $r
           grep -q "^input duck: .*(want 1: 1)" $r
+          grep -q "^input mix: .*(want 1: 1)" $r
           grep -q "^sampler a channel: .*(want 1: 1)" $r
           grep -q "^stretch: .*(want 1: 1)" $r
           grep -q "^filter and LFO: .*(want 1: 1)" $r

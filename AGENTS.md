@@ -37,10 +37,11 @@ default) is the mix on the pop-up's OUT CH and each sampler on MAIN IN (its IN C
 on an output of its own gets its stem (`engine_render_mc`), and IN MAIN MIX NO takes it out of the mix (`route_leave`),
 the reverb's return one more lane (`V_VERB`: leaving the mix, it keeps the sends of the sources out of it). The pop-up's ROUTING row opens the page (`uap_set_rows`, `uar_row_*`). The routed input also goes to the engine (`engine_input`, before
 each block in `render`): each break channel its own (`engine_input_mc`, its lane's IN), and a break channel's MIX > IN (`Song.in_mode`:
-OFF / THRU / GATED / CHOP / DUCK, kept with the slots in `Song.slot_in`; `Song.in_trim`) plays it through the
+OFF / THRU / GATED / CHOP / DUCK / RING / GMIX, kept with the slots in `Song.slot_in`; `Song.in_trim`) plays it through the
 channel: GATED as live heads (`Head.in` HEAD_LIVE) opened by the hits, CHOP as heads reading each channel's
 input ring (HEAD_RING, the bar before, lined up by `engine_set_input_latency`), DUCK dipping it by the slice
-heads' gain. The sampler's SRC_CHAN records `engine_chan_out`. With IN off nothing changes (session.wav). With a USB interface the Wi-Fi sync is held off
+heads' gain, GMIX opening it by the same, RING multiplying the slices by it (all in `brk_sound`); a new one goes at the enum's
+end, and moves CC 117's ranges. The sampler's SRC_CHAN records `engine_chan_out`. With IN off nothing changes (session.wav). With a USB interface the Wi-Fi sync is held off
 (`wifi_sync_hold`) and Wi-Fi turned off in audio mode (`wifi_follow`) unless `CS_WIFI=1`. The engine makes 16-bit stereo on both. MIDI is brickio's reader and its musical clock
 wired by `mclockio` (`mclock` follows, leads and passes on the clock over MIDI and the link; a 1 ms
 real-time clock thread); the clock, the link and the sampler's input are all timed to the heard sound

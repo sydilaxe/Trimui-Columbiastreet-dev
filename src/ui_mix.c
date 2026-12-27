@@ -17,7 +17,7 @@ void mix_set_channel(int v) /* (NV: the master); the row kept to the ones it has
 }
 void mix_set_row(int r) { mix_r = r; } /* (the tests: 0 LEVEL) */
 /* mix page rows: voices have LEVEL, PAN, SEND, and the break channels IN (the live input through the channel:
- * OFF, THRU, GATED, CHOP, DUCK), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit
+ * OFF, THRU, GATED, CHOP, DUCK, RING, GMIX), TRIM (its level in dB, with its meter) and CHOKE (its group, OFF, A or B: a hit
  * cuts the others of its group still sounding); the master column has more */
 enum { MX_LEVEL, MX_PAN, MX_SEND, MX_INPUT, MX_TRIM, MX_CHOKE, NMXV };
 static const char *const choke_names[NCHOKE] = {"OFF", "A", "B"};
@@ -33,6 +33,8 @@ static const char *in_mode_say(int m)
     case IN_GATED: return "GATED: OPENS ON ITS HITS";
     case IN_CHOP: return "CHOP: ITS HITS PLAY THE LAST BAR";
     case IN_DUCK: return "DUCK: DIPS UNDER ITS SLICES";
+    case IN_RING: return "RING: IT RING MODULATES ITS SLICES";
+    case IN_GMIX: return "GMIX: OPENS ON ITS HITS, OVER ITS SLICES";
     default: return "OFF: ITS SLICES PLAY";
     }
 }
