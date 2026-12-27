@@ -16,6 +16,10 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**Fixed in 0.13.1**
+- **No more feedback with no USB interface plugged in.** The app could take its own output as its input, so a channel with **IN** on
+  fed back into itself. With no interface there is now no input, and MIX says to plug one in (BrickIO 0.10.2).
+
 **New in 0.13: modulators, every step on one page, and more for the live input**
 - **RING and GMIX**, two more ways for a break channel to use the interface's input (**IN** on MIX). RING ring modulates the break with
   the input. GMIX plays the break with the input mixed in only while the break's slices sound.
