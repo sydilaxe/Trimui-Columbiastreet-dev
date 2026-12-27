@@ -1088,8 +1088,14 @@ static void test_input_more(void)
     int slot_ok = song.in_mode[0] == IN_CHOP && song.in_mode[2] == IN_GATED;
     slot_clear(7);
     ui_midi_cc(0, 2, 0); /* BREAK 1 */
-    ui_midi_cc(0, 117, 127);
-    int cc_ok = song.in_mode[0] == IN_DUCK;
+    int cc_ok = 1;
+    for (int m = 0; m < NINMODE; m++) { /* each mode's range, both ends (docs/MIDI.md) */
+        static const int lo[NINMODE + 1] = {0, 19, 37, 55, 74, 92, 110, 128};
+        ui_midi_cc(0, 117, lo[m]);
+        cc_ok &= song.in_mode[0] == m;
+        ui_midi_cc(0, 117, lo[m + 1] - 1);
+        cc_ok &= song.in_mode[0] == m;
+    }
     ui_midi_cc(0, 117, 30);
     cc_ok &= song.in_mode[0] == IN_THRU;
     ui_midi_cc(0, 118, 127);
@@ -1128,6 +1134,99 @@ static void test_input_more(void)
     printf("input duck: under a slice %.4f (want 0), after it %.4f (want 0.2100) %d; TRIM +6 dB %.4f, meter %.4f %d; "
            "kept in a slot %d; CC 117 / 118 %d (want 1: %d)\n",
            dip, back, duck_ok, trimmed, meter, trim_ok, slot_ok, cc_ok, duck_ok && trim_ok && slot_ok && cc_ok);
+}
+
+/* RING and GMIX against the same bar of the break by itself (OFF): RING is the break times the input, silent when the
+ * input is; GMIX is the break and the input over it, open for the slice (LENGTH 50%: half a 16th) and shut after it.
+ * Without an input RING is silent and GMIX the break. */
+static void test_input_mix(const char *out)
+{
+    engine_set_playing(0);
+    song_default();
+    solo_channel(0);
+    song.swing = 0, song.breath = 0, song.groove_lock = 0, song.groove_ghost = 0;
+    int *P = song.pat.param[0];
+    for (int i = 0; i < nbanks; i++)
+        if (!strcmp(banks[i].name, "AMEN"))
+            P[B_BANK] = i;
+    P[B_SLICE] = 0, P[B_MODE] = MODE_FIX, P[B_PITCH] = 0, P[B_FIT] = 1, P[B_LEN] = 50;
+    P[B_TONE] = 0, P[B_BITS] = 24, P[B_RATE] = 0, P[B_COMP] = 0, P[B_ATK] = 0, P[B_REL] = 0, P[B_GATE] = 0;
+    song.pat.cell[0][ROW_HIT] = (Cell){.on = 1, .steps = 16, .hits = 4, .rot = 0};
+    song_clamp();
+    double sps = RATE * 15.0 / song.bpm;
+    enum { DRY, RING, RING_LOW, RING_NONE, GMIX, GMIX_NONE, GMIX_FULL, NPASS };
+    static const struct { int mode; float in; } pass[NPASS] = {
+        {IN_OFF, 0.3f}, {IN_RING, 0.3f}, {IN_RING, 0.f}, {IN_RING, -1.f}, {IN_GMIX, 0.3f}, {IN_GMIX, -1.f}, {IN_GMIX, 0.3f}}; /* (-1: none) */
+    static float y[NPASS][48000 * 2], in[2 * 64], st[64 * STEM_W];
+    static int16_t pcm[2 * 64];
+    int len = (int)(sps * 8);
+    for (int p = 0; p < NPASS; p++) {
+        song.in_mode[0] = (uint8_t)pass[p].mode;
+        for (int i = 0; i < 2 * 64; i++)
+            in[i] = pass[p].in;
+        if (p == GMIX_FULL) { /* full slices, one on another: the hand-over is no louder than the input open */
+            P[B_LEN] = 100;
+            song.pat.cell[0][ROW_HIT].hits = 16;
+        }
+        engine_set_playing(1);
+        for (int f = 0; f < len; f += 64) {
+            if (pass[p].in >= 0.f)
+                engine_input(in);
+            engine_render_mc(pcm, st, 0, 64);
+            for (int i = 0; i < 64 && f + i < len; i++)
+                y[p][f + i] = st[(size_t)i * STEM_W];
+        }
+        engine_set_playing(0);
+        for (int f = 0; f < (int)(sps * 16); f += 64)
+            engine_render_mc(pcm, st, 0, 64);
+    }
+    float dry = 0.f, ring_err = 0.f, ring_low = 0.f, none = 0.f, open_err = 0.f, shut = 0.f, over = 0.f, alone = 0.f;
+    for (int i = 0; i < len; i++) {
+        double at = fmod(i / sps, 4.0);
+        float d = y[GMIX][i] - y[DRY][i];
+        dry = fmaxf(dry, fabsf(y[DRY][i]));
+        ring_err = fmaxf(ring_err, fabsf(y[RING][i] - y[DRY][i] * 0.3f * IN_RING_GAIN));
+        ring_low = fmaxf(ring_low, fabsf(y[RING_LOW][i]));
+        none = fmaxf(none, fabsf(y[RING_NONE][i]));
+        alone = fmaxf(alone, fabsf(y[GMIX_NONE][i] - y[DRY][i]));
+        if (at > 0.1 && at < 0.35)
+            open_err = fmaxf(open_err, fabsf(d - 0.21f));
+        if (at > 0.6 && at < 3.9)
+            shut = fmaxf(shut, fabsf(d));
+        over = fmaxf(over, d);
+    }
+    /* the crossfades, the break silenced: the input by itself */
+    Bank *b = &banks[P[B_BANK]];
+    float *data = b->data, bump = 0.f;
+    float *quiet = calloc((size_t)b->len + 8, sizeof *quiet);
+    b->data = quiet;
+    engine_set_playing(1);
+    for (int f = 0; f < len; f += 64) {
+        engine_input(in);
+        engine_render_mc(pcm, st, 0, 64);
+        for (int i = 0; i < 64; i++)
+            bump = fmaxf(bump, st[(size_t)i * STEM_W]);
+    }
+    engine_set_playing(0);
+    for (int f = 0; f < (int)(sps * 16); f += 64)
+        engine_render_mc(pcm, st, 0, 64);
+    b->data = data;
+    free(quiet);
+    /* the page with each new mode on */
+    char path[512];
+    song.in_mode[0] = IN_RING, song.in_mode[1] = IN_GMIX;
+    ui_set_page(PAGE_MIX);
+    ui_tick(10);
+    ui_draw(fb);
+    snprintf(path, sizeof path, "%s/mix_input_ring.ppm", out);
+    write_ppm(path, fb);
+    song.in_mode[0] = song.in_mode[1] = IN_OFF;
+    int ok = dry > 0.05f && ring_err < 1e-4f && ring_low == 0.f && none == 0.f && open_err < 0.002f && shut < 1e-4f &&
+             over < 0.212f && alone < 1e-6f && bump > 0.2f && bump < 0.212f;
+    printf("input mix: RING is the break times the input to %.6f, silent with it (%.4f) and without one (%.4f); GMIX lets the "
+           "input in over the break to %.4f, shut after its slices %.5f, at most %.4f, %.4f where hits meet (want 0.2100), the "
+           "break alone without one %.6f (want 1: %d)\n",
+           ring_err, ring_low, none, open_err, shut, over, bump, alone, ok);
 }
 
 /* the song files' reads and writes, watched: how many were opened with the sound locked (ui_lock held), which they
@@ -7421,6 +7520,7 @@ int main(int argc, char **argv)
     test_routing();
     test_input(out);
     test_input_more();
+    test_input_mix(out);
     test_rate(out); /* (last: it draws fills and remixes, which the ones above count) */
     breaks_free();
     return 0;

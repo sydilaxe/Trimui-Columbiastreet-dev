@@ -120,7 +120,7 @@ channel's steps where they were heard, each with its slice (or the bass's note) 
 | 114 | Scene M1 | 0-63 off, 64-127 on (if saved) |
 | 115 | Scene M2 | 0-63 off, 64-127 on (if saved) |
 | 116 | Pattern SLOT | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |
-| 117 | Channel IN (live input; breaks only) | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |
+| 117 | Channel IN (live input; breaks only) | 0-18 OFF, 19-36 THRU, 37-54 GATED, 55-73 CHOP, 74-91 DUCK, 92-109 RING, 110-127 GMIX |
 | 118 | Channel IN TRIM (breaks only) | -24 to 12 dB |
 | 119 | FILL STYLE | 0-25 DRUMMER, 26-51 CHOPS, 52-76 DROP, 77-102 ROLL-UP, 103-127 TAPE |
 <!-- end cc table -->

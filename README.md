@@ -640,7 +640,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   in 10s (PAN in 25s); R2 + L1 / R1
   saves the mutes and solos as mute scene M1 / M2.
   - **IN** plays the live input through that break channel: **OFF** (the default), **THRU**, **GATED**,
-    **CHOP** or **DUCK**. **TRIM** (-24 to +12 dB) sets the input's level into the channel; the bar under it
+    **CHOP**, **DUCK**, **RING** or **GMIX**. **TRIM** (-24 to +12 dB) sets the input's level into the channel; the bar under it
     is the level after the trim (red at full scale). See [Live input through a channel](#live-input-through-a-channel).
   - **CHOKE** puts a break channel in choke group **A** or **B** (OFF by default): a hit on it cuts the others
     of its group still sounding (and their rolls), as an open hat cut by a closed one, or two breaks taking
@@ -957,10 +957,17 @@ channels can each play a different input, a drum machine's separate outputs say.
 - **DUCK**: the slices play as usual and the input plays all the time with them, dipping under each slice
   as deep as the hit is loud, for as long and in the shape the slice has (LENGTH, GATE, ATTACK, RELEASE):
   the input pumps with the beat, as a sidechain would.
+- **RING**: the slices are ring modulated by the input: the two are multiplied, before the channel's FILTER,
+  BITS, RATE and COMP. A steady tone makes the break metallic, a low one makes it tremble, and another beat cuts it
+  to where both play. The louder the input the louder the break (TRIM sets it), and while the input is quiet so
+  is the channel.
+- **GMIX** (gated mix): the slices play as usual, and the input is mixed in with them only while they sound,
+  opened by the channel's hits as in GATED and in each slice's own shape (LENGTH, GATE, ATTACK, RELEASE; ALT's
+  REV opens forwards, STOP closes it). TRIM balances the input against the break. DUCK the other way round.
 
 The input is heard a buffer later than it comes in (the interface's round trip, a few milliseconds); the
-openings fall on the steps as the slices do. With no input (the speaker, or `CS_AUDIO_PATH=sdl`) the
-channel is silent; the screen says so when you turn it on. IN is kept in songs and `columbia.sav` (a song
+openings fall on the steps as the slices do. With no input (the speaker, or `CS_AUDIO_PATH=sdl`) DUCK
+and GMIX play the slices alone and the others are silent; the screen asks for an interface when you turn one on. IN is kept in songs and `columbia.sav` (a song
 from before it has it OFF), and with each pattern slot as the groove is, so loading a slot brings its IN back
 (TRIM stays with the mixer). MIDI CC 117 sets the chosen channel's IN and CC 118 its TRIM
 ([docs/MIDI.md](docs/MIDI.md)). RESAMPLE BRKn on the SAMPLE stop keeps what the channel makes of its input as
