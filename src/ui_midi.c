@@ -324,7 +324,9 @@ void ui_midi_chart(FILE *f)
             break;
         case CCK_SCENE: fprintf(f, "| %d | %s M%d | 0-63 off, 64-127 on (if saved) |\n", m->cc, names[m->kind], m->a + 1); break;
         case CCK_INMODE:
-            fprintf(f, "| %d | %s | 0-25 OFF, 26-51 THRU, 52-76 GATED, 77-102 CHOP, 103-127 DUCK |\n", m->cc, names[m->kind]);
+            fprintf(f, "| %d | %s | ", m->cc, names[m->kind]);
+            chart_choices(f, NINMODE, in_mode_name);
+            fprintf(f, " |\n");
             break;
         case CCK_INTRIM: fprintf(f, "| %d | %s | %d to %d dB |\n", m->cc, names[m->kind], IN_TRIM_MIN, IN_TRIM_MAX); break;
         case CCK_SLOT: fprintf(f, "| %d | %s | 0-12 A, 13-25 B ... 116-127 J (saved slots; at the next SWITCH ON while playing) |\n", m->cc, names[m->kind]); break;
