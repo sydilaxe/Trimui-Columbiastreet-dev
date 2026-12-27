@@ -25,7 +25,7 @@ beat, a JOURNEY that wanders through your saved patterns with fills between them
 patterns at once, and an ANCHOR to come back to.
 L1 + R1 takes you to the editing pages and back.
 
-**Latest release:** [v0.13.0](../../releases/tag/v0.13.0) · [all releases](../../releases) · each release has this manual as a PDF
+**Latest release:** [v0.13.1](../../releases/tag/v0.13.1) · [all releases](../../releases) · each release has this manual as a PDF
 
 ## Install
 
@@ -306,7 +306,7 @@ runs it, B or MENU closes it.
 
 | Row | Does |
 | --- | --- |
-| OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name |
+| OUTPUT, INPUT | The device each way: AUTO (a USB interface first) or one by name. With no interface, AUTO has no input |
 | OUT CH, IN CH | The channel pair of a multichannel interface: the mix goes out on OUT CH, and a break's MAIN IN is IN CH |
 | BUFFER | AUTO or 32-2048 frames, with the delay it makes; A keeps the buffer running now (AUTO's, after it grew for an interface that needed more) as that interface's own |
 | LATENCY | A: the round trip, measured with a cable from the output to the input |
