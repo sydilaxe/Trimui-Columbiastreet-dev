@@ -228,6 +228,7 @@ jobs:
           grep -q "^route off: .*(want 1: 1)" $r
           grep -q "^route layout: .*(want 1: 1)" $r
           grep -q "^route leave: .*(want 1: 1)" $r
+          grep -q "^route outs: .*(want 1: 1)" $r
           grep -q "^route pairs: .*(want 1: 1)" $r
           grep -q "^route input: .*(want 1: 1)" $r
           grep -q "^route kept: .*(want 1: 1)" $r

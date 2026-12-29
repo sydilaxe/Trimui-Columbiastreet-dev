@@ -29,8 +29,8 @@ and the Brick link are `lib/brickio`, a copy of sydilaxe/Brickio-dev's `src/` at
 `usbaudio` (`bio_process`, holding `bio_mx`: a USB interface straight through ALSA, DUPLEX on one interface
 both ways, the speaker through SDL otherwise); `CS_AUDIO_PATH=sdl` keeps the old SDL path (`audio_cb`):
 keep both working. From brickio 0.7.2 the app takes every channel (`bio_process_mc`) and routes it itself with
-`src/route.c` on brickio's routing page (`uaroute`: lanes BREAK 1-4, BASS and REVERB, presets MIX ONLY, STEMS and
-STEMS ONLY, kept in `routing.txt`; the first one's `multichannel` / `dest` / `leave_mix` / `rec_in` read in once).
+`src/route.c` on brickio's routing page (`uaroute`: lanes BREAK 1-4, BASS and REVERB, presets MIX ONLY, STEMS,
+STEMS ONLY, TWO OUTS and FOUR OUTS (a stereo interface to each pair: brickio's OUTPUT 2 to 4), kept in `routing.txt`; the first one's `multichannel` / `dest` / `leave_mix` / `rec_in` read in once).
 The main thread publishes the routing (`route_publish`, a `UarBox`) and the pop-up's pairs (`route_follow`); the
 callback follows it (`uar_follow`, a 10 ms dip) and resolves a plan for the interface each call. MIX ONLY (the
 default) is the mix on the pop-up's OUT CH and each sampler on MAIN IN (its IN CH), exactly as brickio did; a lane

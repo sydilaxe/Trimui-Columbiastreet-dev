@@ -9,26 +9,51 @@ const UarLaneInfo route_lanes[RT_NSRC] = {{"BREAK 1", UAR_LANE_INPUT}, {"BREAK 2
                                           {"BREAK 3", UAR_LANE_INPUT}, {"BREAK 4", UAR_LANE_INPUT},
                                           {"BASS", 0},                 {"REVERB", 0}};
 
-/* the presets set breaks 1-4 and the bass: the reverb's lane and the inputs stay as they were */
+/* TWO OUTS and FOUR OUTS, a stereo interface to each pair (brickio's OUTPUT 2 to 4) or one with as many channels: what each
+ * lane plays on, 0 the main mix, else a pair of its own, out of the mix. The breaks lead, then the bass and the reverb */
+static const unsigned char two_outs[RT_NSRC] = {0, 0, 0, 0, 1, 1}, four_outs[RT_NSRC] = {0, 0, 1, 1, 2, 3};
+static void put_outs(UarRouting *r, const unsigned char *pair)
+{
+    for (int v = 0; v < RT_NSRC; v++)
+        r->l[v].out = (unsigned char)(pair[v] ? UAR_OUT_PAIR + pair[v] : UAR_OUT_MAIN), r->l[v].keep = !pair[v];
+}
+static int is_outs(const UarRouting *r, const unsigned char *pair)
+{
+    for (int v = 0; v < RT_NSRC; v++)
+        if (r->l[v].out != (pair[v] ? UAR_OUT_PAIR + pair[v] : UAR_OUT_MAIN) || (pair[v] && r->l[v].keep))
+            return 0;
+    return 1;
+}
+static void p_two_outs(UarRouting *r, int n) { (void)n, put_outs(r, two_outs); }
+static void p_four_outs(UarRouting *r, int n) { (void)n, put_outs(r, four_outs); }
+/* the other presets set breaks 1-4 and the bass, and leave the reverb's lane as it was, unless one of those two put it there */
+static void verb_back(UarRouting *r)
+{
+    if (is_outs(r, two_outs) || is_outs(r, four_outs))
+        r->l[V_VERB].out = UAR_OUT_MAIN, r->l[V_VERB].keep = 1;
+}
+/* (no preset changes the inputs) */
 static void p_mix(UarRouting *r, int n)
 {
     (void)n;
+    verb_back(r);
     for (int v = 0; v < NV; v++)
         r->l[v].out = UAR_OUT_MAIN;
 }
 static void p_stems(UarRouting *r, int n)
 {
     (void)n;
+    verb_back(r);
     uar_fill_stems(r, NV); /* 3-7, mono, in the mix too */
 }
 static void p_stems_only(UarRouting *r, int n)
 {
-    (void)n;
-    uar_fill_stems(r, NV);
+    p_stems(r, n);
     for (int v = 0; v < NV; v++)
         r->l[v].keep = 0;
 }
-const UarPreset route_presets[RT_PRESETS] = {{"MIX ONLY", p_mix}, {"STEMS", p_stems}, {"STEMS ONLY", p_stems_only}};
+const UarPreset route_presets[RT_PRESETS] = {{"MIX ONLY", p_mix}, {"STEMS", p_stems}, {"STEMS ONLY", p_stems_only},
+                                             {"TWO OUTS", p_two_outs}, {"FOUR OUTS", p_four_outs}};
 
 UarRouting route_r;
 UarBox route_box;
