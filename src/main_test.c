@@ -580,6 +580,34 @@ static void test_routing(void)
     printf("route leave: out of the mix on 8 ch 0x%02x, on 4 ch 0x%02x (breaks 1-2), on 2 ch 0x%02x (want 1: %d)\n", l8, l4, l2,
            leave_ok);
 
+    /* TWO OUTS: the breaks in the mix on 1-2, the bass and the reverb on 3-4 out of it. FOUR OUTS: breaks 3-4 on 3-4, the bass
+     * on 5-6, the reverb on 7-8. Where there are fewer channels the rest is in the mix. The other presets, after them,
+     * have the reverb back in the mix, but leave one set by hand; the inputs stay */
+    route_default(&route_r);
+    route_r.l[1].in = UAR_IN_PAIR + 2;
+    uar_page_apply(&route_page, RT_P_TWO_OUTS);
+    route_frame(4, 0, o, 4);
+    int two = near(o[0], 0.25f) && near(o[1], -0.5f) && near(o[2], 0.5f + 0.6f) && near(o[3], -0.5f - 0.6f) && o[4] == 99.f &&
+              route_leave_for(4) == 0x30 && route_leave_for(2) == 0 && uar_page_which(&route_page) == RT_P_TWO_OUTS;
+    uar_page_apply(&route_page, RT_P_FOUR_OUTS);
+    route_frame(8, 0, o, 4);
+    int four = near(o[0], 0.25f) && near(o[1], -0.5f) && near(o[2], 0.3f + 0.4f) && near(o[3], -0.7f) && near(o[4], 0.5f) &&
+               near(o[5], -0.5f) && near(o[6], 0.6f) && near(o[7], -0.6f) && o[8] == 99.f && route_leave_for(8) == 0x3c &&
+               route_leave_for(6) == 0x1c && route_leave_for(4) == 0x0c && route_leave_for(2) == 0 &&
+               uar_page_which(&route_page) == RT_P_FOUR_OUTS;
+    int around = 1;
+    for (int k = 0; k < RT_PRESETS; k++) { /* the pop-up's ROUTING row, right, all the way round */
+        uar_row_adjust(1, &route_page);
+        around &= uar_page_which(&route_page) == k && route_r.l[1].in == UAR_IN_PAIR + 2 &&
+                  (k >= RT_P_TWO_OUTS || route_r.l[V_VERB].out == UAR_OUT_MAIN);
+    }
+    uar_page_apply(&route_page, RT_P_STEMS);
+    route_r.l[V_VERB].out = UAR_OUT_CH + 7, route_r.l[V_VERB].keep = 0;
+    uar_page_apply(&route_page, RT_P_MIX);
+    around &= route_r.l[V_VERB].out == UAR_OUT_CH + 7 && !route_r.l[V_VERB].keep;
+    printf("route outs: TWO OUTS the breaks 1-2, bass and reverb 3-4 %d; FOUR OUTS breaks on 1-2 and 3-4, bass 5-6, reverb 7-8 %d; "
+           "stepped round, a reverb set by hand kept %d (want 1: %d)\n", two, four, around, two && four && around);
+
     /* pairs: a stereo break on 3-4, another on 7-8, the bass mixed in with break 1 on 3 (its mono); 7-8 on 6
      * channels stays in the mix, and nothing is written past out_ch */
     route_default(&route_r);

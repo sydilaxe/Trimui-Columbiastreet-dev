@@ -316,15 +316,37 @@ runs it, B or MENU closes it.
 | CLOCK, USB MIDI, IPAD USB | Shown when they apply: see below |
 
 Under **COLUMBIA STREET**, the app's own row: **ROUTING**, brickio's routing page (the same page as in
-TrimFX, RadioScan and HI5). Left / right step its presets, MIX ONLY (the default), STEMS and STEMS ONLY, and A
-closes the pop-up and opens the page (see [Multichannel outputs](#multichannel-outputs)).
+TrimFX, RadioScan and HI5). Left / right step its presets, MIX ONLY (the default), STEMS, STEMS ONLY, TWO OUTS
+and FOUR OUTS, and A closes the pop-up and opens the page (see [Multichannel outputs](#multichannel-outputs)).
 
 Below them: what runs (the path, the hardware's format and period, the latency, dropouts). Every choice is
 kept in `audio.txt` for the next time; `CS_TUNE`, `CS_DRIVER` and `CS_BUFFER` in `launch.sh` still win.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
-three on the page its **MORE** row opens (A; B goes back):
+**OUTPUT 2 to 4, INPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when
+they apply, all but CLOCK on the page its **MORE** row opens (A; B goes back):
+
+- **OUTPUT 2**, **OUTPUT 3** and **OUTPUT 4**, in the apps with a ROUTING page: up to three more USB interfaces joined to
+  the first as one device, like an aggregate device on a Mac. Put them all on a powered USB hub in the top port and
+  choose the second here; the row for the next one then shows. The first is outputs 1-2 (or as many as it has), and each
+  of the others the ones after: its row says which, such as **OUT 3-4**. Four stereo ones are outputs 1 to 8. ROUTING
+  then sends each part to any of them.
+  - They are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
+  - With one unplugged its parts go into the main mix until it's plugged in again. The others keep their outputs.
+  - Several of the same interface work. If two or more are pulled out and put back they may change places: choose them
+    again.
+  - If the hub has no room for them all, the last ones play in 16 bits, and one that still doesn't fit says **not
+    playing**.
+  - Not yet tried on a Brick.
+
+- **INPUT 2**, **INPUT 3** and **INPUT 4**, in the apps with a ROUTING page that take an input: the same for inputs. The
+  first interface is inputs 1-2 (or as many as it has), and each of the others the ones after, such as **IN 3-4**.
+  IN CH and the app's own input settings then have them all.
+  - Set the interfaces to the same sample rate. One that can't run at the app's is converted.
+  - One unplugged is silent until it's plugged in again. The others keep their inputs.
+  - Inputs and outputs are chosen apart, so one interface can be both. Both ways on several at once may be more than one
+    hub can carry.
+  - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -356,8 +378,8 @@ three on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
-`midi@<vendor:product>=off`.
+OUTPUT 2 to 4 and INPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `in2=` and so on), and CLOCK and USB MIDI there for each interface:
+`clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
 
 Columbia Street has no BRICK AUDIO row: it takes another Brick's sound by itself, as the sampler's LINK source
@@ -906,8 +928,23 @@ over it. Its lanes are BREAK 1-4, BASS and REVERB. Each lane's **OUT** is the ma
 the channel after its own settings (pitch, filter, bits, rate, compressor), its level, mute and solo, at the mix's
 level before the bus: the glue, sweep, punch-ins, drive and master are the mix's alone. On an output of its own,
 **IN MAIN MIX** says whether it stays in the mix too (YES) or leaves it and its reverb send (NO). **STEMS ONLY** is
-STEMS with every source out of the mix. Changing a row makes the preset CUSTOM. The presets leave the REVERB lane
-and the inputs as they are. The LEDs and RESAMPLE take the mix.
+STEMS with every source out of the mix. Changing a row makes the preset CUSTOM. The presets leave the inputs as
+they are, and these three the REVERB lane too. The LEDs and RESAMPLE take the mix, without what has left it.
+
+**Up to four interfaces at once**, for a player, an effect or a mixer channel on each: put them all on a powered USB hub in
+the top port and choose the second on the pop-up (hold MENU, **MORE**, **OUTPUT 2**), then the third and fourth on the
+rows that show below it. The first is outputs 1-2, the second 3-4, the third 5-6 and the fourth 7-8. Two presets are made
+for them, each part in stereo and on one interface only:
+
+| Out | TWO OUTS | FOUR OUTS |
+| --- | --- | --- |
+| OUT CH (1-2) | Breaks 1-4, through the bus | Breaks 1 and 2, through the bus |
+| 3-4 | The bass and the reverb | Breaks 3 and 4 |
+| 5-6 | | The bass |
+| 7-8 | | The reverb |
+
+A part whose interface isn't there plays in the mix. They work the same on one interface with four or eight outputs. Not yet
+tried on a Brick.
 
 The reverb can have an output too: **REVERB**'s OUT sends its return (the reverb alone, at the same level as the
 sources' outputs, before the bus) to a pair, say 7-8 with the bass moved to 8 or the mix, or a mono channel (its two
