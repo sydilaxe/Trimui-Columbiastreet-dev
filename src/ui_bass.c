@@ -142,8 +142,8 @@ int ui_midi_note(int note)
 #define BASS_ROWS 8
 static const int8_t bass_order[NBASS_P] = {
     S_WAVE,  S_ROOT,  S_OCT, S_RIFF, S_LEN, S_GLIDE, S_ROLL,  S_ALT,
-    S_OSC2,  S_WIDTH, S_CUT, S_RES,  S_ENV, S_DECAY, S_DRIVE, S_FORMANT,
-    S_VOWEL, S_TALK,  S_DEPTH, S_WOBBLE, S_SHAPE, S_STEPS,
+    S_OSC2,  S_DETUNE, S_WIDTH, S_CUT, S_RES,  S_ENV, S_DECAY, S_DRIVE,
+    S_FORMANT, S_VOWEL, S_TALK,  S_DEPTH, S_WOBBLE, S_SHAPE, S_STEPS,
 };
 
 static int bass_at(int p)

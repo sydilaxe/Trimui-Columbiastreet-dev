@@ -85,9 +85,11 @@ enum {
     /* a second oscillator (OSC2_*); two formants, a mouth: how much of it (0: none), its VOWEL (OO to EE), how far the
      * wobble moves that (TALK); the wobble's shape (SHAPE_*) and STEPS: a rate for each beat of the bar in WOBBLE's
      * place (0: WOBBLE's), which GROWL's own growl follows too. All 0 in an older song, VOWEL aside: as it was */
-    S_OSC2, S_FORMANT, S_VOWEL, S_TALK, S_SHAPE, S_STEPS
+    S_OSC2, S_FORMANT, S_VOWEL, S_TALK, S_SHAPE, S_STEPS,
+    /* v0.23: OSC 2's detune in cents, from the little it always had (0, as in an older song) */
+    S_DETUNE
 };
-#define NBASS_P 22
+#define NBASS_P 23
 enum { OSC2_OFF, OSC2_SAME, OSC2_FIFTH, OSC2_UP, OSC2_DOWN, NOSC2 };
 #define NBSTEPS 7 /* OFF, five patterns, a rate at random each beat */
 #define NBASS_P_V18 12
@@ -133,6 +135,17 @@ enum {
     COND_FILL, COND_NOFILL, COND_FIRST, COND_NOTFIRST, NCOND
 };
 extern const char *const cond_names[NCOND];
+
+/* what SELECT makes (the NEW BEAT pop-up), all 0 by default:
+ *   feel  FEEL_*: TIGHT one break, locked to the bar, the sound only lightly coloured; LOOSE mixes breaks and lets
+ *         the ghost hits drift; WILD draws nearly everything freely
+ *   talk  1: the bass may talk (OSC 2, FORMANT, VOWEL, TALK, STEPS); 0 never
+ *   keep  GEN_*: 1 leaves that part of the pattern as it is */
+enum { FEEL_TIGHT, FEEL_LOOSE, FEEL_WILD, NFEEL };
+enum { GEN_RHYTHM, GEN_BREAKS, GEN_SOUND, GEN_BASSLINE, GEN_BASSSND, GEN_KEY, NGEN };
+typedef struct {
+    uint8_t feel, talk, keep[NGEN];
+} BeatSet;
 
 /* one pattern: what the slots A..J store and recall */
 typedef struct {
@@ -303,6 +316,8 @@ typedef struct {
     uint8_t dd_bars;
     /* v0.21: how long the one-touch remix is, RLEN_* (0: to the bar line, as before) */
     uint8_t remix_len;
+    /* v0.23: how SELECT makes a new beat */
+    BeatSet beat;
 } Song;
 enum { JR_BARS_4, JR_BARS_2, JR_BARS_8, JR_BARS_16, NJR_BARS };
 enum { JR_ORDER_WALK, JR_ORDER_RANDOM, JR_ORDER_BOUNCE, JR_ORDER_CHAIN, NJR_ORDER };
@@ -631,7 +646,9 @@ float groove_ghost_now(void);
 float engine_step_gain(int step); /* BREATH's dynamics for a step: 1 at 0 */
 void euclid_permute(Cell *c);
 void song_default(void);
-void pattern_generate(Pattern *p, unsigned seed); /* a fresh jungle pattern */
+/* a fresh jungle pattern, made as set says (NULL: the defaults); what it keeps is p's own */
+int bank_backbeat(const Bank *b); /* a snare on steps 4 and 12, louder than the kick there */
+void pattern_generate(Pattern *p, unsigned seed, const BeatSet *set);
 /* the bounce: the sound as heard (the master, 16-bit stereo) caught into buf from a bar line, exactly bars long (or
  * the chain once round from its first entry, with chain set), max frames at most. engine_bounce_state says how it
  * goes (BNC_*): ARMED waiting for its bar line, REC catching, DONE with *frames caught (the buffer the caller's

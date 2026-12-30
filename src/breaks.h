@@ -44,6 +44,7 @@ typedef struct {
     int start[MAX_SLICES + 1]; /* sample offsets; start[nslices] == len */
     float at[MAX_SLICES];      /* each slice's position in 16ths */
     uint8_t tag[MAX_SLICES];
+    uint8_t kick[MAX_SLICES], snare[MAX_SLICES]; /* how much of each its start is, 0-100 of the most in this break (see bank_groove) */
     float peak[NPEAK];         /* overview for the waveform display */
     uint8_t chop;              /* CHOP_* */
     uint8_t timed;             /* the tempo is known (its name, or recorded in time) */
@@ -116,6 +117,13 @@ int bank_slice_exact(const Bank *b, double step); /* a slice starts on this step
 int bank_slice_end(const Bank *b, int i);      /* GRID end of slice i */
 int bank_find_tag(const Bank *b, int tag, int nth); /* nth slice with the tag, or -1 */
 int bank_count_tag(const Bank *b, int tag);
+
+/* two bars of what a loop plays, from its bar on (round at its end), for the generator: on each 16th how much of a
+ * kick, of a snare, and of any hit at all lands there, 0-1 of the most in the break */
+typedef struct {
+    float kick[32], snare[32], hit[32];
+} Groove;
+void bank_groove(const Bank *b, int bar, Groove *g);
 
 /* a loop into a bank (its data taken, brought to the same peak as the rest,
  * cut at its hits); exposed for the sampler and the test harness */

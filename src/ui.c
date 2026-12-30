@@ -502,13 +502,20 @@ void mutate(void)
         say("NOTHING TO MUTATE: ALL MUTED");
 }
 
-static void generate(void)
+void new_beat(void)
 {
+    int kept = 0;
+    for (int i = 0; i < NGEN; i++)
+        kept += song.beat.keep[i];
+    if (kept == NGEN) {
+        say("NEW BEAT KEEPS EVERY PART  (SONG > SETUP)");
+        return;
+    }
     uint8_t mute[NV];
     uint8_t steps[NV]; /* a new beat on each lane's sequencer */
     memcpy(steps, song.pat.step_seq, sizeof steps);
     memcpy(mute, song.pat.mute, sizeof mute);
-    pattern_generate(&song.pat, (unsigned)(now_ms * 2654435761u) ^ (unsigned)rand());
+    pattern_generate(&song.pat, (unsigned)(now_ms * 2654435761u) ^ (unsigned)rand(), &song.beat);
     keep_mutes(&song.pat, mute);
     for (int v = 0; v < NV; v++)
         pattern_set_step(&song.pat, v, steps[v]);
@@ -753,7 +760,7 @@ static void action(int b, int repeats)
                 say("B+SELECT ON PATTERN: A NEW RHYTHM FOR THE CELL (SELECT: A NEW BEAT)");
         }
         else
-            generate();
+            new_beat();
         changed = 1;
         return;
     }
@@ -1158,6 +1165,7 @@ static int param_idle(int v, int p)
     const int *P = song.pat.param[v];
     if (v == V_BASS)
         return (p == S_DECAY && !P[S_ENV]) || (p == S_OSC2 && P[S_WAVE] >= NWAVE_SYNTH) ||
+               (p == S_DETUNE && (P[S_WAVE] >= NWAVE_SYNTH || !P[S_OSC2])) ||
                ((p == S_VOWEL || p == S_TALK) && !P[S_FORMANT]) ||
                ((p == S_WOBBLE || p == S_SHAPE || p == S_STEPS) && !P[S_DEPTH] && !(P[S_FORMANT] && P[S_TALK]) &&
                 !(P[S_WAVE] == WAVE_GROWL && P[S_STEPS])) ||

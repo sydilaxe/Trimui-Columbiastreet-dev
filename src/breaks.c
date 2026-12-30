@@ -235,11 +235,38 @@ static int band_tag(const float *x, int n)
     return TAG_SNARE;
 }
 
+static float clampf01(float x) { return x < 0.f ? 0.f : x > 1.f ? 1.f : x; }
+
+/* each slice's tag, and how much of a kick and of a snare it starts with next to the others of its break: the level under
+ * ~100 Hz, and above ~200 Hz, in its first 50 ms. Measured against the break's own loudest, so a thin recording's kicks
+ * show as well as a heavy one's */
+static void tag_slices(Bank *b)
+{
+    float lo[MAX_SLICES], hi[MAX_SLICES], ml = 1e-9f, mh = 1e-9f;
+    float kl = 1.f - expf(-2.f * (float)M_PI * 100.f / sr), kh = 1.f - expf(-2.f * (float)M_PI * 200.f / sr);
+    for (int i = 0; i < b->nslices; i++) {
+        const float *x = b->data + b->start[i];
+        int n = b->start[i + 1] - b->start[i], m = (int)(0.05f * sr);
+        b->tag[i] = (uint8_t)band_tag(x, n);
+        float a = 0.f, a2 = 0.f, c = 0.f, el = 0.f, eh = 0.f;
+        for (int k = 0; k < m && k < n; k++) {
+            a += kl * (x[k] - a), a2 += kl * (a - a2), c += kh * (x[k] - c);
+            el += a2 * a2, eh += (x[k] - c) * (x[k] - c);
+        }
+        lo[i] = sqrtf(el), hi[i] = sqrtf(eh);
+        ml = fmaxf(ml, lo[i]), mh = fmaxf(mh, hi[i]);
+    }
+    for (int i = 0; i < b->nslices; i++) {
+        float k = lo[i] / ml, s = hi[i] / mh;
+        b->kick[i] = (uint8_t)(100.f * k * clampf01(1.f - 0.6f * (s - k)));
+        b->snare[i] = (uint8_t)(100.f * s * clampf01(1.f - 0.6f * (k - s)));
+    }
+}
+
 static void finish_bank(Bank *b)
 {
     b->start[b->nslices] = b->len;
-    for (int i = 0; i < b->nslices; i++)
-        b->tag[i] = (uint8_t)band_tag(b->data + b->start[i], b->start[i + 1] - b->start[i]);
+    tag_slices(b);
     float pk = 1e-9f;
     for (int i = 0; i < b->len; i++)
         pk = fmaxf(pk, fabsf(b->data[i]));
@@ -377,8 +404,7 @@ int bank_chop(Bank *b, int style)
         }
     }
     b->start[b->nslices] = b->len;
-    for (int i = 0; i < b->nslices; i++)
-        b->tag[i] = (uint8_t)band_tag(b->data + b->start[i], b->start[i + 1] - b->start[i]);
+    tag_slices(b);
     b->chop = (uint8_t)style;
     return 1;
 }
@@ -1150,6 +1176,25 @@ int bank_find_tag(const Bank *b, int tag, int nth)
             nth--;
         }
     return -1;
+}
+
+void bank_groove(const Bank *b, int bar, Groove *g)
+{
+    memset(g, 0, sizeof *g);
+    int n = b->steps < 32 ? 16 : 32, bars = b->steps / 16;
+    if (bars < 1)
+        bars = 1;
+    for (int i = 0; i < b->nslices; i++) {
+        float at = b->at[i], r = floorf(at + 0.5f);
+        if (r >= bars * 16)
+            continue;
+        int s = (((int)r - (bar % bars) * 16) % (bars * 16) + bars * 16) % (bars * 16);
+        float k = b->kick[i] / 100.f, sn = b->snare[i] / 100.f;
+        for (; s < 32; s += n) {
+            g->kick[s] = fmaxf(g->kick[s], k), g->snare[s] = fmaxf(g->snare[s], sn);
+            g->hit[s] = fmaxf(g->hit[s], fmaxf(0.3f, fmaxf(k, sn)));
+        }
+    }
 }
 
 /* ------------------------------------------------------------- fallback */

@@ -57,6 +57,7 @@ void scene_toggle(int k);
 void chain_toggle(void); /* the SONG page's chain on or off, said on screen */
 void remix_toggle(void); /* the one-touch remix on or off, said on screen */
 void fill_toggle(void);  /* the one-touch fill on or off, said on screen */
+void new_beat(void);     /* SELECT: a new beat, as the NEW BEAT pop-up sets it, said on screen */
 void mutate(void);       /* L2 + SELECT: a few small changes to the pattern, said on screen */
 void chan_copy_here(int v);  /* B + L1: the channel v copied (-1: none here) */
 void chan_paste_here(int v); /* B + R1: the channel copied, on channel v, or into the SONG page's slot picked */

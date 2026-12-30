@@ -116,6 +116,7 @@ jobs:
           awk '/^bits  4:/ { exit !($3 + 0 <= 16) }' $r
           grep -q "^comp: .*(want over 6: 1)" $r
           grep -q "^generator: 199 seeds, 0 identical pairs, 0 out of range" $r
+          grep -q "^new beat: .*(want 1: 1)" $r
           grep -q "^save/load: 1, same 1, bpm 163.5, bits 7, slot D used 1" $r
           grep -q "^save compat v0.11: .*(want 1: 1)" $r
           grep -q "^slice envelope: .*(want 1: 1)" $r

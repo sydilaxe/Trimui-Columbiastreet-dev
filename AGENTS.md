@@ -198,9 +198,9 @@ It never writes to a channel's settings: a hit reads them through `hit_params`, 
 `song.pat.param`. What it may move is `move_target_ok`. A field added to `Pattern` later goes after `mv` and needs a new magic and a
 size like `PATTERN_V22_SIZE`. `make test`: `motion`; `build/cs_test DIR APP --motion` runs its checks alone.
 
-The talking bass took six of the bass's spare params (`NBASS_P` 22, was 16; no new song layout: they were 0 in every CST6 song
+The talking bass took six of the bass's spare params (`NBASS_P` 22, was 16, and 23 with DETUNE; no new song layout: they were 0 in every CST6 song
 and 0 is off, VOWEL doing nothing without FORMANT, so keep it so): OSC 2 (a second `bass_osc`), FORMANT, VOWEL and TALK
-(`bass_mouth`: two band-passes round a low-pass), SHAPE, and STEPS (`bass_rate`: the wobble's rate by the beat, each a whole
+(`bass_mouth`: two band-passes round a low-pass), SHAPE, DETUNE (`osc2_mult`, counted from the fixed detune there was, so 0 sounds as before, and shown as the cents it comes to) and STEPS (`bass_rate`: the wobble's rate by the beat, each a whole
 number of cycles a beat). A new synth wave would move the bass samples' numbers after it. The page lays the params out
 by `bass_order` (`src/ui_bass.c`), as CHOP does; the params' own order is the CCs'. `make test`: `talking bass`.
 
@@ -240,6 +240,13 @@ builds with `make VERSION=<tag without v>`, compiled in as `CS_VERSION`); `CS_VE
 `src/engine.h` is the default for plain builds, and must be the tag's version before a release, as must the
 README's **Latest release** line (CI checks). When you change the updater or the package
 layout, run `make update-test`.
+
+SELECT's new beat (`pattern_generate`, `new_beat` in `src/ui.c`) is made as `Song.beat` says (`BeatSet`, appended after
+`remix_len`, 0 the defaults; SETUP's NEW BEAT and its pop-up, `POP_BEAT`): `generate_fitted` for TIGHT and LOOSE chooses each part to
+fit the ones before it, from the set's breaks: `tag_slices` (`src/breaks.c`) measures each slice's kick and snare against its own break's loudest,
+`bank_groove` lays them on the 16ths, and `fit_cell` finds the Euclidean cells near them (a new part's rhythm goes through it); `generate_wild` is the free draw there was before, and `keep_parts` puts back what it keeps. A new param or `Pattern`
+field belongs to one of its parts (`GEN_*`), and stays at its default in a new beat unless it helps the parts fit: don't draw it
+freely in TIGHT. `make test`: `new beat` (every TIGHT beat fits, and they are not all alike: keep both); `build/cs_test DIR APP --newbeat` runs its checks alone.
 
 MIDI's notes land on their own frame: the reader's thread queues each with its arrival time (`engine_note_at`), the
 audio callback says what stretch of time a block stands for (`engine_note_time`, from brickio's `ua_block_time`), and

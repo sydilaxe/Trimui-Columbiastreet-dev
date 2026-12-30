@@ -60,6 +60,7 @@ POPUPS = [
     ("pads_repeat", "PADS with REPEAT 1/32"),
     ("chain_entry", "A chain entry's pop-up (B + A)"),
     ("chain_rec", "A chain recorded with CHAIN REC"),
+    ("beatpop", "The NEW BEAT pop-up (A on NEW BEAT in SETUP): what SELECT makes"),
     ("midipop", "The MIDI pop-up"),
 ]
 
