@@ -16,6 +16,19 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-Columbiastreet-dev/main/install.sh | bash
 ```
 
+**New in 0.14: new beats that fit together, and up to four USB interfaces**
+- **SELECT makes beats whose parts fit.** It starts from what the loaded breaks play: the rhythm of one, the drums of one, often another.
+  Kicks and ghosts stay off the backbeat, the bass starts on the one, and beats still differ from each other.
+- **NEW BEAT** (SONG's SETUP) sets how SELECT works. **FEEL** is TIGHT (the default), LOOSE or WILD, the free draw there was before.
+  RHYTHM, BREAKS, SOUND, BASS LINE, BASS SOUND and KEY can each be NEW or KEEP. **TALKING BASS** is off unless you set it to SOMETIMES.
+  It is saved with the song.
+- **DETUNE** (BASS, under OSC 2): how far OSC 2 is from its interval, in cents. Your songs sound the same until you change it.
+- **Up to four USB interfaces at once**, on a powered hub: OUTPUT 2 to 4 and INPUT 2 to 4 on the audio pop-up's **MORE** page (hold MENU).
+  Two ROUTING presets are made for them: **TWO OUTS** (the breaks on 1-2, the bass and reverb on 3-4) and **FOUR OUTS** (breaks 1 and 2,
+  breaks 3 and 4, the bass, the reverb) (BrickIO 0.13.0).
+
+Not yet tried on a Brick: the new beats, or several real interfaces on a hub.
+
 **Fixed in 0.13.1**
 - **No more feedback with no USB interface plugged in.** The app could take its own output as its input, so a channel with **IN** on
   fed back into itself. With no interface there is now no input, and MIX says to plug one in (BrickIO 0.10.2).
