@@ -85,9 +85,11 @@ enum {
     /* a second oscillator (OSC2_*); two formants, a mouth: how much of it (0: none), its VOWEL (OO to EE), how far the
      * wobble moves that (TALK); the wobble's shape (SHAPE_*) and STEPS: a rate for each beat of the bar in WOBBLE's
      * place (0: WOBBLE's), which GROWL's own growl follows too. All 0 in an older song, VOWEL aside: as it was */
-    S_OSC2, S_FORMANT, S_VOWEL, S_TALK, S_SHAPE, S_STEPS
+    S_OSC2, S_FORMANT, S_VOWEL, S_TALK, S_SHAPE, S_STEPS,
+    /* v0.23: OSC 2's detune in cents, from the little it always had (0, as in an older song) */
+    S_DETUNE
 };
-#define NBASS_P 22
+#define NBASS_P 23
 enum { OSC2_OFF, OSC2_SAME, OSC2_FIFTH, OSC2_UP, OSC2_DOWN, NOSC2 };
 #define NBSTEPS 7 /* OFF, five patterns, a rate at random each beat */
 #define NBASS_P_V18 12
@@ -645,6 +647,7 @@ float engine_step_gain(int step); /* BREATH's dynamics for a step: 1 at 0 */
 void euclid_permute(Cell *c);
 void song_default(void);
 /* a fresh jungle pattern, made as set says (NULL: the defaults); what it keeps is p's own */
+int bank_backbeat(const Bank *b); /* a snare on steps 4 and 12, louder than the kick there */
 void pattern_generate(Pattern *p, unsigned seed, const BeatSet *set);
 /* the bounce: the sound as heard (the master, 16-bit stereo) caught into buf from a bar line, exactly bars long (or
  * the chain once round from its first entry, with chain set), max frames at most. engine_bounce_state says how it

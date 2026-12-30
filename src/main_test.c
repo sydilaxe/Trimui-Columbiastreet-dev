@@ -1478,6 +1478,17 @@ static double near_hz(const float *y, int a, int b, double f)
     return sqrt(sum) / (b - a);
 }
 
+/* how much of y there is at f itself, to a fraction of a Hz over a second or more */
+static double at_hz(const float *y, int a, int b, double f)
+{
+    double c = 0, s = 0, w = 2 * M_PI * f / RATE;
+    for (int i = a; i < b; i++) {
+        double h = 0.5 - 0.5 * cos(2 * M_PI * (i - a) / (b - a));
+        c += h * y[i] * cos(w * i), s += h * y[i] * sin(w * i);
+    }
+    return sqrt(c * c + s * s) / (b - a);
+}
+
 /* the bass's second oscillator, its mouth, and the wobble's shapes and steps */
 static void test_talk(const char *out)
 {
@@ -1486,7 +1497,7 @@ static void test_talk(const char *out)
     engine_init(RATE), engine_set_playing(0), song_default(), solo_channel(V_BASS), song.bpm = 60.f; /* (LENGTH 16: 4 s) */
     int *Q = song.pat.param[V_BASS];
     /* OSC 2: every synth wave thicker, never thinner than a third of itself; an octave down is an octave down */
-    int thick = 1, down, vow = 1, weight = 1, talk, step = 1, sane = 1, page, ccs;
+    int thick = 1, down, tune, vow = 1, weight = 1, talk, step = 1, sane = 1, page, ccs;
     Q[S_LEN] = 16, Q[S_CUT] = 90, Q[S_DRIVE] = 0;
     for (int w = 0; w < NWAVE_SYNTH; w++) {
         Q[S_WAVE] = w, Q[S_OSC2] = OSC2_OFF, hit(V_BASS, y, N);
@@ -1501,6 +1512,20 @@ static void test_talk(const char *out)
     double root = 440 * pow(2, (12 * (Q[S_OCT] + 1) + Q[S_ROOT] - 69) / 12.0);
     Q[S_OSC2] = OSC2_OFF, hit(V_BASS, y, N), Q[S_OSC2] = OSC2_DOWN, hit(V_BASS, z, N);
     down = near_hz(z, RATE, 3 * RATE, root / 2) > 20 * near_hz(y, RATE, 3 * RATE, root / 2);
+    /* DETUNE: shown in cents from the interval, and that far off it; in tune, the two never cancel, whatever their phases */
+    char s1[16], s2[16];
+    Q[S_OSC2] = OSC2_SAME, Q[S_DETUNE] = 0, param_format(V_BASS, S_DETUNE, s1, sizeof s1);
+    Q[S_DETUNE] = -9, param_format(V_BASS, S_DETUNE, s2, sizeof s2);
+    tune = !strcmp(s1, "+9c") && !strcmp(s2, "0c");
+    Q[S_OSC2] = OSC2_UP, Q[S_DETUNE] = 47, hit(V_BASS, z, N); /* +50c */
+    tune &= at_hz(z, RATE, 3 * RATE, root * 2 * pow(2, 50 / 1200.0)) > 10 * at_hz(z, RATE, 3 * RATE, root * 2);
+    for (int k = 0; k < 4; k++) {
+        Q[S_OSC2] = OSC2_OFF, hit(V_BASS, y, N);
+        Q[S_OSC2] = OSC2_SAME, Q[S_DETUNE] = 11 + 7 * k, hit(V_BASS, z, 9000 + 1111 * k); /* (apart by now) */
+        Q[S_DETUNE] = -9, hit(V_BASS, z, N);
+        tune &= rms_of(z, RATE, 3 * RATE) > 0.95 * rms_of(y, RATE, 3 * RATE);
+    }
+    Q[S_DETUNE] = 0;
     /* the mouth: EE high, OO low, AH between; the lows stay */
     engine_init(RATE), Q[S_WAVE] = WAVE_REESE, Q[S_WIDTH] = 0, Q[S_OSC2] = OSC2_OFF, Q[S_CUT] = 100; /* (as in test_motion: not beating) */
     hit(V_BASS, y, N);
@@ -1550,9 +1575,9 @@ static void test_talk(const char *out)
     song_default();
     ui_set_page(PAGE_BASS), ui_set_bass_row(S_WAVE);
     press(BTN_RIGHT), press(BTN_X), press(BTN_RIGHT), press(BTN_X), press(BTN_RIGHT), press(BTN_X);
-    page = Q[S_OSC2] == 1 && Q[S_VOWEL] == 51 && Q[S_WAVE] == 1;
+    page = Q[S_OSC2] == 1 && Q[S_FORMANT] == 1 && Q[S_WAVE] == 1;
     press(BTN_LEFT);
-    for (int k = 0; k < 5; k++)
+    for (int k = 0; k < 6; k++)
         press(BTN_DOWN);
     press(BTN_X), page &= Q[S_STEPS] == 1;
     press(BTN_DOWN), page &= bass_on_riff();
@@ -1561,9 +1586,9 @@ static void test_talk(const char *out)
     ccs = Q[S_VOWEL] == 100 && Q[S_TALK] == 50;
     if (getenv("CS_DEBUG"))
         printf("  talk: hi %.4f %.4f %.4f mid %.4f %.4f %.4f sway %.3f..%.3f\n", hi[0], hi[1], hi[2], mid[0], mid[1], mid[2], b, a);
-    printf("talking bass: OSC 2 thicker %d, an octave down %d; vowels %d, the lows kept %d, TALK %d; STEPS BUILD %d %d %d %d a beat %d; "
-           "in range %d; page %d, CCs %d (want 1: %d)\n", thick, down, vow, weight, talk, got[0], got[1], got[2], got[3], step, sane,
-           page, ccs, thick && down && vow && weight && talk && step && sane && page && ccs);
+    printf("talking bass: OSC 2 thicker %d, an octave down %d, DETUNE %d; vowels %d, the lows kept %d, TALK %d; STEPS BUILD %d %d %d %d a beat %d; "
+           "in range %d; page %d, CCs %d (want 1: %d)\n", thick, down, tune, vow, weight, talk, got[0], got[1], got[2], got[3], step, sane,
+           page, ccs, thick && down && tune && vow && weight && talk && step && sane && page && ccs);
     static uint32_t fb[SCREEN_W * SCREEN_H];
     char p[600];
     song_default(), song.pat.riff_n = 0;
@@ -1731,22 +1756,43 @@ static inline float softclip(float x)
  * the one and not talking */
 static int beat_fits(const Pattern *p)
 {
-    int good = p->param[0][B_BANK] == p->param[1][B_BANK] && p->param[0][B_BANK] == p->param[2][B_BANK], walk = 0;
-    for (int i = 0; i < 32; i++) {
-        int f[NV] = {0};
-        for (int v = 0; v < NV; v++)
-            for (int r = 0; r < NROW; r++)
-                f[v] |= p->cell[v][r].on && cell_hit(p, v, r, i);
-        if (i % 16 == 4 || i % 16 == 12)
-            good &= !f[0] && f[1] && !f[2] && (!p->cell[3][ROW_HIT].on || f[3]);
-        walk += f[2];
-    }
-    good &= p->param[2][B_MODE] == MODE_WALK && walk % p->param[2][B_RANGE] == 0;
+    uint32_t hit[NV][NROW] = {{0}}, all[NV] = {0};
+    int good = p->param[0][B_BANK] == p->param[1][B_BANK];
     for (int v = 0; v < NV; v++)
-        for (int r = 0; r < NROW; r++)
+        for (int r = 0; r < NROW; r++) {
             good &= !p->cell[v][r].on || 32 % p->cell[v][r].steps == 0;
-    good &= !p->cell[3][ROW_HIT].on || banks[p->param[3][B_BANK]].steps % 16 == 0;
-    return good && cell_hit(p, V_BASS, ROW_HIT, 0) && !p->param[V_BASS][S_FORMANT];
+            for (int i = 0; i < 32; i++)
+                hit[v][r] |= (uint32_t)(p->cell[v][r].on && cell_hit(p, v, r, i)) << i;
+            all[v] |= hit[v][r];
+        }
+    /* the snare's backbeat, in time or half time; kept clear by the kicks and ghosts, and played by the break running */
+    uint32_t back = hit[1][ROW_HIT];
+    good &= back == 0x10101010u || back == 0x01000100u;
+    good &= !(all[0] & back) && !(all[2] & back) && (hit[0][ROW_HIT] & 1) && (hit[V_BASS][ROW_HIT] & 1);
+    if (p->cell[3][ROW_HIT].on) {
+        const Bank *b = &banks[p->param[3][B_BANK]];
+        good &= (hit[3][ROW_HIT] & back) == back && (hit[3][ROW_HIT] & 1) && b->steps % 16 == 0 && bank_backbeat(b);
+    }
+    /* the ghosts' run comes round with the two bars */
+    int m = p->param[2][B_MODE], r = p->param[2][B_RANGE], g = p->param[2][B_BANK];
+    good &= m == MODE_WALK || m == MODE_BACK || m == MODE_SHUF || m == MODE_BOUNCE;
+    good &= __builtin_popcount(all[2]) % (m == MODE_BOUNCE ? 2 * r - 2 : r) == 0;
+    good &= g == p->param[0][B_BANK] || bank_backbeat(&banks[g]);
+    return good && !p->param[V_BASS][S_FORMANT] && !p->param[V_BASS][S_TALK];
+}
+
+/* how many of n beats' answers (which) are different ones */
+static int differ(uint32_t *x, int n)
+{
+    int c = 0;
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        while (k < c && x[k] != x[i])
+            k++;
+        if (k == c)
+            x[c++] = x[i];
+    }
+    return c;
 }
 
 /* ---- SELECT's new beat: each FEEL, what KEEP leaves, the talking bass, the pop-up, and its settings saved */
@@ -1758,17 +1804,32 @@ static void test_new_beat(const char *out)
     char q[600];
     enum { N = 1000 };
     int fit[NFEEL] = {0}, talk[2] = {0}, bad = 0;
+    static uint32_t vary[5][N];
+    memset(vary, 0, sizeof vary);
     for (int feel = 0; feel < NFEEL; feel++)
         for (int t = 0; t < 2; t++)
             for (unsigned s = 1; s <= N; s++) {
                 BeatSet set = {.feel = (uint8_t)feel, .talk = (uint8_t)t};
                 pattern_generate(&p, s, &set);
                 fit[feel] += !t && beat_fits(&p);
-                talk[t] += p.param[V_BASS][S_FORMANT] || p.param[V_BASS][S_TALK] || p.param[V_BASS][S_OSC2];
+                talk[t] += p.param[V_BASS][S_FORMANT] || p.param[V_BASS][S_TALK];
+                if (feel == FEEL_TIGHT && !t) {
+                    static const int lane[4] = {0, 2, 3, V_BASS};
+                    for (int k = 0; k < 4; k++)
+                        for (int i = 0; i < 32; i++)
+                            vary[k][s - 1] = vary[k][s - 1] << 1 ^ (vary[k][s - 1] >> 31 ? 0x04c11db7u : 0u) ^
+                                             (uint32_t)(cell_hit(&p, lane[k], ROW_HIT, i) || (p.cell[lane[k]][ROW_ALT].on && cell_hit(&p, lane[k], ROW_ALT, i)));
+                    vary[4][s - 1] = (uint32_t)(p.param[0][B_BANK] << 16 | p.param[0][B_SLICE] << 8 | p.param[1][B_SLICE]);
+                }
                 song.pat = p;
                 song_clamp();
                 bad += memcmp(&p, &song.pat, sizeof p) != 0;
             }
+    /* and TIGHT's are not one beat over and over: the rhythms of the kicks, ghosts, running break and bass, and the drums */
+    int many[5], varied = 1;
+    static const int least[5] = {60, 50, 40, 15, 80};
+    for (int k = 0; k < 5; k++)
+        many[k] = differ(vary[k], N), varied &= many[k] >= least[k] || (k == 4 && nbanks < 2);
     int feels = fit[FEEL_TIGHT] == N && fit[FEEL_LOOSE] < N && fit[FEEL_WILD] < fit[FEEL_LOOSE] && !bad;
     int talks = !talk[0] && talk[1] > 0;
 
@@ -1862,10 +1923,11 @@ static void test_new_beat(const char *out)
     undo_forget();
     ui_set_page(PAGE_PATTERN);
     ui_set_song_row(0);
-    printf("new beat: %d / %d / %d of %d fit together TIGHT / LOOSE / WILD, %d out of range %d; talking %d times OFF, %d "
+    printf("new beat: %d / %d / %d of %d fit together TIGHT / LOOSE / WILD, %d out of range %d; TIGHT's kicks %d, ghosts %d, "
+           "running breaks %d, basses %d, drums %d ways %d; talking %d times OFF, %d "
            "SOMETIMES %d; KEEP keeps %d, the rest changes %d; its pop-up %d; saved %d (want 1: %d)\n",
-           fit[0], fit[1], fit[2], N, bad, feels, talk[0], talk[1], talks, keeps, moves, pop, saved,
-           feels && talks && keeps && moves && pop && saved);
+           fit[0], fit[1], fit[2], N, bad, feels, many[0], many[1], many[2], many[3], many[4], varied, talk[0], talk[1], talks, keeps, moves, pop, saved,
+           feels && varied && talks && keeps && moves && pop && saved);
 }
 
 static void test_movers(const char *out)

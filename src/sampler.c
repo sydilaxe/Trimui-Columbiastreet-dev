@@ -432,6 +432,8 @@ int sampler_chop(int v, int style, void (*lock)(void), void (*unlock)(void))
     memcpy(b->start, t.start, sizeof b->start);
     memcpy(b->at, t.at, sizeof b->at);
     memcpy(b->tag, t.tag, sizeof b->tag);
+    memcpy(b->kick, t.kick, sizeof b->kick);
+    memcpy(b->snare, t.snare, sizeof b->snare);
     b->chop = t.chop;
     song_clamp();
     unlock();

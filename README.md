@@ -649,7 +649,8 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
   song, a cycle every 4 bars down to every 1/32, as far as **DEPTH** says, in the **SHAPE** of the breaks' LFO.
   The talking bass (each part OFF to begin with, so a bass saved before sounds the same):
   - **OSC 2** adds a second oscillator of the same WAVE beside the first, slightly detuned: the **SAME** note, a fifth up
-    (**+5TH**), or an octave up or down. Not on the bass samples, which are recordings.
+    (**+5TH**), or an octave up or down. Not on the bass samples, which are recordings. **DETUNE** is how far it is from
+    that interval, in cents (hundredths of a semitone): a few beat slowly, 20 or more are wide and rough, 0c is in tune.
   - **FORMANT** is how much of the bass goes through a mouth, **VOWEL** where the mouth is, from OO through OH, AH and EH to
     EE, and **TALK** how far the wobble moves it either way. The lows go round it, so the weight stays. Open CUTOFF
     (70 or more) to hear the vowels.
@@ -696,9 +697,11 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     and the master (each part keeps its own effects, level and pan), and are two minutes at most.
   - **NEW BEAT** (in SETUP) is what SELECT makes. X / Y pick its **FEEL**, A (or B + START) opens its pop-up, where SELECT
     makes a beat too, to hear a setting as you change it. It is saved with the song.
-    - **FEEL**: **TIGHT** (the default) takes the kick, snare and ghosts from one break, leaves the backbeat to the snare,
-      keeps every cell on the bar, starts the bass on the one and only colours the sound lightly. **LOOSE** mixes breaks and
-      adds odd-length ALT cells and random slices. **WILD** draws nearly everything freely.
+    - **FEEL**: TIGHT and LOOSE start from what the breaks in the loaded set play: where each has its kicks, snares and ghost
+      hits, and how loud. **TIGHT** (the default) takes the rhythm of one and the drums of one, often another, leaves the backbeat
+      to the snare (now and then in half time), runs only a break with the same backbeat underneath, keeps every cell on the
+      bar and starts the bass on the one, with a riff of its own or a preset. **LOOSE** strays further from the break's rhythm, mixes the drums
+      of several and adds odd-length ALT cells and random slices. More breaks in the set make for more kinds of beat. **WILD** draws nearly everything freely.
     - **RHYTHM**, **BREAKS**, **SOUND**, **BASS LINE**, **BASS SOUND** and **KEY**: NEW makes that part again, KEEP leaves it
       as it is. KEEP everything but BREAKS, say, to try other slices in the same beat.
     - **TALKING BASS**: OFF (the default), or SOMETIMES, when some of the new basses have a mouth (FORMANT, VOWEL, TALK).
