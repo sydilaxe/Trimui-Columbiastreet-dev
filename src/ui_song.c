@@ -38,7 +38,12 @@ static uint32_t songs_there;
 /* the SONG page's pop-ups, the deeper settings: MIDI (A on MIDI), the notes out and the clock out; FILL and REMIX (A on
  * the FILL row's two), each its style and that style's own settings; a chain entry's (B + A on it): how it ends, its
  * tempo and how the tempo changes */
-enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX, POP_CHAIN };
+enum { POP_NONE, POP_MIDI, POP_FILL, POP_REMIX, POP_CHAIN, POP_BEAT };
+/* NEW BEAT's (A on it): the FEEL, the parts SELECT makes new or keeps (GEN_*), and the talking bass */
+#define BP_TALK (1 + NGEN)
+#define BP_N (BP_TALK + 1)
+static const char *const feel_names[NFEEL] = {"TIGHT", "LOOSE", "WILD"};
+static const char *const feel_what[NFEEL] = {"ONE BREAK, LOCKED TO THE BAR", "MIXES BREAKS, GHOSTS MAY DRIFT", "ANYTHING GOES"};
 enum { CP_END, CP_TEMPO, CP_CHANGE, CP_SCENE, CP_N };
 static int chain_pk; /* the entry POP_CHAIN is about */
 enum { MP_NOTES, MP_OUTPUT, MP_SIDE, MP_PPQN, MP_PULSE, MP_N };
@@ -77,7 +82,7 @@ static int pop_list(int *id)
 static int pop_rows(void)
 {
     int id[8];
-    return mp_open == POP_MIDI ? MP_N : mp_open == POP_CHAIN ? CP_N : pop_list(id);
+    return mp_open == POP_BEAT ? BP_N : mp_open == POP_MIDI ? MP_N : mp_open == POP_CHAIN ? CP_N : pop_list(id);
 }
 
 /* ------------------------------------------------------- song files */
@@ -284,7 +289,7 @@ static void song_save_here(void)
     io_save = song_no;
 }
 
-/* SETUP: SONG (X / Y picks a file, A loads it, B + A saves to it), BOUNCE, SYNC, MIDI and START */
+/* SETUP: SONG (X / Y picks a file, A loads it, B + A saves to it), BOUNCE, NEW BEAT, SYNC, MIDI and START */
 static void setup_action(int b, int repeats)
 {
     int change = b == BTN_X || b == BTN_Y, d = b == BTN_Y ? -1 : 1;
@@ -315,6 +320,14 @@ static void setup_action(int b, int repeats)
             bounce_status(bnc_len, v, sizeof v);
             say("BOUNCE: %s  (A: GO  B+A: STEMS TOO)", bnc_len ? v : "THE CHAIN ONCE ROUND");
         }
+        break;
+    case SG_BEAT:
+        if (!change) {
+            mp_open = POP_BEAT, mp_f = 0;
+            break;
+        }
+        song.beat.feel = (uint8_t)wrap(song.beat.feel + d, NFEEL);
+        say("NEW BEAT %s: %s", feel_names[song.beat.feel], feel_what[song.beat.feel]);
         break;
     case SG_SYNC:
         song.sync_mode = wrap(song.sync_mode + d, NSYNCMODE);
@@ -456,11 +469,13 @@ static void fill_action(int b, int repeats)
         say("B+START: THE %s'S SETTINGS  (A PLAYS IT)", fill_f ? "REMIX" : "FILL");
 }
 
-/* B + START: the pop-up of what's picked: the FILL's, the REMIX's, MIDI's, a chain entry's */
+/* B + START: the pop-up of what's picked: the FILL's, the REMIX's, NEW BEAT's, MIDI's, a chain entry's */
 int song_pop(void)
 {
     if (song_cur == SG_FILL)
         mp_open = fill_f ? POP_REMIX : POP_FILL;
+    else if (song_cur == SG_BEAT)
+        mp_open = POP_BEAT;
     else if (song_cur == SG_MIDI)
         mp_open = POP_MIDI;
     else if (song_cur == SG_CHAIN && chain_f >= 1 && chain_f <= song.chain_n)
@@ -600,6 +615,11 @@ void songpop_button(int b)
         mp_open = POP_NONE;
         return;
     }
+    if (b == BTN_SELECT && mp_open == POP_BEAT && !held[BTN_B] && !held[BTN_L2]) { /* hear it as it is set */
+        new_beat();
+        changed = 1;
+        return;
+    }
     if (b == BTN_UP || b == BTN_DOWN) {
         mp_f = wrap(mp_f + (b == BTN_DOWN ? 1 : -1), pop_rows());
         return;
@@ -608,6 +628,15 @@ void songpop_button(int b)
         return;
     int d = b == BTN_Y || b == BTN_LEFT ? -1 : 1;
     changed = 1;
+    if (mp_open == POP_BEAT) { /* (what each does is on the pop-up's last line) */
+        if (mp_f == 0)
+            song.beat.feel = (uint8_t)wrap(song.beat.feel + d, NFEEL);
+        else if (mp_f == BP_TALK)
+            song.beat.talk = !song.beat.talk;
+        else
+            song.beat.keep[mp_f - 1] = !song.beat.keep[mp_f - 1];
+        return;
+    }
     if (mp_open == POP_CHAIN) {
         int k = clampi(chain_pk, 0, NCHAIN - 1);
         switch (mp_f) {
@@ -661,10 +690,38 @@ void songpop_button(int b)
     }
 }
 
+static void draw_beatpop(void)
+{
+    static const char *const nm[NGEN] = {"RHYTHM", "BREAKS", "SOUND", "BASS LINE", "BASS SOUND", "KEY"};
+    static const char *const what[NGEN] = {"THE BREAK CHANNELS' CELLS AND STEPS", "BREAK, SLICE, MODE AND RANGE",
+                                           "PITCH, FILTER, BITS, COMP, MOTION...", "ITS CELLS, RIFF, LENGTH AND GLIDE",
+                                           "WAVE, OSC 2, CUTOFF, WOBBLE...", "THE BASS'S ROOT NOTE"};
+    int w = 420, rh = 32, st = 35, h = 40 + BP_N * st + 28, x = (SCREEN_W - w) / 2, y = 54;
+    pop_frame(x, y, w, h, C_ACCENT);
+    gfx_text(x + 14, y + 10, "NEW BEAT", C_TEXT, FONT_SMALL);
+    text_r(x + w - 14, y + 10, "SELECT MAKES ONE", C_DIM, FONT_SMALL);
+    for (int k = 0; k < BP_N; k++) {
+        const char *name = "FEEL", *val = feel_names[song.beat.feel];
+        uint32_t c = C_TEXT;
+        if (k == BP_TALK)
+            name = "TALKING BASS", val = song.beat.talk ? "SOMETIMES" : "OFF", c = song.beat.talk ? C_TEXT : C_DIM;
+        else if (k)
+            name = nm[k - 1], val = song.beat.keep[k - 1] ? "KEEP" : "NEW", c = song.beat.keep[k - 1] ? C_SOLO : C_TEXT;
+        ui_field(x + 12, y + 38 + k * st, w - 24, rh, mp_f == k, C_ACCENT, name, val, c);
+    }
+    text_c(x + w / 2, y + 38 + BP_N * st + 1,
+           mp_f == 0 ? feel_what[song.beat.feel] : mp_f == BP_TALK ? "FORMANTS, THE WOBBLE AS A MOUTH" : what[mp_f - 1], C_DIM,
+           FONT_SMALL);
+}
+
 void draw_songpop(void)
 {
     if (!mp_open)
         return;
+    if (mp_open == POP_BEAT) {
+        draw_beatpop();
+        return;
+    }
     int w = 420, h = 52 + pop_rows() * ROW_STEP, x = (SCREEN_W - w) / 2, y = 70;
     uint32_t ring = mp_open == POP_FILL ? C_SOLO : mp_open == POP_REMIX ? C_PLAY : C_ACCENT;
     pop_frame(x, y, w, h, ring);
@@ -983,12 +1040,13 @@ static void draw_setup(void)
     static const char *const what[SG_N - SG_SONG] = {
         "SLOTS, MIXER, TEMPO AND SET, KEPT ON THE CARD",
         "THE SOUND AS A WAV   B+A: AND EACH PART",
+        "WHAT SELECT MAKES   A: WHAT IT KEEPS",
         "TEMPO AND BEAT OVER WI-FI WITH THE OTHER APPS",
         "CLOCK OVER USB   A: NOTES OUT AND CLOCK OUT",
         "WHAT A MIDI CLOCK'S START AND STOP DO HERE",
     };
     for (int k = 0; k < SG_N - SG_SONG; k++) {
-        int y = BODY_Y + 4 + k * 68, h = 62, sel = song_cur == SG_SONG + k;
+        int y = BODY_Y + 4 + k * 58, h = 54, sel = song_cur == SG_SONG + k;
         const char *name = "SONG";
         char val[48];
         uint32_t c = C_TEXT;
@@ -999,6 +1057,13 @@ static void draw_setup(void)
             c = live.queued_song || song_no == song_cur_no ? C_ACCENT : songs_there >> song_no & 1 ? C_TEXT : C_DIM;
             break;
         case SG_BOUNCE: name = "BOUNCE", bounce_status(bnc_len, val, sizeof val), c = bounce_busy() ? C_MUTE : C_TEXT; break;
+        case SG_BEAT: {
+            int kept = 0;
+            for (int i = 0; i < NGEN; i++)
+                kept += song.beat.keep[i];
+            name = "NEW BEAT", snprintf(val, sizeof val, kept ? "%s  KEEPS %d" : "%s", feel_names[song.beat.feel], kept);
+            break;
+        }
         case SG_SYNC: name = "SYNC", sync_status_name(val, sizeof val); break;
         case SG_MIDI: /* LINK while Bricks follow this one (or it follows one) */
             name = midi_links() || link_follow_state() == 2 ? "LINK" : "MIDI";
@@ -1010,9 +1075,9 @@ static void draw_setup(void)
         }
         gfx_fill(8, y, SCREEN_W - 16, h, sel ? C_PANEL2 : C_PANEL);
         gfx_rect(8, y, SCREEN_W - 16, h, sel ? 2 : 1, sel ? C_ACCENT : C_LINE);
-        gfx_text(20, y + 8, name, C_TEXT, FONT_SMALL);
-        text_r(SCREEN_W - 20, y + 8, val, c, FONT_SMALL);
-        gfx_text(20, y + 34, what[k], C_DIM, FONT_SMALL);
+        gfx_text(20, y + 4, name, C_TEXT, FONT_SMALL);
+        text_r(SCREEN_W - 20, y + 4, val, c, FONT_SMALL);
+        gfx_text(20, y + 28, what[k], C_DIM, FONT_SMALL);
     }
 }
 
@@ -1058,6 +1123,8 @@ int song_repeatable(int b)
 
 const char *song_hint(void)
 {
+    if (mp_open == POP_BEAT)
+        return "^v:SETTING  X/Y:CHANGE  SELECT:NEW BEAT  A/B:CLOSE";
     if (mp_open)
         return "^v:SETTING  X/Y:CHANGE  A/B:CLOSE";
     if (song_cur < NSLOT)
@@ -1076,7 +1143,7 @@ const char *song_hint(void)
         return "X/Y:SLOT  B+X/Y:BARS  A:PLAY HERE  B+START:MORE  R2+Y:OUT";
     }
     static const char *const setup[SG_N - SG_SONG] = {
-        "^v:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE", "^v:SETTING  X/Y:LENGTH  A:GO / STOP  B+A:+ STEMS", "^v:SETTING  X/Y:SYNC MODE",
+        "^v:SETTING  X/Y:SONG  A:LOAD  B+A:SAVE", "^v:SETTING  X/Y:LENGTH  A:GO / STOP  B+A:+ STEMS", "^v:SETTING  X/Y:FEEL  A:MORE", "^v:SETTING  X/Y:SYNC MODE",
         "^v:SETTING  X/Y:MIDI CLOCK  A:MORE", "^v:SETTING  X/Y:FOLLOW / IGNORE START"};
     return setup[song_cur - SG_SONG];
 }

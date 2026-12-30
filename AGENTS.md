@@ -241,6 +241,12 @@ builds with `make VERSION=<tag without v>`, compiled in as `CS_VERSION`); `CS_VE
 README's **Latest release** line (CI checks). When you change the updater or the package
 layout, run `make update-test`.
 
+SELECT's new beat (`pattern_generate`, `new_beat` in `src/ui.c`) is made as `Song.beat` says (`BeatSet`, appended after
+`remix_len`, 0 the defaults; SETUP's NEW BEAT and its pop-up, `POP_BEAT`): `generate_fitted` for TIGHT and LOOSE chooses each part to
+fit the ones before it, `generate_wild` is the free draw there was before, and `keep_parts` puts back what it keeps. A new param or `Pattern`
+field belongs to one of its parts (`GEN_*`), and stays at its default in a new beat unless it helps the parts fit: don't draw it
+freely in TIGHT. `make test`: `new beat`; `build/cs_test DIR APP --newbeat` runs its checks alone.
+
 MIDI's notes land on their own frame: the reader's thread queues each with its arrival time (`engine_note_at`), the
 audio callback says what stretch of time a block stands for (`engine_note_time`, from brickio's `ua_block_time`), and
 `engine_render_mc` plays each on the frame it falls on. The harness's "midi notes on their frame" line checks it.

@@ -134,6 +134,17 @@ enum {
 };
 extern const char *const cond_names[NCOND];
 
+/* what SELECT makes (the NEW BEAT pop-up), all 0 by default:
+ *   feel  FEEL_*: TIGHT one break, locked to the bar, the sound only lightly coloured; LOOSE mixes breaks and lets
+ *         the ghost hits drift; WILD draws nearly everything freely
+ *   talk  1: the bass may talk (OSC 2, FORMANT, VOWEL, TALK, STEPS); 0 never
+ *   keep  GEN_*: 1 leaves that part of the pattern as it is */
+enum { FEEL_TIGHT, FEEL_LOOSE, FEEL_WILD, NFEEL };
+enum { GEN_RHYTHM, GEN_BREAKS, GEN_SOUND, GEN_BASSLINE, GEN_BASSSND, GEN_KEY, NGEN };
+typedef struct {
+    uint8_t feel, talk, keep[NGEN];
+} BeatSet;
+
 /* one pattern: what the slots A..J store and recall */
 typedef struct {
     Cell cell[NV][NROW];
@@ -303,6 +314,8 @@ typedef struct {
     uint8_t dd_bars;
     /* v0.21: how long the one-touch remix is, RLEN_* (0: to the bar line, as before) */
     uint8_t remix_len;
+    /* v0.23: how SELECT makes a new beat */
+    BeatSet beat;
 } Song;
 enum { JR_BARS_4, JR_BARS_2, JR_BARS_8, JR_BARS_16, NJR_BARS };
 enum { JR_ORDER_WALK, JR_ORDER_RANDOM, JR_ORDER_BOUNCE, JR_ORDER_CHAIN, NJR_ORDER };
@@ -631,7 +644,8 @@ float groove_ghost_now(void);
 float engine_step_gain(int step); /* BREATH's dynamics for a step: 1 at 0 */
 void euclid_permute(Cell *c);
 void song_default(void);
-void pattern_generate(Pattern *p, unsigned seed); /* a fresh jungle pattern */
+/* a fresh jungle pattern, made as set says (NULL: the defaults); what it keeps is p's own */
+void pattern_generate(Pattern *p, unsigned seed, const BeatSet *set);
 /* the bounce: the sound as heard (the master, 16-bit stereo) caught into buf from a bar line, exactly bars long (or
  * the chain once round from its first entry, with chain set), max frames at most. engine_bounce_state says how it
  * goes (BNC_*): ARMED waiting for its bar line, REC catching, DONE with *frames caught (the buffer the caller's

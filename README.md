@@ -247,7 +247,7 @@ These work on every page:
 | --- | --- |
 | L1 / R1 | Previous / next page; **both together**: between PERFORM and the page edited last, on the same channel |
 | START | Play / stop |
-| SELECT | A new jungle beat on all five channels, keeping the mutes and the mixer |
+| SELECT | A new jungle beat, keeping the mutes and the mixer; **NEW BEAT** in SONG's SETUP sets how it is made and what it keeps |
 | R2 + SELECT / R2 + START | **Undo** / **redo**: every edit on every page and in the pop-ups (up to 64), the new beat and mutate too; the mutes and solos are left as they are |
 | L2 + SELECT | **Mutate**: two or three small changes to the pattern (a cell's hits or rotation, a break's slice, an ALT cell on or off), said on screen; R2 + SELECT takes them back |
 | B + L1 / B + R1 | Copy the channel you're on / paste it on the channel you're on, or into the SONG page's slot picked |
@@ -670,7 +670,7 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
 - **SONG**: pattern slots A-J. A loads a slot (at the next SWITCH while playing), B + A saves the
   pattern into it, with its kept groove (a G marks the slot), R2 + Y clears it. The page has two views, and up / down goes
   from one into the other: **ARRANGE**, what you play (the slots, the CHAIN, FILL and REMIX, TEMPO and SWITCH, and the GROOVE), and below it
-  **SETUP**, a setting to a row (the SONG files, BOUNCE, the Wi-Fi SYNC mode, MIDI and START). Up from slot A is the bottom of SETUP.
+  **SETUP**, a setting to a row (the SONG files, BOUNCE, NEW BEAT, the Wi-Fi SYNC mode, MIDI and START). Up from slot A is the bottom of SETUP.
   Left / right picks along a row, X / Y changes what is picked.
   - **CHAIN** plays the slots as a song: up to 16 entries, each a slot for 1-16 bars, then the next, round
     again. A on CHAIN turns it on or off. **B + A on CHAIN records it** (CHAIN REC, the field red): from the next bar
@@ -694,6 +694,14 @@ The pages are PERFORM, PATTERN, CHOP, BASS, MIX and SONG. The footer shows each 
     a file each for BREAK1 to BREAK4, BASS and REVERB in `bounce/BOUNCE001/`, just as long, so they line up in
     a DAW. A part that made no sound has none. They are taken before the glue, the sweep, the punch-in effects
     and the master (each part keeps its own effects, level and pan), and are two minutes at most.
+  - **NEW BEAT** (in SETUP) is what SELECT makes. X / Y pick its **FEEL**, A (or B + START) opens its pop-up, where SELECT
+    makes a beat too, to hear a setting as you change it. It is saved with the song.
+    - **FEEL**: **TIGHT** (the default) takes the kick, snare and ghosts from one break, leaves the backbeat to the snare,
+      keeps every cell on the bar, starts the bass on the one and only colours the sound lightly. **LOOSE** mixes breaks and
+      adds odd-length ALT cells and random slices. **WILD** draws nearly everything freely.
+    - **RHYTHM**, **BREAKS**, **SOUND**, **BASS LINE**, **BASS SOUND** and **KEY**: NEW makes that part again, KEEP leaves it
+      as it is. KEEP everything but BREAKS, say, to try other slices in the same beat.
+    - **TALKING BASS**: OFF (the default), or SOMETIMES, when some of the new basses have a mouth (FORMANT, VOWEL, TALK).
   - **FILL** and **REMIX** show how they are set; A on either plays it, B + START opens its pop-up: up / down
     picks a setting, X / Y change it, A or B closes it. Each lists its STYLE, then that style's own settings,
     all of them as before until changed:

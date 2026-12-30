@@ -4384,9 +4384,6 @@ static void defaults_for(Pattern *p)
     }
 }
 
-/* A jungle pattern: kick chops, a backbeat snare with a roll and a
- * reversed hit, a walking ghost/hat channel, the break running straight
- * underneath, and a sub line. Every choice is drawn from seed. */
 int pattern_mutate(unsigned seed, char *out, int n)
 {
     static const char *const rown[NROW] = {"HIT", "ROLL", "ALT"};
@@ -4460,17 +4457,52 @@ int pattern_mutate(unsigned seed, char *out, int n)
     return done;
 }
 
-void pattern_generate(Pattern *p, unsigned seed)
+/* the parts of a pattern that stay (GEN_*), copied from what it was: a lane's rhythm with its accents, chances,
+ * steps, locks and rate, a channel's sound with its MOTION. A step's lock on a slice goes with the breaks */
+static void keep_parts(Pattern *p, const Pattern *was, const uint8_t *keep)
 {
-    grng = seed ? seed * 2654435761u : 0x2545f491u;
-    if (!grng)
-        grng = 1;
-    for (int i = 0; i < 4; i++)
-        gen_rand();
-    defaults_for(p);
-    if (!nbanks)
-        return;
+    static const uint8_t bass_part[NBASS_P] = {
+        [S_WAVE] = GEN_BASSSND, [S_ROOT] = GEN_KEY, [S_OCT] = GEN_BASSLINE, [S_RIFF] = GEN_BASSLINE,
+        [S_LEN] = GEN_BASSLINE, [S_GLIDE] = GEN_BASSLINE, [S_CUT] = GEN_BASSSND, [S_RES] = GEN_BASSSND,
+        [S_WIDTH] = GEN_BASSSND, [S_DRIVE] = GEN_BASSSND, [S_ROLL] = GEN_BASSLINE, [S_ALT] = GEN_BASSLINE,
+        [S_ENV] = GEN_BASSSND, [S_DECAY] = GEN_BASSSND, [S_WOBBLE] = GEN_BASSSND, [S_DEPTH] = GEN_BASSSND,
+        [S_OSC2] = GEN_BASSSND, [S_FORMANT] = GEN_BASSSND, [S_VOWEL] = GEN_BASSSND, [S_TALK] = GEN_BASSSND,
+        [S_SHAPE] = GEN_BASSSND, [S_STEPS] = GEN_BASSSND,
+    };
+    for (int v = 0; v < NV; v++) {
+        for (int q = 0; q < nparam(v); q++) {
+            int part = v == V_BASS                                                                ? bass_part[q]
+                       : q == B_BANK || q == B_SLICE || q == B_MODE || q == B_RANGE ? GEN_BREAKS
+                       : q == B_ROLL || q == B_ALT                                                ? GEN_RHYTHM
+                                                                                                  : GEN_SOUND;
+            if (keep[part])
+                p->param[v][q] = was->param[v][q];
+        }
+        if (keep[v == V_BASS ? GEN_BASSSND : GEN_SOUND])
+            memcpy(p->mv[v], was->mv[v], sizeof p->mv[v]);
+        if (!keep[v == V_BASS ? GEN_BASSLINE : GEN_RHYTHM])
+            continue;
+        memcpy(p->cell[v], was->cell[v], sizeof p->cell[v]);
+        memcpy(p->skip[v], was->skip[v], sizeof p->skip[v]);
+        memcpy(p->step_mask[v], was->step_mask[v], sizeof p->step_mask[v]);
+        memcpy(p->lock[v], was->lock[v], sizeof p->lock[v]);
+        p->acc[v] = was->acc[v];
+        p->acc_depth[v] = was->acc_depth[v];
+        p->step_seq[v] = was->step_seq[v];
+        p->rate[v] = was->rate[v];
+        for (int i = 0; i < MAX_STEPS && v < NBRK && !keep[GEN_BREAKS]; i++)
+            p->lock[v][i].slice = 0;
+    }
+    if (keep[GEN_BASSLINE]) {
+        memcpy(p->riff, was->riff, sizeof p->riff);
+        p->riff_n = was->riff_n;
+    }
+}
 
+/* WILD: a jungle skeleton (kicks, a backbeat, ghosts, the break running, a
+ * sub line) with everything around it drawn freely */
+static void generate_wild(Pattern *p, int talk)
+{
     /* the main break: a loop with plenty of slices, often the Amen */
     int loops[MAX_BANKS], nl = 0;
     for (int i = 0; i < nbanks; i++)
@@ -4554,7 +4586,7 @@ void pattern_generate(Pattern *p, unsigned seed)
     P[S_GLIDE] = rnd(40);
     P[S_CUT] = 35 + rnd(40);
     P[S_WIDTH] = 20 + rnd(60);
-    if ((P[S_WAVE] == WAVE_REESE || P[S_WAVE] == WAVE_GROWL) && rnd(100) < 40) { /* some of those talk */
+    if (talk && (P[S_WAVE] == WAVE_REESE || P[S_WAVE] == WAVE_GROWL) && rnd(100) < 40) { /* some of those talk */
         P[S_OSC2] = rnd(3);
         P[S_FORMANT] = 50 + rnd(40);
         P[S_VOWEL] = 20 + rnd(60);
@@ -4562,6 +4594,234 @@ void pattern_generate(Pattern *p, unsigned seed)
         P[S_STEPS] = rnd(NBSTEPS);
         P[S_CUT] = 65 + rnd(25); /* room for the vowels */
     }
+}
+
+static int is_loop(const Bank *b) { return b->nslices >= 8 && strcmp(b->name, "JUNGLE"); }
+
+/* a random loop; whole: only one that spans whole bars, so GRID stays on the bar. -1: none */
+static int pick_loop(int whole)
+{
+    int c[MAX_BANKS], n = 0;
+    for (int i = 0; i < nbanks; i++)
+        if (is_loop(&banks[i]) && (!whole || (banks[i].steps > 0 && banks[i].steps % 16 == 0)))
+            c[n++] = i;
+    return n ? c[rnd(n)] : -1;
+}
+
+/* the 16th of the bar slice i starts on, or -1 when it falls between two */
+static int slice_step(const Bank *b, int i)
+{
+    float r = floorf(b->at[i] + 0.5f);
+    return fabsf(b->at[i] - r) < 0.26f ? (int)r % 16 : -1;
+}
+
+/* a slice the break itself plays on step s1 or s2 of a bar, with the tag if
+ * there is one: the drum its drummer put there, not just any that sounds like it */
+static int pick_on(const Bank *b, int tag, int s1, int s2)
+{
+    for (int any = 0; any < 2; any++) {
+        int c[MAX_SLICES], n = 0;
+        for (int i = 0; i < b->nslices; i++) {
+            int s = slice_step(b, i);
+            if (s >= 0 && (s == s1 || s == s2) && (any || (b->tag[i] & tag)))
+                c[n++] = i;
+        }
+        if (n)
+            return c[rnd(n)];
+    }
+    return pick_tag(b, tag, 0);
+}
+
+/* where a run of n slices starts, with as few kicks and backbeat snares in it
+ * as the break allows: ghosts and hats that sit between BRK1 and BRK2 */
+static int pick_ghosts(const Bank *b, int n)
+{
+    int c[MAX_SLICES], nc = 0, best = MAX_SLICES + 1;
+    for (int i = 0; i == 0 || i + n <= b->nslices; i++) {
+        int loud = 0;
+        for (int k = i; k < i + n && k < b->nslices; k++) {
+            int s = slice_step(b, k);
+            loud += (b->tag[k] & TAG_KICK) || s == 4 || s == 12;
+        }
+        if (loud < best)
+            best = loud, nc = 0;
+        if (loud == best)
+            c[nc++] = i;
+    }
+    return c[rnd(nc)];
+}
+
+/* turn the cell to a random rotation that hits (want 1) or misses (0) both backbeats
+ * and, for want 1, hits the downbeat too */
+static void rot_backbeat(Cell *c, int want)
+{
+    int r[MAX_STEPS], n = 0;
+    for (int i = 0; i < c->steps; i++) {
+        c->rot = (uint8_t)i;
+        int a = euclid_hit(c, 4), b = euclid_hit(c, 12);
+        if (want ? a && b && euclid_hit(c, 0) : !a && !b)
+            r[n++] = i;
+    }
+    c->rot = (uint8_t)(n ? r[rnd(n)] : 0);
+}
+
+/* point an ALT or ROLL cell at one of the channel's own hits in the second bar,
+ * off the downbeat and the backbeats: it varies a hit rather than adding one */
+static void vary_hit(Cell *c, const Cell *hit, int on)
+{
+    int s[16], n = 0;
+    for (int i = 17; i < 32; i++)
+        if (i != 20 && i != 28 && euclid_hit(hit, i))
+            s[n++] = i;
+    cell(c, on && n, 1, 32, n ? s[rnd(n)] : 0);
+}
+
+/* TIGHT and LOOSE: every channel is chosen to fit the others. One break
+ * supplies the kick, the snare and the ghosts, from where it plays them
+ * itself; the kicks and ghosts leave the backbeat to the snare; the layer
+ * underneath keeps its low end out of the way; the bass starts on the one,
+ * often with the kick. TIGHT repeats every two bars (GRID runs its break's
+ * length). LOOSE may bring in other breaks, odd-length ALTs and random
+ * slices. was and keep: the parts that stay, which the rest is fitted to. */
+static void generate_fitted(Pattern *p, int loose, int talk, const Pattern *was, const uint8_t *keep)
+{
+    int *P;
+
+    /* ---- the rhythm. BRK1: kicks, on the one and off the backbeat */
+    static const int kick_pats[][3] = {{2, 16, 0}, {3, 16, 0}, {3, 16, 0}, {3, 8, 0}, {3, 16, 10}, {3, 32, 0}, {5, 32, 6}};
+    const int *kp = kick_pats[rnd(7)];
+    Cell *kick = &p->cell[0][ROW_HIT];
+    cell(kick, 1, kp[0], kp[1], kp[2]);
+    vary_hit(&p->cell[0][ROW_ALT], kick, rnd(100) < 25);
+    p->param[0][B_ALT] = ALT_OCTDN;
+
+    /* BRK2: the backbeat, with a roll or a reversed snare leading out of the phrase */
+    static const int snare_alts[] = {15, 23, 26, 27};
+    cell(&p->cell[1][ROW_HIT], 1, 2, 16, 4);
+    cell(&p->cell[1][ROW_ROLL], rnd(100) < 60, 1, 32, 30 + rnd(2));
+    p->param[1][B_ROLL] = rnd(3) ? 2 : 0; /* x4 or x2 */
+    cell(&p->cell[1][ROW_ALT], rnd(100) < 40, 1, 32, snare_alts[rnd(4)]);
+    p->param[1][B_ALT] = ALT_REV;
+
+    /* BRK3: ghosts between the snares */
+    Cell *ghost = &p->cell[2][ROW_HIT];
+    cell(ghost, 1, 5 + rnd(4), 16, rnd(16));
+    if (!loose || rnd(2))
+        rot_backbeat(ghost, 0);
+    vary_hit(&p->cell[2][ROW_ROLL], ghost, rnd(100) < 20);
+    p->param[2][B_ROLL] = 0;
+    if (loose && rnd(2))
+        cell(&p->cell[2][ROW_ALT], 1, 2, 7 + rnd(7), rnd(7));
+    else
+        vary_hit(&p->cell[2][ROW_ALT], ghost, rnd(100) < 60);
+    p->param[2][B_ALT] = rnd(2) ? ALT_REV : ALT_NEXT;
+
+    /* BRK4: the break running, never without its downbeat and backbeats */
+    static const int grid_hits[] = {16, 16, 14, 13, 12};
+    Cell *grid = &p->cell[3][ROW_HIT];
+    cell(grid, rnd(100) < 80, grid_hits[rnd(5)], 16, 0);
+    rot_backbeat(grid, 1);
+    vary_hit(&p->cell[3][ROW_ALT], grid, rnd(100) < 35);
+    p->param[3][B_ALT] = loose && rnd(2) ? ALT_OCTUP : ALT_REV;
+    keep_parts(p, was, keep);
+
+    /* ---- the slices */
+    int amen = find_bank("AMEN"), any = pick_loop(0), whole = pick_loop(1);
+    int main_b = amen >= 0 && rnd(100) < 45 ? amen : any >= 0 ? any : 0;
+    int other = loose && any >= 0 && rnd(2) ? pick_loop(0) : main_b;
+    const Bank *mb = &banks[main_b];
+    p->param[0][B_BANK] = p->param[1][B_BANK] = main_b;
+    p->param[0][B_SLICE] = pick_on(mb, TAG_KICK, 0, 10);
+    p->param[1][B_SLICE] = pick_on(mb, TAG_SNARE, 4, 12);
+
+    /* the ghosts walk a run that comes round with the bar */
+    P = p->param[2];
+    P[B_BANK] = other;
+    int n = ghost->hits >= 6 && ghost->hits % 2 == 0 && rnd(2) ? ghost->hits / 2 : ghost->hits;
+    P[B_RANGE] = clampi(n, 3, 8);
+    P[B_SLICE] = pick_ghosts(&banks[other], P[B_RANGE]);
+    P[B_MODE] = loose && rnd(100) < 35 ? MODE_RAND : MODE_WALK;
+
+    /* the running break has to span whole bars, or it drifts off the beat */
+    P = p->param[3];
+    P[B_BANK] = whole >= 0 && (mb->steps % 16 || (loose && rnd(2))) ? whole : main_b;
+    P[B_MODE] = MODE_GRID;
+    keep_parts(p, was, keep);
+
+    /* ---- the sound: at most one channel is lo-fi */
+    int lofi = rnd(4);
+    p->param[0][B_COMP] = 30 + rnd(21);
+    p->param[1][B_COMP] = 30 + rnd(21);
+    p->param[2][B_TONE] = 14 + rnd(11);
+    if (lofi == 0)
+        p->param[2][B_BITS] = loose ? 8 + rnd(5) : 10 + rnd(3);
+    P = p->param[3];
+    P[B_TONE] = P[B_BANK] == p->param[0][B_BANK] ? 12 + rnd(7) : 20 + rnd(7);
+    if (lofi == 1)
+        P[B_RATE] = loose ? 6 + rnd(7) : 4 + rnd(5);
+
+    /* ---- the bass line: from the one, on the kicks when they are sparse enough */
+    P = p->param[V_BASS];
+    static const int bass_pats[][2] = {{1, 16}, {2, 16}, {3, 16}, {1, 32}, {3, 32}};
+    const int *bp = bass_pats[rnd(5)];
+    Cell *line = &p->cell[V_BASS][ROW_HIT];
+    if (rnd(100) < 45 && !p->step_seq[0] && !p->rate[0] && kick->on && kick->hits && kick->hits * 5 <= kick->steps && kick->steps % 16 == 0 &&
+        euclid_hit(kick, 0))
+        *line = *kick;
+    else
+        cell(line, 1, bp[0], bp[1], 0);
+    vary_hit(&p->cell[V_BASS][ROW_ALT], line, rnd(100) < 35);
+    P[S_ALT] = rnd(3) ? BALT_SLIDE : BALT_OCTUP;
+    static const int riff_pick[] = {0, 1, 2, 3, 4, 8, 9}; /* ROOT OCTAVE DUB MINOR DROP FIFTHS ROLLER */
+    P[S_RIFF] = loose ? rnd(NRIFF) : riff_pick[rnd(7)];
+    P[S_LEN] = clampi(line->steps * (50 + rnd(51)) / (100 * line->hits), 3, 16);
+    P[S_GLIDE] = 10 + rnd(26);
+
+    /* ---- its sound and key. A sample whose pitch is far from a sub's is a glide or an effect */
+    int smp[MAX_BASS], ns = 0;
+    for (int i = 0; i < nbass; i++)
+        if (bass_smp[i].root_hz > 30.f && bass_smp[i].root_hz < (loose ? 150.f : 80.f))
+            smp[ns++] = i;
+    int r = rnd(100);
+    if (ns && r < 30)
+        P[S_WAVE] = NWAVE_SYNTH + smp[rnd(ns)];
+    else
+        P[S_WAVE] = r < 70 ? WAVE_SUB : r < 87 ? WAVE_REESE : loose && r > 95 ? WAVE_GROWL : WAVE_808;
+    P[S_CUT] = 45 + rnd(26);
+    P[S_WIDTH] = 30 + rnd(31);
+    if (talk && rnd(100) < 40) { /* a mouth on a wave with the harmonics for it, at one steady rate in TIGHT */
+        P[S_WAVE] = loose && rnd(2) ? WAVE_GROWL : WAVE_REESE;
+        P[S_FORMANT] = 40 + rnd(31);
+        P[S_VOWEL] = 30 + rnd(41);
+        P[S_TALK] = 30 + rnd(41);
+        P[S_STEPS] = loose ? rnd(NBSTEPS - 1) : 0;
+        P[S_CUT] = 65 + rnd(16); /* room for the vowels */
+    }
+    static const int roots[] = {2, 4, 5, 7, 9};
+    P[S_ROOT] = roots[rnd(5)];
+}
+
+/* A jungle pattern: kick chops, a backbeat snare with a roll and a
+ * reversed hit, a walking ghost/hat channel, the break running straight
+ * underneath, and a sub line. Every choice is drawn from seed. */
+void pattern_generate(Pattern *p, unsigned seed, const BeatSet *set)
+{
+    static const BeatSet defaults;
+    static Pattern was; /* (big; made with the sound locked, one at a time) */
+    if (!set)
+        set = &defaults;
+    was = *p;
+    grng = seed ? seed * 2654435761u : 0x2545f491u;
+    if (!grng)
+        grng = 1;
+    for (int i = 0; i < 4; i++)
+        gen_rand();
+    defaults_for(p);
+    if (nbanks && set->feel == FEEL_WILD)
+        generate_wild(p, set->talk);
+    else if (nbanks)
+        generate_fitted(p, set->feel == FEEL_LOOSE, set->talk, &was, set->keep);
+    keep_parts(p, &was, set->keep);
 }
 
 void song_clamp(void)
@@ -5123,6 +5383,10 @@ static int song_read_one(const char *path, Song *s, Names *nm)
     s->remix_swap = s->remix_swap != 0;
     s->remix_rev = (uint8_t)clampi(s->remix_rev, 0, 2);
     s->remix_len = (uint8_t)clampi(s->remix_len, 0, NREMIX_LEN - 1);
+    s->beat.feel = (uint8_t)clampi(s->beat.feel, 0, NFEEL - 1);
+    s->beat.talk = s->beat.talk != 0;
+    for (int i = 0; i < NGEN; i++)
+        s->beat.keep[i] = s->beat.keep[i] != 0;
     for (int k = 0; k < NCHAIN; k++) {
         s->chain_end[k] = (uint8_t)clampi(s->chain_end[k], 0, NCHAIN_END - 1);
         s->chain_scene[k] = (uint8_t)clampi(s->chain_scene[k], 0, NSCENE);

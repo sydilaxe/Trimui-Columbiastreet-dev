@@ -128,6 +128,7 @@ enum {
     SG_GRV,           /* the groove kept with the pattern: LOCK, GHOSTS, SWING, BREATH */
     SG_SONG,          /* SETUP: the song files */
     SG_BOUNCE,        /* X / Y its length, A starts */
+    SG_BEAT,          /* how SELECT makes a new beat: X / Y its FEEL, A the pop-up */
     SG_SYNC,
     SG_MIDI,          /* A: the MIDI pop-up */
     SG_START,
